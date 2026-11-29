@@ -20,6 +20,7 @@ import (
 
 	agio "github.com/oneo-me/nsgo-agio"
 	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/oneo-me/nsgo-agio/internal/childproc"
 	"github.com/oneo-me/nsgo-agio/quota"
 )
 
@@ -64,6 +65,11 @@ type Options struct {
 	// their CLI can: Claude Code's and CodeBuddy Code's auto memory and
 	// Codex's memories. Drivers given in Drivers are left as they are.
 	NoMemory bool
+	// StateDir is where the agents' process groups are recorded while
+	// they run. New first terminates those an earlier process left
+	// running there, such as after a crash, so a resumed session never has
+	// two agents writing it. Empty records nothing.
+	StateDir string
 	// Home is where catalogs are read and paths shortened to ~; empty is
 	// the user's home directory.
 	Home string
@@ -113,6 +119,11 @@ func New(o Options) *Host {
 	h := &Host{opts: o, tools: map[agent.Tool]*toolInfo{}, disabled: map[agent.Tool]bool{},
 		models: map[string]bool{}, quotas: map[quota.Provider]*quotaState{}, wake: make(chan struct{}, 1),
 		watchers: map[int]func(){}, kick: make(chan struct{}, 1), done: make(chan struct{})}
+	if o.StateDir != "" {
+		// Without the directory agents still run; only a crash's leftovers
+		// go unnoticed.
+		childproc.Record(o.StateDir)
+	}
 	for _, tool := range o.Disabled {
 		h.disabled[tool] = true
 	}

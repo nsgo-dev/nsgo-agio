@@ -6,6 +6,7 @@ package childproc
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -18,9 +19,11 @@ import (
 var ErrShutdown = errors.New("application is quitting")
 
 // entry is one started process; done closes once Wait has reaped it.
+// record is the file naming it, if any.
 type entry struct {
-	cmd  *exec.Cmd
-	done chan struct{}
+	cmd    *exec.Cmd
+	done   chan struct{}
+	record string
 }
 
 var (
@@ -30,21 +33,32 @@ var (
 )
 
 // Start starts cmd without a console window in a new process group and
-// tracks it until Wait returns. It refuses once Shutdown has begun, so late
-// starts cannot outlive quit.
+// tracks it until Wait returns, recording it once Record was called. It
+// refuses once Shutdown has begun, so late starts cannot outlive quit.
 func Start(cmd *exec.Cmd) error {
 	HideConsole(cmd)
 	SetPWD(cmd)
 	setGroup(cmd)
 	mu.Lock()
-	defer mu.Unlock()
 	if shutdown {
+		mu.Unlock()
 		return ErrShutdown
 	}
 	if err := cmd.Start(); err != nil {
+		mu.Unlock()
 		return err
 	}
-	live[cmd] = &entry{cmd: cmd, done: make(chan struct{})}
+	e := &entry{cmd: cmd, done: make(chan struct{})}
+	live[cmd] = e
+	dir, owner := recordDir, self
+	mu.Unlock()
+	// Callers wait only after Start returns, so the record is written
+	// before Wait looks for it.
+	if path := writeRecord(dir, owner, cmd.Process.Pid); path != "" {
+		mu.Lock()
+		e.record = path
+		mu.Unlock()
+	}
 	return nil
 }
 
@@ -90,7 +104,11 @@ func Wait(cmd *exec.Cmd) error {
 		terminate(cmd, e.done, time.Second)
 		mu.Lock()
 		delete(live, cmd)
+		path := e.record
 		mu.Unlock()
+		if path != "" {
+			os.Remove(path)
+		}
 	}
 	return err
 }
