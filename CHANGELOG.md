@@ -4,6 +4,7 @@
 
 - Show the weekly and five-hour limits of the Google account Antigravity signs in to, per model group, on macOS (#4 by @oneo-me).
 - Show the included usage of the xAI account Grok Build signs in to.
+- End the agents an app left running when it died at its next start with `host.Options.StateDir`, so a resumed session no longer loses messages to a second agent writing it (#8 by @oneo-me).
 
 ## [0.3.0] - 2026-11-24
 

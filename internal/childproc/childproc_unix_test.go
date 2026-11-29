@@ -4,9 +4,12 @@ package childproc
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -134,5 +137,95 @@ func TestStartSetsPWDFromDir(t *testing.T) {
 	}
 	if out.String() != dir {
 		t.Fatalf("PWD = %q, want %q", out.String(), dir)
+	}
+}
+
+// recordIn starts recording into a new directory until the test ends.
+func recordIn(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := Record(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		mu.Lock()
+		recordDir = ""
+		mu.Unlock()
+	})
+	return dir
+}
+
+func writeTestRecord(t *testing.T, dir string, r record) string {
+	t.Helper()
+	data, _ := json.Marshal(r)
+	path := filepath.Join(dir, strconv.Itoa(r.PID)+".json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
+
+func TestRecordEndsGroupsOfAGoneOwner(t *testing.T) {
+	dir := recordIn(t)
+	s := startShell(t, "sleep 60 >/dev/null & echo $!; wait")
+	path := filepath.Join(dir, strconv.Itoa(s.cmd.Process.Pid)+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r record
+	json.Unmarshal(data, &r)
+	r.Owner, r.OwnerStart = 1<<30, "gone"
+	writeTestRecord(t, dir, r)
+	if err := Record(dir); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(s.pid) {
+		t.Fatalf("descendant %d survived", s.pid)
+	}
+	<-s.exited
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("record kept: %v", err)
+	}
+}
+
+func TestRecordSparesLiveOwnersAndReusedPIDs(t *testing.T) {
+	dir := recordIn(t)
+	// Started without recording, so only the records below name it.
+	mu.Lock()
+	recordDir = ""
+	mu.Unlock()
+	s := startShell(t, "sleep 60 >/dev/null & echo $!; wait")
+	leader := s.cmd.Process.Pid
+	start, err := startTime(leader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := os.Getppid()
+	parentStart, err := startTime(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned := writeTestRecord(t, dir, record{PID: leader, Start: start, Owner: parent, OwnerStart: parentStart})
+	if err := Record(dir); err != nil {
+		t.Fatal(err)
+	}
+	if !alive(s.pid) {
+		t.Fatal("a live owner's group was ended")
+	}
+	if _, err := os.Stat(owned); err != nil {
+		t.Fatalf("a live owner's record was removed: %v", err)
+	}
+	reused := writeTestRecord(t, dir, record{PID: leader, Start: "earlier", Owner: 1 << 30, OwnerStart: "gone"})
+	if err := Record(dir); err != nil {
+		t.Fatal(err)
+	}
+	if !alive(s.pid) {
+		t.Fatal("a process reusing a recorded PID was ended")
+	}
+	if _, err := os.Stat(reused); !os.IsNotExist(err) {
+		t.Fatalf("a stale record was kept: %v", err)
 	}
 }
