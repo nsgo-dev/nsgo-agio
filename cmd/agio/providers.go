@@ -120,7 +120,7 @@ func (a *app) providerCategories() []ui.SettingsCategory {
 			ID: noProvidersCategory, Title: m.ProviderEmpty(), Section: section,
 			Placeholder: core.Func(func(cx *core.Scope) core.Node {
 				t := ui.Text(m.ProviderEmpty(), 11.375, ui.Regular, ui.ColorsOf(cx).Muted)
-				t.Style = t.Style.Merge(core.Style{FlexShrink: 1, MinWidth: core.Pt(0)})
+				t.Style = t.Style.Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
 				return t
 			}),
 		}}

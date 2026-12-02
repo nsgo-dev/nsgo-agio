@@ -270,7 +270,7 @@ func quotas(cx *core.Scope, m *Model) core.Node {
 		if len(lines) == 0 {
 			return core.Group(nil)
 		}
-		return core.View{TestID: "quotas", Style: core.Style{Padding: core.Edges{Top: 8, Right: 12, Left: 12}, Gap: 2, FlexShrink: 0, MinWidth: core.Pt(0)}, Children: lines}
+		return core.View{TestID: "quotas", Style: core.Style{Padding: core.Edges{Top: 8, Right: 12, Left: 12}, Gap: 2, FlexShrink: core.NoShrink, MinWidth: core.Pt(0)}, Children: lines}
 	})
 }
 
@@ -286,7 +286,7 @@ func quotaLine(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider
 		}
 		return quotaStatus(msgs, q)
 	}), 12, ui.Regular, colors.Muted)
-	value.Style.FlexShrink = 0
+	value.Style.FlexShrink = core.NoShrink
 	children := []core.Node{row(6, mark(cx, quotaIcon(p), 13), fillLine(p.Name(), 12.5, colors.Text), value)}
 	if r, ok := quotaSummary(msgs, providerQuota(m.State(), p), time.Time{}); ok && r.Fraction >= 0 {
 		children = append(children, core.View{Style: core.Style{Height: core.Pt(4), CornerRadius: 2, Overflow: core.Hidden}, StyleFunc: ui.Filled(colors.Track),

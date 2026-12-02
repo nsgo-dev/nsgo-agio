@@ -228,10 +228,10 @@ func toolCard(m *Model, msgs locales.Messages, id agent.Tool) core.Node {
 		if t.Ready() {
 			line.Children = append(line.Children, modelsPopover(cx, m, msgs, id))
 		}
-		info := core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), AlignItems: core.AlignCenter, Gap: 12},
+		info := core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), AlignItems: core.AlignCenter, Gap: 12},
 			Children: []core.Node{
 				mark(cx, toolIcon(id), 20),
-				core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 4},
+				core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 4},
 					Children: []core.Node{ui.Text(id.Name(), 13, ui.Regular, colors.Text), line}},
 			}}
 		children := []core.Node{info}
@@ -329,7 +329,7 @@ func modelsPopover(cx *core.Scope, m *Model, msgs locales.Messages, id agent.Too
 func modelCheckbox(cx *core.Scope, m *Model, mo agent.Model) core.Node {
 	key := mo.Key()
 	return core.View{Style: core.Style{Direction: core.Row, MinWidth: core.Pt(0), Padding: core.Symmetric(5, 8), Gap: 8, AlignItems: core.AlignCenter}, Children: []core.Node{
-		ui.Checkbox{Text: mo.Name, Style: core.Style{MaxWidth: core.Pt(220), FlexShrink: 0}, TestID: "model-" + key,
+		ui.Checkbox{Text: mo.Name, Style: core.Style{MaxWidth: core.Pt(220), FlexShrink: core.NoShrink}, TestID: "model-" + key,
 			Checked:  live(m, func() bool { return !slices.Contains(tool(m, mo.Tool).DisabledModels, mo.ID) }),
 			OnChange: func(on bool) { m.Do(func(b agio.Backend) error { return b.EnableModels([]string{key}, on) }, nil) }},
 		fillLine(modelDetail(mo), 11.5, ui.ColorsOf(cx).Muted),
@@ -359,6 +359,6 @@ func modelDetail(m agent.Model) string {
 func fillLine(text string, size core.Points, color func() core.Color) core.Text {
 	t := ui.Text(text, size, ui.Regular, color)
 	t.MaxLines = 1
-	t.Style = t.Style.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)})
+	t.Style = t.Style.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
 	return t
 }

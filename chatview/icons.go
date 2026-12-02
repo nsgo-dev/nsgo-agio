@@ -109,7 +109,7 @@ func quotaIcon(p quota.Provider) func() *core.SVG {
 
 // mark draws a mark at size, its currentColor the text's.
 func mark(cx *core.Scope, icon func() *core.SVG, size core.Points) core.Node {
-	return core.Icon{SVGFunc: icon, Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: 0},
+	return core.Icon{SVGFunc: icon, Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: core.NoShrink},
 		StyleFunc: ui.Colored(ui.ColorsOf(cx).Text)}
 }
 

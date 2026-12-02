@@ -237,7 +237,7 @@ func (a App) Render(cx *core.Scope) core.Node {
 				Width: width.Get, OnWidthChange: width.Set, ResizeLabel: msgs.ResizeSidebar(),
 				DefaultWidth: 220, MinWidth: 220, MaxWidth: 420,
 				Sidebar: []core.Node{core.View{Style: ui.FillRest.Merge(core.Style{Gap: 2}), Children: []core.Node{
-					core.View{Style: core.Style{Padding: core.Symmetric(0, 12), FlexShrink: 0, Gap: 2}, Children: append([]core.Node{
+					core.View{Style: core.Style{Padding: core.Symmetric(0, 12), FlexShrink: core.NoShrink, Gap: 2}, Children: append([]core.Node{
 						ui.SidebarButton{Text: msgs.NewTask(), Icon: lucide.SquarePen, TestID: "new-task", Shortcut: a.shortcutKey("n"),
 							Selected: func() bool { return selected.Get() == "" && page.Get() == "" }, OnPress: newTask}},
 						a.pageButtons(page)...)},
@@ -246,7 +246,7 @@ func (a App) Render(cx *core.Scope) core.Node {
 				}}},
 				SidebarFooter: a.toolbar(cx, msgs, openSettings),
 				Header: []core.Node{core.Text{ContentFunc: title, MaxLines: 1,
-					Style:     core.Style{FontSize: 13, FontWeight: ui.Semibold, FlexShrink: 1, MinWidth: core.Pt(0)},
+					Style:     core.Style{FontSize: 13, FontWeight: ui.Semibold, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					StyleFunc: func() core.Style { return core.Style{Color: colors.Text()} }}},
 				Actions: actions,
 				Content: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
