@@ -562,11 +562,11 @@ func optionRow(cx *core.Scope, label, testID string, selected func() bool, press
 	colors := ui.ColorsOf(cx)
 	check := core.Show{When: selected, Then: func(*core.Scope) core.Node { return ui.Icon(lucide.Check, 12, colors.Accent) },
 		Else: func(*core.Scope) core.Node {
-			return core.View{Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), FlexShrink: 0}}
+			return core.View{Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), FlexShrink: core.NoShrink}}
 		}}
 	return core.View{Role: core.RoleButton, Label: label, Selected: selected, TestID: testID,
 		OnPress: func(core.PressEvent) { press() },
-		Style:   core.Style{Direction: core.Row, MinWidth: core.Pt(0), Padding: core.Symmetric(6, 8), CornerRadius: 6, AlignItems: core.AlignCenter, Gap: 8, FlexShrink: 0},
+		Style:   core.Style{Direction: core.Row, MinWidth: core.Pt(0), Padding: core.Symmetric(6, 8), CornerRadius: 6, AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink},
 		StyleFunc: func() core.Style {
 			return core.Style{Hover: &core.Style{Background: ui.Alpha(colors.Text(), .05)}, Focus: ui.FocusRing(cx, -2)}
 		}, Children: append(content, check)}
@@ -634,7 +634,7 @@ func segmentBody(cx *core.Scope, text string, mono bool) core.Node {
 // it.
 func wrapped(text string, size core.Points, color func() core.Color) core.Text {
 	t := ui.Text(text, size, ui.Regular, color)
-	t.Style = t.Style.Merge(core.Style{FlexShrink: 1, MinWidth: core.Pt(0)})
+	t.Style = t.Style.Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
 	t.Selectable = core.SelectableOn
 	return t
 }

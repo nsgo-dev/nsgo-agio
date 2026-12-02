@@ -38,7 +38,7 @@ func (a App) newTaskPane(cx *core.Scope, draft func() string, open func(id strin
 			StyleFunc: func() core.Style { return core.Style{MinHeight: core.Pt(height.Get())} },
 			Children: []core.Node{
 				half(a.hero(cx, draft)),
-				core.View{Style: core.Style{Width: core.Pct(100), MaxWidth: core.Pt(ContentWidth), MinWidth: core.Pt(0), FlexShrink: 0}, Children: []core.Node{composer}},
+				core.View{Style: core.Style{Width: core.Pct(100), MaxWidth: core.Pt(ContentWidth), MinWidth: core.Pt(0), FlexShrink: core.NoShrink}, Children: []core.Node{composer}},
 				half(),
 			}},
 	}}
@@ -70,7 +70,7 @@ func (a App) hero(cx *core.Scope, draft func() string) core.Node {
 	msgs := locales.For(cx)
 	var children []core.Node
 	if a.Icon != nil {
-		children = append(children, core.View{Style: core.Style{Width: core.Pt(64), Height: core.Pt(64), FlexShrink: 0, Margin: core.Edges{Bottom: 6}},
+		children = append(children, core.View{Style: core.Style{Width: core.Pt(64), Height: core.Pt(64), FlexShrink: core.NoShrink, Margin: core.Edges{Bottom: 6}},
 			Children: []core.Node{a.Icon}})
 	}
 	// A NUL placeholder marks where the translated question names the
@@ -110,7 +110,7 @@ func (a App) projectPicker(cx *core.Scope, draft func() string) core.Node {
 		return msgs.ChooseProject()
 	}, 24, ui.Semibold, colors.Accent)
 	name.MaxLines = 1
-	name.Style = name.Style.Merge(core.Style{FlexShrink: 1, MinWidth: core.Pt(0)})
+	name.Style = name.Style.Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
 	face := core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, MinWidth: core.Pt(0), MaxWidth: core.Pt(360),
 		Padding: core.Symmetric(0, 6), Margin: core.Symmetric(0, 2), CornerRadius: 8},
 		StyleFunc: func() core.Style {

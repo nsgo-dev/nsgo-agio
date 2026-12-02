@@ -191,10 +191,10 @@ func (r taskRow) Render(cx *core.Scope) core.Node {
 	conv := func() *agio.Conversation { return r.m.Conversation(r.id) }
 	title := ui.Text(r.title, 13.5, ui.Regular, colors.Text)
 	title.MaxLines = 1
-	title.Style = title.Style.Merge(core.Style{FlexShrink: 1, MinWidth: core.Pt(0)})
+	title.Style = title.Style.Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
 	dir := ui.Text(r.dir, 12, ui.Regular, colors.Muted)
 	dir.MaxLines = 1
-	dir.Style = dir.Style.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)})
+	dir.Style = dir.Style.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
 	worked := live(r.m, func() string {
 		c := conv()
 		var d time.Duration
@@ -213,14 +213,14 @@ func (r taskRow) Render(cx *core.Scope) core.Node {
 		return duration(msgs, d)
 	})
 	clock := ui.Textf(worked, 12, ui.Regular, colors.Muted)
-	clock.Style.FlexShrink = 0
+	clock.Style.FlexShrink = core.NoShrink
 	clock.StyleFunc = live(r.m, func() core.Style {
 		if running(conv()) {
 			return core.Style{Color: colors.Accent()}
 		}
 		return core.Style{Color: colors.Muted()}
 	})
-	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Padding: core.Symmetric(7, 0), Gap: 3}, Children: []core.Node{
+	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Padding: core.Symmetric(7, 0), Gap: 3}, Children: []core.Node{
 		title,
 		core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, MinWidth: core.Pt(0)}, Children: []core.Node{dir, clock}},
 	}}

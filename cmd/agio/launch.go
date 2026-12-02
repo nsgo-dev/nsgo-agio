@@ -63,7 +63,7 @@ func (a *app) launchButtons(dir string) []core.Node {
 				Size: titleSize, IconSize: titleIcon, Tint: ui.ColorsOf(cx).Text, TestID: "open-" + kind,
 				OnPress: func() { launch(l, dir) }}})
 		}
-		return core.View{Style: core.Style{Direction: core.Row, FlexShrink: 0, AlignItems: core.AlignCenter, Gap: 2}, Children: buttons}
+		return core.View{Style: core.Style{Direction: core.Row, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, Gap: 2}, Children: buttons}
 	})}
 }
 

@@ -336,7 +336,7 @@ func (a *app) soundName(id string) string {
 func textInput(initial, label, placeholder string, secure bool, apply func(string)) core.Node {
 	return core.Func(func(cx *core.Scope) core.Node {
 		value := core.NewSignal(cx, initial)
-		s := core.Style{Width: core.Pt(256), MaxWidth: core.Pct(100), FlexShrink: 1, MinWidth: core.Pt(0)}
+		s := core.Style{Width: core.Pt(256), MaxWidth: core.Pct(100), FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}
 		return ui.Input{Value: value.Get, Label: label, Placeholder: placeholder, Masked: secure, Style: s,
 			OnChange: func(text string) {
 				value.Set(text)
@@ -381,7 +381,7 @@ func (a *app) launcherIcon(kind, id string) core.Node {
 		return nil
 	}
 	if l := launchers.Resolve(a.installed, kind, id); l != nil && l.Icon != nil && (id == "" || l.ID == id) {
-		return core.Image{Source: core.ImageSource{Data: l.Icon}, Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), FlexShrink: 0}}
+		return core.Image{Source: core.ImageSource{Data: l.Icon}, Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), FlexShrink: core.NoShrink}}
 	}
 	return core.Func(func(cx *core.Scope) core.Node { return ui.Icon(launcherGlyph(kind), 14, ui.ColorsOf(cx).Muted) })
 }
