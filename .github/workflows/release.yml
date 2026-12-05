@@ -34,6 +34,9 @@ jobs:
 
       - name: Extract release notes
         run: |
+          # Fragments left in changelog.d would be missing from the notes.
+          left=$(find changelog.d -maxdepth 1 -type f -name '*.md' ! -name README.md)
+          [ -z "$left" ] || { echo "Fold these changelog fragments into CHANGELOG.md:"; echo "$left"; exit 1; }
           awk -v heading="## [$VERSION]" '
             index($0, heading) == 1 { found = 1; next }
             found && /^## / { exit }

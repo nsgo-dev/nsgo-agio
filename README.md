@@ -1,4 +1,9 @@
-<h1 align="center">Agio</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/banner/en-dark.webp">
+    <img src=".github/banner/en-light.webp" alt="Agio: run coding agents and show their work on phones and desktops" width="100%">
+  </picture>
+</p>
 
 <p align="center">
   <strong>English</strong> |
@@ -7,6 +12,11 @@
 
 <p align="center">
   <a href="https://oneo-me.github.io/nsgo-agio/"><img alt="Website" src="https://img.shields.io/badge/Website-oneo--me.github.io-0969da?logo=astro&logoColor=white"></a>
+  <a href="https://github.com/oneo-me/nsgo-agio/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/oneo-me/nsgo-agio"></a>
+  <a href="https://pkg.go.dev/github.com/oneo-me/nsgo-agio"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/oneo-me/nsgo-agio.svg"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/oneo-me"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-oneo--me-181717?logo=github&logoColor=white"></a>
   <a href="https://oneo.me"><img alt="Blog" src="https://img.shields.io/badge/Blog-oneo.me-0969da"></a>
   <a href="https://x.com/oneo666"><img alt="X" src="https://img.shields.io/badge/X-%40oneo666-000000?logo=x&logoColor=white"></a>
@@ -80,7 +90,7 @@ Agio runs its agents in one process; the examples run as a server and its client
 
 `go tool nsgo build cmd/agio` builds Agio for macOS, Windows and Linux, on arm64 and x64. Releases update themselves from the latest GitHub release when built with `NSGO_UPDATES_KEY`, the secret key of `updates.key` in `cmd/agio/nsgo.yaml`. `go build -tags agiodemo ./cmd/agio` builds a demo that shows scripted tasks instead of running agents, which the website's screenshots use.
 
-Pushing a tag `v<version>` matching `version` in `cmd/agio/nsgo.yaml`, such as `v0.1.0`, publishes that version: the Go module, and a GitHub release of Agio with its `CHANGELOG.md` section as the notes, built with the `NSGO_UPDATES_KEY` repository secret.
+Pushing a tag `v<version>` matching `version` in `cmd/agio/nsgo.yaml`, such as `v0.1.0`, publishes that version: the Go module, and a GitHub release of Agio built with the `NSGO_UPDATES_KEY` repository secret. Its notes are the version's `CHANGELOG.md` section, folded from the fragments in [changelog.d/](changelog.d/README.md).
 
 ## Documentation
 
@@ -90,7 +100,7 @@ Pushing a tag `v<version>` matching `version` in `cmd/agio/nsgo.yaml`, such as `
 
 Run `go tool nsgo check` and `go tool nsgo test` from the repository root. See [AGENTS.md](AGENTS.md) for how changes are made. The website is in [website/](website/README.md).
 
-See [CHANGELOG.md](CHANGELOG.md) for release notes.
+Release notes are on [GitHub Releases](https://github.com/oneo-me/nsgo-agio/releases), and bugs and plans in [GitHub Issues](https://github.com/oneo-me/nsgo-agio/issues).
 
 ## License
 
