@@ -14,6 +14,7 @@ Agio is Neorio's agent core: agent drivers, an in-process host, a wire protocol 
 
 - Never create sub-Agents or Git worktrees; work directly in the current checkout.
 - Commit or push only when the user asks.
+- An explicit request to publish a named version authorizes its release commit, the `v<version>` tag and their pushes; preparing a release or editing documents does not.
 
 ## Verification
 
@@ -22,10 +23,12 @@ Run `go tool nsgo check` and `go tool nsgo test` from the repository root, and `
 ## Documentation
 
 - Update a document only when a fact its reader needs changes.
-- Avoid secondary labels and descriptions that restate a heading or value.
-- Write only what code and comments cannot show: purpose, boundaries and reasons.
+- Avoid secondary labels and descriptions that restate a heading or value; let the layout explain.
+- Write only what code and comments cannot show: purpose, boundaries and reasons, not names, fields, defaults or step-by-step behavior.
 - Keep each document within its budget; check its size after editing and trim it when over.
-- Record completed user-visible outcomes as one-clause `Unreleased` bullets with references such as `(#12 by @alice)`, ordered by type. Before the first release, `Unreleased` is the first version's notes.
+- Record completed user-visible outcomes as one-clause bullets crediting each pull request's author, such as `(#12 by @alice)`, in a kebab-case fragment under `changelog.d/` headed by its Keep a Changelog type, never directly in `CHANGELOG.md`.
+- A release folds `changelog.d/` into a `## [X.Y.Z] - YYYY-MM-DD` section of `CHANGELOG.md`; remove that section once its GitHub Release is live.
+- Track planned work in GitHub Issues, never in a roadmap file.
 - Repair documents you touch instead of only appending to them.
 - Keep `README.md` and `README.zh-CN.md` equivalent; everything else, including code comments, is English.
 - Keep documentation on the code branch and reconcile it during merges.

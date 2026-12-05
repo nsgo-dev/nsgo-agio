@@ -19,7 +19,7 @@ export const site = {
   readmeZh: `${repo}/blob/main/README.zh-CN.md`,
   architecture: `${repo}/blob/main/ARCHITECTURE.md`,
   wire: `${repo}/blob/main/docs/architecture/wire.md`,
-  changelog: `${repo}/blob/main/CHANGELOG.md`,
+  changelog: `${repo}/releases`,
   license: `${repo}/blob/main/LICENSE`,
   issues: `${repo}/issues`,
   install: 'go get github.com/oneo-me/nsgo-agio',

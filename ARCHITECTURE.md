@@ -28,13 +28,17 @@ Agio is the agent core of NSGo apps, split out of Neorio: drivers that run codin
 - `host` and `wire` speak only `agent`'s neutral types; no package above the drivers reads a CLI's own protocol.
 - Views reach agents only through `agio.Backend`, so the same view shows local and remote agents. Requests run off the engine because a remote backend answers over the network.
 - `Create` returns once `State` shows the conversation; views rely on it to select what they created.
-- A conversation keeps the directory of its first message, as sessions cannot move between folders. Choosing another tool's model between runs ends the agent and keeps its session in `Earlier`; the next agent's first message opens with the earlier turns' requests and replies, which reading its history drops again. A new message interrupts a running one instead of queueing.
+- A conversation keeps the directory of its first message, as sessions cannot move between folders. A new message interrupts a running one instead of queueing.
+- Choosing another tool's model between runs ends the agent and keeps its session in `Earlier`. The next agent's first message opens with the earlier turns, which reading its history drops again.
 - Agents run with full access in their directory and are never asked for approval; a host signals only the process groups it started, or that an earlier process recorded in `host.Options.StateDir` and left running when it died, so a resumed session never has two agents writing it.
-- Agio persists nothing but the records of live agents' process groups in `StateDir`. An application that keeps conversations stores their `Cursor`, `Earlier`, `Dir`, `Model` and times and resumes them with `Create`, with the `SystemPrompt`, `Skills`, `MCPServers` and `Env` it gave, which agents do not keep, and passes the folders it remembers to `chatview.App`.
+- Agio persists nothing but the records of live agents' process groups in `StateDir`. An application that keeps conversations stores their `Cursor`, `Earlier`, `Dir`, `Model` and times, and passes its remembered folders to `chatview.App`.
+- Agents do not keep the `SystemPrompt`, `Skills`, `MCPServers` and `Env` an application gave, so it passes them again when it resumes a conversation with `Create`.
 - Skills are directories holding `SKILL.md`, offered for one session in each CLI's own way: pi's `--skill`, Codex's extra skill roots, and a temporary plugin for Claude Code and CodeBuddy Code, so their names carry the client's prefix; the other ACP CLIs get none.
-- System prompts, skills and MCP servers last one session and never change the user's configuration files. MCP servers, over stdio or streamable HTTP, join each CLI's own: Claude Code's `--mcp-config`, Codex's thread configuration, ACP's `mcpServers` and a temporary pi extension, which yields to a server of the same name in pi's `mcp.json`.
-- A conversation's `Env` is set over the environment of its agent's own process, so the commands it runs see it; its `PATH` only adds directories around the agent's, which `$PATH` stands for. Codex also gets it through the thread's `shell_environment_policy.set`, as a user's policy may filter names such as `*TOKEN*`, except `PATH`, to which Codex adds its own directories.
-- `host.Options.NoMemory` turns off the memory a CLI keeps across sessions, for an application keeping its own: Claude Code's and CodeBuddy Code's auto memory through their environment, and Codex's memories through its app server's configuration. The other CLIs are left as they are.
+- System prompts, skills and MCP servers last one session and never change the user's configuration files.
+- MCP servers, over stdio or streamable HTTP, join each CLI's own: Claude Code's `--mcp-config`, Codex's thread configuration, ACP's `mcpServers` and a temporary pi extension. In pi, a server of the same name in `mcp.json` wins.
+- A conversation's `Env` is set over the environment of its agent's own process, so the commands it runs see it. Its `PATH` only adds directories around the agent's, which `$PATH` stands for.
+- Codex also gets `Env`, except `PATH`, through the thread's `shell_environment_policy.set`, as a user's policy may filter names such as `*TOKEN*`.
+- `host.Options.NoMemory` turns off the memory a CLI keeps across sessions, for an application keeping its own. It reaches Claude Code, CodeBuddy Code and Codex; the other CLIs are left as they are.
 - An application that keeps the agents and models turned off passes them to `host.Options`. Limits are read again after a restart.
 
 ## Core flows
