@@ -1,14 +1,15 @@
 module github.com/oneo-me/nsgo-agio
 
-go 1.27.3
+go 1.27.4
 
 require (
-	github.com/nsgo-dev/nsgo v0.4.1-nightly.20261201.0.20261202112007-56bd8d3a2e9f
+	github.com/nsgo-dev/nsgo v0.5.0
 	go.yaml.in/yaml/v3 v3.0.6
 )
 
 require (
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
+	github.com/MoeForge/moejs v0.1.1 // indirect
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/clipperhouse/displaywidth v0.11.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
@@ -23,7 +24,6 @@ require (
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/makiuchi-d/gozxing v0.1.1 // indirect
 	github.com/modelcontextprotocol/go-sdk v1.9.0 // indirect
-	github.com/nsgo-dev/goja v0.1.0-nsgo.2.0.20261122032045-fee2b34506fc // indirect
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/sergi/go-diff v1.4.5 // indirect

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func TestNotificationsShowAsTheAppAndOpenTheirTask(t *testing.T) {
 	})
 	showTaskNotification(al.scope.Load(), taskNotification{ID: "a", Title: "Fix", Body: "The agent completed", Silent: true})
 	app.WaitUntil(5*time.Second, func() bool { return len(app.Notifications) == 1 })
-	if n := app.Notifications[0]; n != (core.Notification{ID: "a", Title: "Fix", Body: "The agent completed", Silent: true}) {
+	if n := app.Notifications[0]; !reflect.DeepEqual(n, core.Notification{ID: "a", Title: "Fix", Body: "The agent completed", Silent: true}) {
 		t.Fatalf("notification %+v", n)
 	}
 	app.PressNotification("a")
