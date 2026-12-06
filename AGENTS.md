@@ -1,12 +1,11 @@
 # Agio
 
-Agio is Neorio's agent core: agent drivers, an in-process host, a wire protocol and NSGo conversation views. Read [ARCHITECTURE.md](ARCHITECTURE.md) before coding.
+Agio is the agent core of NSGo apps: agent drivers, an in-process host, a wire protocol and NSGo conversation views. Read [ARCHITECTURE.md](ARCHITECTURE.md) before coding.
 
 ## Principles
 
 - Keep the [boundaries](ARCHITECTURE.md#boundaries): headless packages never import NSGo, and views reach agents only through `agio.Backend`.
-- Keep Agio product-neutral: Neorio's tasks, worktrees, Git and persistence stay in Neorio. Name the application through `agent.Client`, never in code.
-- A change to driver behavior shared with Neorio is made here first; Neorio follows once it depends on this module.
+- Keep Agio product-neutral: an application's tasks, worktrees, Git and persistence stay in the application. Name the application through `agent.Client`, never in code.
 - NSGo's `ui/chat` owns reusable chat components; build them there, not as wrappers here. NSGo comes from its published module pinned in `go.mod`.
 - Views say their words through `chatview/locales`, in English and Simplified Chinese.
 
