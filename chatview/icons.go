@@ -12,7 +12,7 @@ import (
 )
 
 // Marks are SVGs drawn in their own brand colors; the monochrome marks of
-// pi, xAI, Cursor and OpenCode use currentColor, which follows the text.
+// pi, xAI and OpenCode use currentColor, which follows the text.
 var (
 	//go:embed icons/pi.svg
 	piSVG []byte
@@ -24,8 +24,6 @@ var (
 	codeBuddySVG []byte
 	//go:embed icons/xai.svg
 	xaiSVG []byte
-	//go:embed icons/cursor.svg
-	cursorSVG []byte
 	//go:embed icons/opencode.svg
 	openCodeSVG []byte
 	//go:embed icons/antigravity.svg
@@ -38,7 +36,6 @@ var (
 	claudeIcon      = lazySVG(claudeSVG)
 	codeBuddyIcon   = lazySVG(codeBuddySVG)
 	xaiIcon         = lazySVG(xaiSVG)
-	cursorIcon      = lazySVG(cursorSVG)
 	openCodeIcon    = lazySVG(openCodeSVG)
 	antigravityIcon = lazySVG(antigravitySVG)
 	kiroIcon        = lazySVG(kiroSVG)
@@ -53,8 +50,6 @@ func toolIcon(tool agent.Tool) func() *core.SVG {
 		return codexIcon
 	case agent.Claude:
 		return claudeIcon
-	case agent.Cursor:
-		return cursorIcon
 	case agent.OpenCode:
 		return openCodeIcon
 	case agent.Grok:

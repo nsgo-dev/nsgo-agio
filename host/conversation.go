@@ -257,6 +257,10 @@ func (h *Host) start(c *conversation) {
 	}
 	tool, _ := agent.ParseKey(c.model)
 	d := h.driver(tool)
+	if tool.Retired() {
+		h.failRun(c, tool.Name()+" is no longer supported. Choose another agent to continue this conversation.")
+		return
+	}
 	if d == nil && h.disabled[tool] {
 		h.failRun(c, tool.Name()+" is turned off. Turn it on to continue this conversation.")
 		return

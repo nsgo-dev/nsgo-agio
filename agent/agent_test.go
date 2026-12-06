@@ -14,13 +14,15 @@ func TestKeysKeepPiCompatible(t *testing.T) {
 		{"opencode:ollama/qwen3:8b", "opencode", "ollama/qwen3:8b"},
 		{"pi:p/m", Pi, "p/m"},
 		{"custom:x", Pi, "custom:x"},
+		{"cursor:auto", "cursor", "auto"},
 	} {
 		tool, id := ParseKey(c.key)
 		if tool != c.tool || id != c.id {
 			t.Errorf("%s: %s %s", c.key, tool, id)
 		}
 	}
-	if Key(Pi, "p/m") != "p/m" || Key(Codex, "m") != "codex:m" || Tool("opencode").Name() != "OpenCode" {
+	if Key(Pi, "p/m") != "p/m" || Key(Codex, "m") != "codex:m" || Tool("opencode").Name() != "OpenCode" ||
+		Tool("cursor").Name() != "Cursor" || !Tool("cursor").Retired() || Codex.Retired() {
 		t.Fatal("keys")
 	}
 	if FirstLine(" a\nb ") != "a …" || Preview([]byte(`{"command":"ls\n-la"}`)) != "ls …" {

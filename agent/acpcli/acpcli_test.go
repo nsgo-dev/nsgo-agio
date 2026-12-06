@@ -21,21 +21,16 @@ func TestEveryOtherToolServesACP(t *testing.T) {
 	}
 }
 
-func TestLocateTriesEachNameAndReadsTheEnvironment(t *testing.T) {
+func TestLocateReadsTheEnvironment(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake CLIs are shell scripts")
 	}
 	bin := t.TempDir()
-	for _, name := range []string{"agent", "grok"} {
-		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755)
-	}
+	os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\n"), 0o755)
 	env := []string{"PATH=" + bin}
-	d, err := Locate(agent.Cursor, env)
-	if err != nil || d.Path != filepath.Join(bin, "agent") || d.AuthMethod != "cursor_login" {
-		t.Fatalf("cursor: %+v, %v", d, err)
-	}
-	if d, _ := Locate(agent.Grok, env); d.AuthMethod != "cached_token" {
-		t.Fatalf("grok: %+v", d.Spec)
+	d, err := Locate(agent.Grok, env)
+	if err != nil || d.Path != filepath.Join(bin, "grok") || d.AuthMethod != "cached_token" {
+		t.Fatalf("grok: %+v, %v", d, err)
 	}
 	if d, _ := Locate(agent.Grok, append(env, "XAI_API_KEY=k")); d.AuthMethod != "xai.api_key" || CLIs[agent.Grok].Spec.AuthMethod != "cached_token" {
 		t.Fatalf("grok with a key: %+v", d.Spec)

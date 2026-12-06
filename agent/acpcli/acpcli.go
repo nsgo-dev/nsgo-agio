@@ -1,5 +1,5 @@
 // Package acpcli runs the coding agent CLIs that serve the Agent Client
-// Protocol themselves, as T3 Code runs them: Cursor, OpenCode, Grok Build,
+// Protocol themselves, as T3 Code runs them: OpenCode, Grok Build,
 // Antigravity, Kiro, Muse Code and fx. Each reuses the sign-in its CLI
 // keeps, so the user signs in with the CLI first.
 package acpcli
@@ -24,11 +24,6 @@ type CLI struct {
 
 // CLIs are the supported CLIs by tool.
 var CLIs = map[agent.Tool]CLI{
-	// Cursor's CLI installs as cursor-agent and agent; its agent mode has
-	// full tool access.
-	agent.Cursor: {Names: []string{"cursor-agent", "agent"}, Spec: acp.Spec{
-		Tool: agent.Cursor, Provider: "Cursor", Args: []string{"acp"}, Modes: []string{"agent"},
-		AuthMethod: "cursor_login"}},
 	agent.OpenCode: {Names: []string{"opencode"}, Spec: acp.Spec{
 		Tool: agent.OpenCode, Provider: "OpenCode", Args: []string{"acp"}}},
 	// Grok Build approves every tool itself when told to on the command
