@@ -34,7 +34,6 @@ const (
 	Pi          Tool = "pi"
 	Codex       Tool = "codex"
 	Claude      Tool = "claude"
-	Cursor      Tool = "cursor"
 	OpenCode    Tool = "opencode"
 	Grok        Tool = "grok"
 	Antigravity Tool = "antigravity"
@@ -45,19 +44,32 @@ const (
 )
 
 // Tools lists the supported CLIs in presentation order.
-var Tools = []Tool{Pi, Codex, Claude, Cursor, OpenCode, Grok, Antigravity, Kiro, Muse, Fx, CodeBuddy}
+var Tools = []Tool{Pi, Codex, Claude, OpenCode, Grok, Antigravity, Kiro, Muse, Fx, CodeBuddy}
 
 var names = map[Tool]string{
-	Codex: "Codex", Claude: "Claude Code", Cursor: "Cursor", OpenCode: "OpenCode", Grok: "Grok Build",
+	Codex: "Codex", Claude: "Claude Code", OpenCode: "OpenCode", Grok: "Grok Build",
 	Antigravity: "Antigravity", Kiro: "Kiro", Muse: "Muse Code", Fx: "fx", CodeBuddy: "CodeBuddy Code",
 }
+
+// retired are tools no longer supported, kept so that conversations saved
+// with them are still named and not mistaken for pi's.
+var retired = map[Tool]string{"cursor": "Cursor"}
 
 // Name is the product name shown in the interface.
 func (t Tool) Name() string {
 	if name, ok := names[t]; ok {
 		return name
 	}
+	if name, ok := retired[t]; ok {
+		return name
+	}
 	return "pi"
+}
+
+// Retired reports whether t was supported once but no longer is.
+func (t Tool) Retired() bool {
+	_, ok := retired[t]
+	return ok
 }
 
 // Model is one selectable model of a tool.
@@ -97,13 +109,17 @@ func Key(tool Tool, id string) string {
 	return string(tool) + ":" + id
 }
 
-// ParseKey splits a model key. Keys without a known tool prefix are pi's.
+// ParseKey splits a model key. Keys without a known or retired tool prefix
+// are pi's.
 func ParseKey(key string) (Tool, string) {
 	if prefix, id, ok := strings.Cut(key, ":"); ok {
 		for _, t := range Tools {
 			if prefix == string(t) {
 				return t, id
 			}
+		}
+		if t := Tool(prefix); t.Retired() {
+			return t, id
 		}
 	}
 	return Pi, key

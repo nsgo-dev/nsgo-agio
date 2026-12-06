@@ -444,3 +444,18 @@ func lastErr(c *agio.Conversation) string {
 	}
 	return c.Turns[len(c.Turns)-1].Err
 }
+
+func TestConversationsOfARetiredToolSayItIsNoLongerSupported(t *testing.T) {
+	h := New(Options{Env: []string{}, Tools: []agent.Tool{agent.Claude}, Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	id, err := h.Create(agio.Create{Dir: t.TempDir(), Model: "cursor:auto", Cursor: "saved"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Send(id, agio.Message{Text: "go on"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, h, func(s agio.State) bool {
+		return strings.Contains(lastErr(s.Conversation(id)), "Cursor is no longer supported")
+	})
+}
