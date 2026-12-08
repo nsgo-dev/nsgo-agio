@@ -54,6 +54,9 @@ type Spec struct {
 	// Options are configuration option values sessions select when the
 	// agent offers them, such as Kiro's autopilot.
 	Options map[string]string
+	// HTTPMCP passes MCP servers over HTTP to an agent that reaches them
+	// without declaring it, as Antigravity does.
+	HTTPMCP bool
 }
 
 // Driver runs an ACP agent CLI as an agent.Driver.
@@ -211,11 +214,11 @@ func newSession(dir string, servers []any) map[string]any {
 
 // mcpServers lists servers as sessions take them, failing when the agent
 // cannot reach one.
-func mcpServers(servers []agent.MCPServer, caps capabilities) ([]any, error) {
+func mcpServers(servers []agent.MCPServer, caps capabilities, http bool) ([]any, error) {
 	list := []any{}
 	for _, m := range servers {
 		if m.HTTP() {
-			if !caps.MCPCapabilities.HTTP {
+			if !caps.MCPCapabilities.HTTP && !http {
 				return nil, fmt.Errorf("%w: %s", agent.ErrMCPHTTP, m.Name)
 			}
 			list = append(list, map[string]any{"type": "http", "name": m.Name, "url": m.URL, "headers": variables(m.Headers)})

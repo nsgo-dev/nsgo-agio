@@ -330,6 +330,20 @@ func TestMCPServersGoInTheSession(t *testing.T) {
 	if _, _, err := d.Start(agent.StartOptions{Dir: t.TempDir(), MCPServers: servers}, func(agent.Event) {}, nil); !errors.Is(err, agent.ErrMCPHTTP) {
 		t.Fatalf("err = %v", err)
 	}
+
+	// A Spec can pass them to an agent that reaches them undeclared.
+	d, methods = fakeDriver(t)
+	d.HTTPMCP = true
+	servers = []agent.MCPServer{{Name: "web", URL: "https://example.com/mcp", Headers: map[string]string{"Authorization": "Bearer t"}}}
+	s, _, err = d.Start(agent.StartOptions{Dir: t.TempDir(), MCPServers: servers}, func(agent.Event) {}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close(time.Second)
+	want = `"mcpServers":[{"headers":[{"name":"Authorization","value":"Bearer t"}],"name":"web","type":"http","url":"https://example.com/mcp"}]`
+	if log := strings.Join(methods(), "\n"); !strings.Contains(log, want) {
+		t.Fatalf("session/new without HTTP servers: %s", log)
+	}
 }
 
 func TestSkillsGoInATemporaryPlugin(t *testing.T) {

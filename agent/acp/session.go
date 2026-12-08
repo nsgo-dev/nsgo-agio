@@ -73,7 +73,7 @@ func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit f
 // permission prompts and the Spec's options.
 func (s *session) open(ctx context.Context, d *Driver, o agent.StartOptions) error {
 	c := s.conn
-	servers, err := mcpServers(o.MCPServers, c.caps)
+	servers, err := mcpServers(o.MCPServers, c.caps, d.HTTPMCP)
 	params := d.withMeta(newSession(o.Dir, servers), o.SystemPrompt)
 	var st state
 	switch {
