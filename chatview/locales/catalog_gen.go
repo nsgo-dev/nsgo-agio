@@ -29,6 +29,8 @@ func In(locale string) Messages { return Messages{lang: Catalog.Match(locale)} }
 // For returns the messages in the language the app shows under cx
 // (i18n.Language), their times as the user reads them; a binding that
 // says them follows both as they change.
+//
+//go:noinline
 func For(cx *core.Scope) Messages {
 	msgs := In(i18n.Language(cx))
 	msgs.hc = cx.Env().LocaleSettings().HourCycle
@@ -36,8 +38,8 @@ func For(cx *core.Scope) Messages {
 }
 
 // Parameters names the parameters of each message that has some, by
-// its method, for the TSX declarations of the messages
-// (tsx.RegisterMessages).
+// its method, for code that calls the messages by name, such as a
+// binding that declares them to another language.
 var Parameters = map[string][]string{
 	"ContextUsed":             {"percent"},
 	"DurationSeconds":         {"count"},
@@ -304,361 +306,25 @@ var keyOfText = [numTexts]string{
 }
 
 // textsEn are the messages without arguments in en.
-var textsEn = i18n.NewTexts(""+
-	"Message"+
-	"Send"+
-	"Stop"+
-	"Jump to latest"+
-	"Reply…"+
-	"Ask the agent to do something…"+
-	"Interrupt and redirect…"+
-	"Looking for coding agents…"+
-	"No coding agent found. Install a supported one, such as Claude Code, Codex or Grok Build, then look again."+
-	"Look again"+
-	"Starting the agent…"+
-	"Loading the conversation…"+
-	"Thinking"+
-	"Thinking"+
-	"Minimal"+
-	"Low"+
-	"Medium"+
-	"High"+
-	"Extra high"+
-	"Max"+
-	"Ultra"+
-	"Standard"+
-	"Fast"+
-	"Search models"+
-	"Context window"+
-	"Think"+
-	"Run"+
-	"Read"+
-	"Edit"+
-	"Search"+
-	"List"+
-	"Tool"+
-	"Thought"+
-	"Worked"+
-	"Untitled task"+
-	"Remove"+
-	"Show or hide the sidebar"+
-	"Resize the sidebar"+
-	"Settings"+
-	"Search settings"+
-	"Results"+
-	"No matching settings"+
-	"Close"+
-	"Agents"+
-	"Choose a folder…"+
-	"Usage limit"+
-	"Weekly limit"+
-	"Balance"+
-	"Resets soon"+
-	"Sign-in expired. Use the agent again to refresh it."+
-	"Sign-in expired"+
-	"Unavailable"+
-	"Limits are rate-limited right now; retrying shortly."+
-	"Sign in again to read limits."+
-	"Refreshing…"+
-	"File"+
-	"Settings…"+
-	"Check for Updates…"+
-	"Updates"+
-	"Checked daily; a newer version is offered when one is out."+
-	"Check for Updates"+
-	"Coding agents"+
-	"Checking…"+
-	"Checking…"+
-	"Check again"+
-	"Not found on the login shell PATH"+
-	"Off for new conversations"+
-	"Select all"+
-	"Select none"+
-	"No matching results."+
-	"Choose a model"+
-	"Looking for models…"+
-	"No models are enabled. Enable them in Settings › Agents."+
-	"Appearance"+
-	"Follow system"+
-	"Light"+
-	"Dark"+
-	"New task"+
-	"Running"+
-	"Today"+
-	"Yesterday"+
-	"Previous 7 days"+
-	"Previous 30 days"+
-	"Older"+
-	"No tasks yet."+
-	"Choose the project in the question, then describe the task."+
-	"Choose a project",
+var textsEn = i18n.NewTexts("MessageSendStopJump to latestReply…Ask the agent to do something…Interrupt and redirect…Looking for coding agents…No coding agent found. Install a supported one, such as Claude Code, Codex or Grok Build, then look again.Look againStarting the agent…Loading the conversation…ThinkingThinkingMinimalLowMediumHighExtra highMaxUltraStandardFastSearch modelsContext windowThinkRunReadEditSearchListToolThoughtWorkedUntitled taskRemoveShow or hide the sidebarResize the sidebarSettingsSearch settingsResultsNo matching settingsCloseAgentsChoose a folder…Usage limitWeekly limitBalanceResets soonSign-in expired. Use the agent again to refresh it.Sign-in expiredUnavailableLimits are rate-limited right now; retrying shortly.Sign in again to read limits.Refreshing…FileSettings…Check for Updates…UpdatesChecked daily; a newer version is offered when one is out.Check for UpdatesCoding agentsChecking…Checking…Check againNot found on the login shell PATHOff for new conversationsSelect allSelect noneNo matching results.Choose a modelLooking for models…No models are enabled. Enable them in Settings › Agents.AppearanceFollow systemLightDarkNew taskRunningTodayYesterdayPrevious 7 daysPrevious 30 daysOlderNo tasks yet.Choose the project in the question, then describe the task.Choose a project",
 	[]uint16{
-		7,
-		4,
-		4,
-		14,
-		8,
-		32,
-		25,
-		28,
-		106,
-		10,
-		21,
-		27,
-		8,
-		8,
-		7,
-		3,
-		6,
-		4,
-		10,
-		3,
-		5,
-		8,
-		4,
-		13,
-		14,
-		5,
-		3,
-		4,
-		4,
-		6,
-		4,
-		4,
-		7,
-		6,
-		13,
-		6,
-		24,
-		18,
-		8,
-		15,
-		7,
-		20,
-		5,
-		6,
-		18,
-		11,
-		12,
-		7,
-		11,
-		51,
-		15,
-		11,
-		52,
-		29,
-		13,
-		4,
-		11,
-		20,
-		7,
-		58,
-		17,
-		13,
-		11,
-		11,
-		11,
-		33,
-		25,
-		10,
-		11,
-		20,
-		14,
-		21,
-		58,
-		10,
-		13,
-		5,
-		4,
-		8,
-		7,
-		5,
-		9,
-		15,
-		16,
-		5,
-		13,
-		59,
-		16,
+		7, 4, 4, 14, 8, 32, 25, 28, 106, 10, 21, 27, 8, 8, 7, 3,
+		6, 4, 10, 3, 5, 8, 4, 13, 14, 5, 3, 4, 4, 6, 4, 4,
+		7, 6, 13, 6, 24, 18, 8, 15, 7, 20, 5, 6, 18, 11, 12, 7,
+		11, 51, 15, 11, 52, 29, 13, 4, 11, 20, 7, 58, 17, 13, 11, 11,
+		11, 33, 25, 10, 11, 20, 14, 21, 58, 10, 13, 5, 4, 8, 7, 5,
+		9, 15, 16, 5, 13, 59, 16,
 	})
 
 // textsZhHans are the messages without arguments in zh-Hans.
-var textsZhHans = i18n.NewTexts(""+
-	"消息"+
-	"发送"+
-	"停止"+
-	"跳到最新"+
-	"回复…"+
-	"让智能体做点什么…"+
-	"中断并重新引导…"+
-	"正在查找编程智能体…"+
-	"没有找到编程智能体。请安装受支持的智能体，如 Claude Code、Codex 或 Grok Build，然后重新查找。"+
-	"重新查找"+
-	"正在启动智能体…"+
-	"正在加载对话…"+
-	"思考"+
-	"思考中…"+
-	"最低"+
-	"低"+
-	"中"+
-	"高"+
-	"超高"+
-	"最高"+
-	"极致"+
-	"标准"+
-	"快速"+
-	"搜索模型"+
-	"上下文窗口"+
-	"思考"+
-	"运行"+
-	"读取"+
-	"编辑"+
-	"搜索"+
-	"列出"+
-	"工具"+
-	"已思考"+
-	"已完成"+
-	"未命名任务"+
-	"移除"+
-	"显示或隐藏边栏"+
-	"调整边栏宽度"+
-	"设置"+
-	"搜索设置"+
-	"结果"+
-	"没有匹配的设置"+
-	"关闭"+
-	"智能体"+
-	"选择文件夹…"+
-	"用量限额"+
-	"每周限额"+
-	"余额"+
-	"即将重置"+
-	"登录已过期，再次使用该智能体即可刷新。"+
-	"登录已过期"+
-	"无法读取"+
-	"读取限额过于频繁，稍后自动重试。"+
-	"请重新登录以读取限额。"+
-	"正在刷新…"+
-	"文件"+
-	"设置…"+
-	"检查更新…"+
-	"更新"+
-	"每天自动检查，有新版本时会提示。"+
-	"检查更新"+
-	"编程智能体"+
-	"正在检查…"+
-	"正在检查…"+
-	"重新检查"+
-	"未在登录 Shell 的 PATH 中找到"+
-	"新对话不可用"+
-	"全选"+
-	"全不选"+
-	"没有匹配结果。"+
-	"选择模型"+
-	"正在查找模型…"+
-	"没有已启用的模型。请在“设置 › 智能体”中启用。"+
-	"外观"+
-	"跟随系统"+
-	"浅色"+
-	"深色"+
-	"新建任务"+
-	"进行中"+
-	"今天"+
-	"昨天"+
-	"过去 7 天"+
-	"过去 30 天"+
-	"更早"+
-	"暂无任务。"+
-	"点击问题中的项目可以更换，然后描述任务。"+
-	"选择项目",
+var textsZhHans = i18n.NewTexts("消息发送停止跳到最新回复…让智能体做点什么…中断并重新引导…正在查找编程智能体…没有找到编程智能体。请安装受支持的智能体，如 Claude Code、Codex 或 Grok Build，然后重新查找。重新查找正在启动智能体…正在加载对话…思考思考中…最低低中高超高最高极致标准快速搜索模型上下文窗口思考运行读取编辑搜索列出工具已思考已完成未命名任务移除显示或隐藏边栏调整边栏宽度设置搜索设置结果没有匹配的设置关闭智能体选择文件夹…用量限额每周限额余额即将重置登录已过期，再次使用该智能体即可刷新。登录已过期无法读取读取限额过于频繁，稍后自动重试。请重新登录以读取限额。正在刷新…文件设置…检查更新…更新每天自动检查，有新版本时会提示。检查更新编程智能体正在检查…正在检查…重新检查未在登录 Shell 的 PATH 中找到新对话不可用全选全不选没有匹配结果。选择模型正在查找模型…没有已启用的模型。请在“设置 › 智能体”中启用。外观跟随系统浅色深色新建任务进行中今天昨天过去 7 天过去 30 天更早暂无任务。点击问题中的项目可以更换，然后描述任务。选择项目",
 	[]uint16{
-		6,
-		6,
-		6,
-		12,
-		9,
-		27,
-		24,
-		30,
-		125,
-		12,
-		24,
-		21,
-		6,
-		12,
-		6,
-		3,
-		3,
-		3,
-		6,
-		6,
-		6,
-		6,
-		6,
-		12,
-		15,
-		6,
-		6,
-		6,
-		6,
-		6,
-		6,
-		6,
-		9,
-		9,
-		15,
-		6,
-		21,
-		18,
-		6,
-		12,
-		6,
-		21,
-		6,
-		9,
-		18,
-		12,
-		12,
-		6,
-		12,
-		57,
-		15,
-		12,
-		48,
-		33,
-		15,
-		6,
-		9,
-		15,
-		6,
-		48,
-		12,
-		15,
-		15,
-		15,
-		12,
-		37,
-		18,
-		6,
-		9,
-		21,
-		12,
-		21,
-		71,
-		6,
-		12,
-		6,
-		6,
-		12,
-		9,
-		6,
-		6,
-		12,
-		13,
-		6,
-		15,
-		60,
-		12,
+		6, 6, 6, 12, 9, 27, 24, 30, 125, 12, 24, 21, 6, 12, 6, 3,
+		3, 3, 6, 6, 6, 6, 6, 12, 15, 6, 6, 6, 6, 6, 6, 6,
+		9, 9, 15, 6, 21, 18, 6, 12, 6, 21, 6, 9, 18, 12, 12, 6,
+		12, 57, 15, 12, 48, 33, 15, 6, 9, 15, 6, 48, 12, 15, 15, 15,
+		12, 37, 18, 6, 9, 21, 12, 21, 71, 6, 12, 6, 6, 12, 9, 6,
+		6, 12, 13, 6, 15, 60, 12,
 	})
 
 // texts returns the messages without arguments in lang, nil for a
@@ -679,6 +345,8 @@ var suppliedTexts = map[string]*[numTexts]string{}
 
 // text says the message without arguments at i in the language of msgs,
 // else of the languages it falls back to, else of the source.
+//
+//go:noinline
 func (msgs Messages) text(i int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, textsEn.At(i))
@@ -696,6 +364,14 @@ func (msgs Messages) text(i int) string {
 			}
 		}
 	}
+}
+
+// textFor says the message without arguments at i in the language the app
+// shows under cx.
+//
+//go:noinline
+func textFor(cx *core.Scope, i int) string {
+	return In(i18n.Language(cx)).text(i)
 }
 
 // Supply adds the messages t has in lang to the catalog, over its own.
@@ -834,84 +510,84 @@ func (msgs Messages) arg(s string) string {
 // in the language the app shows under cx.
 //
 // What screen readers say of the composer's editor.
-func MessageInput(cx *core.Scope) string { return For(cx).MessageInput() }
+func MessageInput(cx *core.Scope) string { return textFor(cx, textMessageInput) }
 
 // MessageInput is the package's MessageInput in the language of msgs.
 func (msgs Messages) MessageInput() string { return msgs.text(textMessageInput) }
 
 // Send says "Send"
 // in the language the app shows under cx.
-func Send(cx *core.Scope) string { return For(cx).Send() }
+func Send(cx *core.Scope) string { return textFor(cx, textSend) }
 
 // Send is the package's Send in the language of msgs.
 func (msgs Messages) Send() string { return msgs.text(textSend) }
 
 // Stop says "Stop"
 // in the language the app shows under cx.
-func Stop(cx *core.Scope) string { return For(cx).Stop() }
+func Stop(cx *core.Scope) string { return textFor(cx, textStop) }
 
 // Stop is the package's Stop in the language of msgs.
 func (msgs Messages) Stop() string { return msgs.text(textStop) }
 
 // JumpLatest says "Jump to latest"
 // in the language the app shows under cx.
-func JumpLatest(cx *core.Scope) string { return For(cx).JumpLatest() }
+func JumpLatest(cx *core.Scope) string { return textFor(cx, textJumpLatest) }
 
 // JumpLatest is the package's JumpLatest in the language of msgs.
 func (msgs Messages) JumpLatest() string { return msgs.text(textJumpLatest) }
 
 // ReplyPlaceholder says "Reply…"
 // in the language the app shows under cx.
-func ReplyPlaceholder(cx *core.Scope) string { return For(cx).ReplyPlaceholder() }
+func ReplyPlaceholder(cx *core.Scope) string { return textFor(cx, textReplyPlaceholder) }
 
 // ReplyPlaceholder is the package's ReplyPlaceholder in the language of msgs.
 func (msgs Messages) ReplyPlaceholder() string { return msgs.text(textReplyPlaceholder) }
 
 // NewPlaceholder says "Ask the agent to do something…"
 // in the language the app shows under cx.
-func NewPlaceholder(cx *core.Scope) string { return For(cx).NewPlaceholder() }
+func NewPlaceholder(cx *core.Scope) string { return textFor(cx, textNewPlaceholder) }
 
 // NewPlaceholder is the package's NewPlaceholder in the language of msgs.
 func (msgs Messages) NewPlaceholder() string { return msgs.text(textNewPlaceholder) }
 
 // InterruptPlaceholder says "Interrupt and redirect…"
 // in the language the app shows under cx.
-func InterruptPlaceholder(cx *core.Scope) string { return For(cx).InterruptPlaceholder() }
+func InterruptPlaceholder(cx *core.Scope) string { return textFor(cx, textInterruptPlaceholder) }
 
 // InterruptPlaceholder is the package's InterruptPlaceholder in the language of msgs.
 func (msgs Messages) InterruptPlaceholder() string { return msgs.text(textInterruptPlaceholder) }
 
 // LookingForAgents says "Looking for coding agents…"
 // in the language the app shows under cx.
-func LookingForAgents(cx *core.Scope) string { return For(cx).LookingForAgents() }
+func LookingForAgents(cx *core.Scope) string { return textFor(cx, textLookingForAgents) }
 
 // LookingForAgents is the package's LookingForAgents in the language of msgs.
 func (msgs Messages) LookingForAgents() string { return msgs.text(textLookingForAgents) }
 
 // NoAgents says "No coding agent found. Install a supported one, such as Claude Code, Codex or Grok Build, then look again."
 // in the language the app shows under cx.
-func NoAgents(cx *core.Scope) string { return For(cx).NoAgents() }
+func NoAgents(cx *core.Scope) string { return textFor(cx, textNoAgents) }
 
 // NoAgents is the package's NoAgents in the language of msgs.
 func (msgs Messages) NoAgents() string { return msgs.text(textNoAgents) }
 
 // LookAgain says "Look again"
 // in the language the app shows under cx.
-func LookAgain(cx *core.Scope) string { return For(cx).LookAgain() }
+func LookAgain(cx *core.Scope) string { return textFor(cx, textLookAgain) }
 
 // LookAgain is the package's LookAgain in the language of msgs.
 func (msgs Messages) LookAgain() string { return msgs.text(textLookAgain) }
 
 // StartingStatus says "Starting the agent…"
 // in the language the app shows under cx.
-func StartingStatus(cx *core.Scope) string { return For(cx).StartingStatus() }
+func StartingStatus(cx *core.Scope) string { return textFor(cx, textStartingStatus) }
 
 // StartingStatus is the package's StartingStatus in the language of msgs.
 func (msgs Messages) StartingStatus() string { return msgs.text(textStartingStatus) }
 
 // LoadingHistory says "Loading the conversation…"
 // in the language the app shows under cx.
-func LoadingHistory(cx *core.Scope) string { return For(cx).LoadingHistory() }
+func LoadingHistory(cx *core.Scope) string { return textFor(cx, textLoadingHistory) }
 
 // LoadingHistory is the package's LoadingHistory in the language of msgs.
 func (msgs Messages) LoadingHistory() string { return msgs.text(textLoadingHistory) }
@@ -920,7 +596,7 @@ func (msgs Messages) LoadingHistory() string { return msgs.text(textLoadingHisto
 // in the language the app shows under cx.
 //
 // The reasoning level picker's name.
-func Thinking(cx *core.Scope) string { return For(cx).Thinking() }
+func Thinking(cx *core.Scope) string { return textFor(cx, textThinking) }
 
 // Thinking is the package's Thinking in the language of msgs.
 func (msgs Messages) Thinking() string { return msgs.text(textThinking) }
@@ -929,84 +605,84 @@ func (msgs Messages) Thinking() string { return msgs.text(textThinking) }
 // in the language the app shows under cx.
 //
 // A running group's title while the agent reasons.
-func ThinkingStatus(cx *core.Scope) string { return For(cx).ThinkingStatus() }
+func ThinkingStatus(cx *core.Scope) string { return textFor(cx, textThinkingStatus) }
 
 // ThinkingStatus is the package's ThinkingStatus in the language of msgs.
 func (msgs Messages) ThinkingStatus() string { return msgs.text(textThinkingStatus) }
 
 // ThinkingMinimal says "Minimal"
 // in the language the app shows under cx.
-func ThinkingMinimal(cx *core.Scope) string { return For(cx).ThinkingMinimal() }
+func ThinkingMinimal(cx *core.Scope) string { return textFor(cx, textThinkingMinimal) }
 
 // ThinkingMinimal is the package's ThinkingMinimal in the language of msgs.
 func (msgs Messages) ThinkingMinimal() string { return msgs.text(textThinkingMinimal) }
 
 // ThinkingLow says "Low"
 // in the language the app shows under cx.
-func ThinkingLow(cx *core.Scope) string { return For(cx).ThinkingLow() }
+func ThinkingLow(cx *core.Scope) string { return textFor(cx, textThinkingLow) }
 
 // ThinkingLow is the package's ThinkingLow in the language of msgs.
 func (msgs Messages) ThinkingLow() string { return msgs.text(textThinkingLow) }
 
 // ThinkingMedium says "Medium"
 // in the language the app shows under cx.
-func ThinkingMedium(cx *core.Scope) string { return For(cx).ThinkingMedium() }
+func ThinkingMedium(cx *core.Scope) string { return textFor(cx, textThinkingMedium) }
 
 // ThinkingMedium is the package's ThinkingMedium in the language of msgs.
 func (msgs Messages) ThinkingMedium() string { return msgs.text(textThinkingMedium) }
 
 // ThinkingHigh says "High"
 // in the language the app shows under cx.
-func ThinkingHigh(cx *core.Scope) string { return For(cx).ThinkingHigh() }
+func ThinkingHigh(cx *core.Scope) string { return textFor(cx, textThinkingHigh) }
 
 // ThinkingHigh is the package's ThinkingHigh in the language of msgs.
 func (msgs Messages) ThinkingHigh() string { return msgs.text(textThinkingHigh) }
 
 // ThinkingXhigh says "Extra high"
 // in the language the app shows under cx.
-func ThinkingXhigh(cx *core.Scope) string { return For(cx).ThinkingXhigh() }
+func ThinkingXhigh(cx *core.Scope) string { return textFor(cx, textThinkingXhigh) }
 
 // ThinkingXhigh is the package's ThinkingXhigh in the language of msgs.
 func (msgs Messages) ThinkingXhigh() string { return msgs.text(textThinkingXhigh) }
 
 // ThinkingMax says "Max"
 // in the language the app shows under cx.
-func ThinkingMax(cx *core.Scope) string { return For(cx).ThinkingMax() }
+func ThinkingMax(cx *core.Scope) string { return textFor(cx, textThinkingMax) }
 
 // ThinkingMax is the package's ThinkingMax in the language of msgs.
 func (msgs Messages) ThinkingMax() string { return msgs.text(textThinkingMax) }
 
 // ThinkingUltra says "Ultra"
 // in the language the app shows under cx.
-func ThinkingUltra(cx *core.Scope) string { return For(cx).ThinkingUltra() }
+func ThinkingUltra(cx *core.Scope) string { return textFor(cx, textThinkingUltra) }
 
 // ThinkingUltra is the package's ThinkingUltra in the language of msgs.
 func (msgs Messages) ThinkingUltra() string { return msgs.text(textThinkingUltra) }
 
 // TierStandard says "Standard"
 // in the language the app shows under cx.
-func TierStandard(cx *core.Scope) string { return For(cx).TierStandard() }
+func TierStandard(cx *core.Scope) string { return textFor(cx, textTierStandard) }
 
 // TierStandard is the package's TierStandard in the language of msgs.
 func (msgs Messages) TierStandard() string { return msgs.text(textTierStandard) }
 
 // TierFast says "Fast"
 // in the language the app shows under cx.
-func TierFast(cx *core.Scope) string { return For(cx).TierFast() }
+func TierFast(cx *core.Scope) string { return textFor(cx, textTierFast) }
 
 // TierFast is the package's TierFast in the language of msgs.
 func (msgs Messages) TierFast() string { return msgs.text(textTierFast) }
 
 // SearchModels says "Search models"
 // in the language the app shows under cx.
-func SearchModels(cx *core.Scope) string { return For(cx).SearchModels() }
+func SearchModels(cx *core.Scope) string { return textFor(cx, textSearchModels) }
 
 // SearchModels is the package's SearchModels in the language of msgs.
 func (msgs Messages) SearchModels() string { return msgs.text(textSearchModels) }
 
 // ContextWindow says "Context window"
 // in the language the app shows under cx.
-func ContextWindow(cx *core.Scope) string { return For(cx).ContextWindow() }
+func ContextWindow(cx *core.Scope) string { return textFor(cx, textContextWindow) }
 
 // ContextWindow is the package's ContextWindow in the language of msgs.
 func (msgs Messages) ContextWindow() string { return msgs.text(textContextWindow) }
@@ -1136,49 +812,49 @@ func (msgs Messages) DurationDays(count int) string {
 
 // ActionThink says "Think"
 // in the language the app shows under cx.
-func ActionThink(cx *core.Scope) string { return For(cx).ActionThink() }
+func ActionThink(cx *core.Scope) string { return textFor(cx, textActionThink) }
 
 // ActionThink is the package's ActionThink in the language of msgs.
 func (msgs Messages) ActionThink() string { return msgs.text(textActionThink) }
 
 // ActionRun says "Run"
 // in the language the app shows under cx.
-func ActionRun(cx *core.Scope) string { return For(cx).ActionRun() }
+func ActionRun(cx *core.Scope) string { return textFor(cx, textActionRun) }
 
 // ActionRun is the package's ActionRun in the language of msgs.
 func (msgs Messages) ActionRun() string { return msgs.text(textActionRun) }
 
 // ActionRead says "Read"
 // in the language the app shows under cx.
-func ActionRead(cx *core.Scope) string { return For(cx).ActionRead() }
+func ActionRead(cx *core.Scope) string { return textFor(cx, textActionRead) }
 
 // ActionRead is the package's ActionRead in the language of msgs.
 func (msgs Messages) ActionRead() string { return msgs.text(textActionRead) }
 
 // ActionEdit says "Edit"
 // in the language the app shows under cx.
-func ActionEdit(cx *core.Scope) string { return For(cx).ActionEdit() }
+func ActionEdit(cx *core.Scope) string { return textFor(cx, textActionEdit) }
 
 // ActionEdit is the package's ActionEdit in the language of msgs.
 func (msgs Messages) ActionEdit() string { return msgs.text(textActionEdit) }
 
 // ActionSearch says "Search"
 // in the language the app shows under cx.
-func ActionSearch(cx *core.Scope) string { return For(cx).ActionSearch() }
+func ActionSearch(cx *core.Scope) string { return textFor(cx, textActionSearch) }
 
 // ActionSearch is the package's ActionSearch in the language of msgs.
 func (msgs Messages) ActionSearch() string { return msgs.text(textActionSearch) }
 
 // ActionList says "List"
 // in the language the app shows under cx.
-func ActionList(cx *core.Scope) string { return For(cx).ActionList() }
+func ActionList(cx *core.Scope) string { return textFor(cx, textActionList) }
 
 // ActionList is the package's ActionList in the language of msgs.
 func (msgs Messages) ActionList() string { return msgs.text(textActionList) }
 
 // ActionTool says "Tool"
 // in the language the app shows under cx.
-func ActionTool(cx *core.Scope) string { return For(cx).ActionTool() }
+func ActionTool(cx *core.Scope) string { return textFor(cx, textActionTool) }
 
 // ActionTool is the package's ActionTool in the language of msgs.
 func (msgs Messages) ActionTool() string { return msgs.text(textActionTool) }
@@ -1419,14 +1095,14 @@ func (msgs Messages) CountTool(count int) string {
 
 // Thought says "Thought"
 // in the language the app shows under cx.
-func Thought(cx *core.Scope) string { return For(cx).Thought() }
+func Thought(cx *core.Scope) string { return textFor(cx, textThought) }
 
 // Thought is the package's Thought in the language of msgs.
 func (msgs Messages) Thought() string { return msgs.text(textThought) }
 
 // Worked says "Worked"
 // in the language the app shows under cx.
-func Worked(cx *core.Scope) string { return For(cx).Worked() }
+func Worked(cx *core.Scope) string { return textFor(cx, textWorked) }
 
 // Worked is the package's Worked in the language of msgs.
 func (msgs Messages) Worked() string { return msgs.text(textWorked) }
@@ -1501,77 +1177,77 @@ func (msgs Messages) StoppedAfter(duration string) string {
 // in the language the app shows under cx.
 //
 // A task's title before its agent names it.
-func Untitled(cx *core.Scope) string { return For(cx).Untitled() }
+func Untitled(cx *core.Scope) string { return textFor(cx, textUntitled) }
 
 // Untitled is the package's Untitled in the language of msgs.
 func (msgs Messages) Untitled() string { return msgs.text(textUntitled) }
 
 // RemoveConversation says "Remove"
 // in the language the app shows under cx.
-func RemoveConversation(cx *core.Scope) string { return For(cx).RemoveConversation() }
+func RemoveConversation(cx *core.Scope) string { return textFor(cx, textRemoveConversation) }
 
 // RemoveConversation is the package's RemoveConversation in the language of msgs.
 func (msgs Messages) RemoveConversation() string { return msgs.text(textRemoveConversation) }
 
 // ToggleSidebar says "Show or hide the sidebar"
 // in the language the app shows under cx.
-func ToggleSidebar(cx *core.Scope) string { return For(cx).ToggleSidebar() }
+func ToggleSidebar(cx *core.Scope) string { return textFor(cx, textToggleSidebar) }
 
 // ToggleSidebar is the package's ToggleSidebar in the language of msgs.
 func (msgs Messages) ToggleSidebar() string { return msgs.text(textToggleSidebar) }
 
 // ResizeSidebar says "Resize the sidebar"
 // in the language the app shows under cx.
-func ResizeSidebar(cx *core.Scope) string { return For(cx).ResizeSidebar() }
+func ResizeSidebar(cx *core.Scope) string { return textFor(cx, textResizeSidebar) }
 
 // ResizeSidebar is the package's ResizeSidebar in the language of msgs.
 func (msgs Messages) ResizeSidebar() string { return msgs.text(textResizeSidebar) }
 
 // Settings says "Settings"
 // in the language the app shows under cx.
-func Settings(cx *core.Scope) string { return For(cx).Settings() }
+func Settings(cx *core.Scope) string { return textFor(cx, textSettings) }
 
 // Settings is the package's Settings in the language of msgs.
 func (msgs Messages) Settings() string { return msgs.text(textSettings) }
 
 // SearchSettings says "Search settings"
 // in the language the app shows under cx.
-func SearchSettings(cx *core.Scope) string { return For(cx).SearchSettings() }
+func SearchSettings(cx *core.Scope) string { return textFor(cx, textSearchSettings) }
 
 // SearchSettings is the package's SearchSettings in the language of msgs.
 func (msgs Messages) SearchSettings() string { return msgs.text(textSearchSettings) }
 
 // SettingsResults says "Results"
 // in the language the app shows under cx.
-func SettingsResults(cx *core.Scope) string { return For(cx).SettingsResults() }
+func SettingsResults(cx *core.Scope) string { return textFor(cx, textSettingsResults) }
 
 // SettingsResults is the package's SettingsResults in the language of msgs.
 func (msgs Messages) SettingsResults() string { return msgs.text(textSettingsResults) }
 
 // NoMatchingSettings says "No matching settings"
 // in the language the app shows under cx.
-func NoMatchingSettings(cx *core.Scope) string { return For(cx).NoMatchingSettings() }
+func NoMatchingSettings(cx *core.Scope) string { return textFor(cx, textNoMatchingSettings) }
 
 // NoMatchingSettings is the package's NoMatchingSettings in the language of msgs.
 func (msgs Messages) NoMatchingSettings() string { return msgs.text(textNoMatchingSettings) }
 
 // CloseSettings says "Close"
 // in the language the app shows under cx.
-func CloseSettings(cx *core.Scope) string { return For(cx).CloseSettings() }
+func CloseSettings(cx *core.Scope) string { return textFor(cx, textCloseSettings) }
 
 // CloseSettings is the package's CloseSettings in the language of msgs.
 func (msgs Messages) CloseSettings() string { return msgs.text(textCloseSettings) }
 
 // Agents says "Agents"
 // in the language the app shows under cx.
-func Agents(cx *core.Scope) string { return For(cx).Agents() }
+func Agents(cx *core.Scope) string { return textFor(cx, textAgents) }
 
 // Agents is the package's Agents in the language of msgs.
 func (msgs Messages) Agents() string { return msgs.text(textAgents) }
 
 // ChooseFolder says "Choose a folder…"
 // in the language the app shows under cx.
-func ChooseFolder(cx *core.Scope) string { return For(cx).ChooseFolder() }
+func ChooseFolder(cx *core.Scope) string { return textFor(cx, textChooseFolder) }
 
 // ChooseFolder is the package's ChooseFolder in the language of msgs.
 func (msgs Messages) ChooseFolder() string { return msgs.text(textChooseFolder) }
@@ -1600,14 +1276,14 @@ func (msgs Messages) QuotaDetails(account string) string {
 
 // QuotaLimit says "Usage limit"
 // in the language the app shows under cx.
-func QuotaLimit(cx *core.Scope) string { return For(cx).QuotaLimit() }
+func QuotaLimit(cx *core.Scope) string { return textFor(cx, textQuotaLimit) }
 
 // QuotaLimit is the package's QuotaLimit in the language of msgs.
 func (msgs Messages) QuotaLimit() string { return msgs.text(textQuotaLimit) }
 
 // QuotaWeekly says "Weekly limit"
 // in the language the app shows under cx.
-func QuotaWeekly(cx *core.Scope) string { return For(cx).QuotaWeekly() }
+func QuotaWeekly(cx *core.Scope) string { return textFor(cx, textQuotaWeekly) }
 
 // QuotaWeekly is the package's QuotaWeekly in the language of msgs.
 func (msgs Messages) QuotaWeekly() string { return msgs.text(textQuotaWeekly) }
@@ -1680,14 +1356,14 @@ func (msgs Messages) QuotaLeft(percent string) string {
 
 // QuotaBalance says "Balance"
 // in the language the app shows under cx.
-func QuotaBalance(cx *core.Scope) string { return For(cx).QuotaBalance() }
+func QuotaBalance(cx *core.Scope) string { return textFor(cx, textQuotaBalance) }
 
 // QuotaBalance is the package's QuotaBalance in the language of msgs.
 func (msgs Messages) QuotaBalance() string { return msgs.text(textQuotaBalance) }
 
 // QuotaResetsSoon says "Resets soon"
 // in the language the app shows under cx.
-func QuotaResetsSoon(cx *core.Scope) string { return For(cx).QuotaResetsSoon() }
+func QuotaResetsSoon(cx *core.Scope) string { return textFor(cx, textQuotaResetsSoon) }
 
 // QuotaResetsSoon is the package's QuotaResetsSoon in the language of msgs.
 func (msgs Messages) QuotaResetsSoon() string { return msgs.text(textQuotaResetsSoon) }
@@ -1830,35 +1506,35 @@ func (msgs Messages) QuotaResetsDaysHours(days int, hours int) string {
 
 // QuotaExpired says "Sign-in expired. Use the agent again to refresh it."
 // in the language the app shows under cx.
-func QuotaExpired(cx *core.Scope) string { return For(cx).QuotaExpired() }
+func QuotaExpired(cx *core.Scope) string { return textFor(cx, textQuotaExpired) }
 
 // QuotaExpired is the package's QuotaExpired in the language of msgs.
 func (msgs Messages) QuotaExpired() string { return msgs.text(textQuotaExpired) }
 
 // QuotaExpiredShort says "Sign-in expired"
 // in the language the app shows under cx.
-func QuotaExpiredShort(cx *core.Scope) string { return For(cx).QuotaExpiredShort() }
+func QuotaExpiredShort(cx *core.Scope) string { return textFor(cx, textQuotaExpiredShort) }
 
 // QuotaExpiredShort is the package's QuotaExpiredShort in the language of msgs.
 func (msgs Messages) QuotaExpiredShort() string { return msgs.text(textQuotaExpiredShort) }
 
 // QuotaUnavailable says "Unavailable"
 // in the language the app shows under cx.
-func QuotaUnavailable(cx *core.Scope) string { return For(cx).QuotaUnavailable() }
+func QuotaUnavailable(cx *core.Scope) string { return textFor(cx, textQuotaUnavailable) }
 
 // QuotaUnavailable is the package's QuotaUnavailable in the language of msgs.
 func (msgs Messages) QuotaUnavailable() string { return msgs.text(textQuotaUnavailable) }
 
 // QuotaRateLimited says "Limits are rate-limited right now; retrying shortly."
 // in the language the app shows under cx.
-func QuotaRateLimited(cx *core.Scope) string { return For(cx).QuotaRateLimited() }
+func QuotaRateLimited(cx *core.Scope) string { return textFor(cx, textQuotaRateLimited) }
 
 // QuotaRateLimited is the package's QuotaRateLimited in the language of msgs.
 func (msgs Messages) QuotaRateLimited() string { return msgs.text(textQuotaRateLimited) }
 
 // QuotaSignin says "Sign in again to read limits."
 // in the language the app shows under cx.
-func QuotaSignin(cx *core.Scope) string { return For(cx).QuotaSignin() }
+func QuotaSignin(cx *core.Scope) string { return textFor(cx, textQuotaSignin) }
 
 // QuotaSignin is the package's QuotaSignin in the language of msgs.
 func (msgs Messages) QuotaSignin() string { return msgs.text(textQuotaSignin) }
@@ -1931,35 +1607,35 @@ func (msgs Messages) QuotaRefresh(account string) string {
 
 // QuotaRefreshing says "Refreshing…"
 // in the language the app shows under cx.
-func QuotaRefreshing(cx *core.Scope) string { return For(cx).QuotaRefreshing() }
+func QuotaRefreshing(cx *core.Scope) string { return textFor(cx, textQuotaRefreshing) }
 
 // QuotaRefreshing is the package's QuotaRefreshing in the language of msgs.
 func (msgs Messages) QuotaRefreshing() string { return msgs.text(textQuotaRefreshing) }
 
 // FileMenu says "File"
 // in the language the app shows under cx.
-func FileMenu(cx *core.Scope) string { return For(cx).FileMenu() }
+func FileMenu(cx *core.Scope) string { return textFor(cx, textFileMenu) }
 
 // FileMenu is the package's FileMenu in the language of msgs.
 func (msgs Messages) FileMenu() string { return msgs.text(textFileMenu) }
 
 // SettingsMenuItem says "Settings…"
 // in the language the app shows under cx.
-func SettingsMenuItem(cx *core.Scope) string { return For(cx).SettingsMenuItem() }
+func SettingsMenuItem(cx *core.Scope) string { return textFor(cx, textSettingsMenuItem) }
 
 // SettingsMenuItem is the package's SettingsMenuItem in the language of msgs.
 func (msgs Messages) SettingsMenuItem() string { return msgs.text(textSettingsMenuItem) }
 
 // CheckForUpdatesMenuItem says "Check for Updates…"
 // in the language the app shows under cx.
-func CheckForUpdatesMenuItem(cx *core.Scope) string { return For(cx).CheckForUpdatesMenuItem() }
+func CheckForUpdatesMenuItem(cx *core.Scope) string { return textFor(cx, textCheckForUpdatesMenuItem) }
 
 // CheckForUpdatesMenuItem is the package's CheckForUpdatesMenuItem in the language of msgs.
 func (msgs Messages) CheckForUpdatesMenuItem() string { return msgs.text(textCheckForUpdatesMenuItem) }
 
 // Updates says "Updates"
 // in the language the app shows under cx.
-func Updates(cx *core.Scope) string { return For(cx).Updates() }
+func Updates(cx *core.Scope) string { return textFor(cx, textUpdates) }
 
 // Updates is the package's Updates in the language of msgs.
 func (msgs Messages) Updates() string { return msgs.text(textUpdates) }
@@ -1988,56 +1664,56 @@ func (msgs Messages) CurrentVersion(version string) string {
 
 // UpdatesDetail says "Checked daily; a newer version is offered when one is out."
 // in the language the app shows under cx.
-func UpdatesDetail(cx *core.Scope) string { return For(cx).UpdatesDetail() }
+func UpdatesDetail(cx *core.Scope) string { return textFor(cx, textUpdatesDetail) }
 
 // UpdatesDetail is the package's UpdatesDetail in the language of msgs.
 func (msgs Messages) UpdatesDetail() string { return msgs.text(textUpdatesDetail) }
 
 // CheckForUpdates says "Check for Updates"
 // in the language the app shows under cx.
-func CheckForUpdates(cx *core.Scope) string { return For(cx).CheckForUpdates() }
+func CheckForUpdates(cx *core.Scope) string { return textFor(cx, textCheckForUpdates) }
 
 // CheckForUpdates is the package's CheckForUpdates in the language of msgs.
 func (msgs Messages) CheckForUpdates() string { return msgs.text(textCheckForUpdates) }
 
 // CodingAgents says "Coding agents"
 // in the language the app shows under cx.
-func CodingAgents(cx *core.Scope) string { return For(cx).CodingAgents() }
+func CodingAgents(cx *core.Scope) string { return textFor(cx, textCodingAgents) }
 
 // CodingAgents is the package's CodingAgents in the language of msgs.
 func (msgs Messages) CodingAgents() string { return msgs.text(textCodingAgents) }
 
 // CheckingAgent says "Checking…"
 // in the language the app shows under cx.
-func CheckingAgent(cx *core.Scope) string { return For(cx).CheckingAgent() }
+func CheckingAgent(cx *core.Scope) string { return textFor(cx, textCheckingAgent) }
 
 // CheckingAgent is the package's CheckingAgent in the language of msgs.
 func (msgs Messages) CheckingAgent() string { return msgs.text(textCheckingAgent) }
 
 // CheckingAgents says "Checking…"
 // in the language the app shows under cx.
-func CheckingAgents(cx *core.Scope) string { return For(cx).CheckingAgents() }
+func CheckingAgents(cx *core.Scope) string { return textFor(cx, textCheckingAgents) }
 
 // CheckingAgents is the package's CheckingAgents in the language of msgs.
 func (msgs Messages) CheckingAgents() string { return msgs.text(textCheckingAgents) }
 
 // RefreshAgents says "Check again"
 // in the language the app shows under cx.
-func RefreshAgents(cx *core.Scope) string { return For(cx).RefreshAgents() }
+func RefreshAgents(cx *core.Scope) string { return textFor(cx, textRefreshAgents) }
 
 // RefreshAgents is the package's RefreshAgents in the language of msgs.
 func (msgs Messages) RefreshAgents() string { return msgs.text(textRefreshAgents) }
 
 // AgentNotFound says "Not found on the login shell PATH"
 // in the language the app shows under cx.
-func AgentNotFound(cx *core.Scope) string { return For(cx).AgentNotFound() }
+func AgentNotFound(cx *core.Scope) string { return textFor(cx, textAgentNotFound) }
 
 // AgentNotFound is the package's AgentNotFound in the language of msgs.
 func (msgs Messages) AgentNotFound() string { return msgs.text(textAgentNotFound) }
 
 // AgentDisabled says "Off for new conversations"
 // in the language the app shows under cx.
-func AgentDisabled(cx *core.Scope) string { return For(cx).AgentDisabled() }
+func AgentDisabled(cx *core.Scope) string { return textFor(cx, textAgentDisabled) }
 
 // AgentDisabled is the package's AgentDisabled in the language of msgs.
 func (msgs Messages) AgentDisabled() string { return msgs.text(textAgentDisabled) }
@@ -2125,126 +1801,126 @@ func (msgs Messages) ToolModels(tool string) string {
 
 // SelectAllModels says "Select all"
 // in the language the app shows under cx.
-func SelectAllModels(cx *core.Scope) string { return For(cx).SelectAllModels() }
+func SelectAllModels(cx *core.Scope) string { return textFor(cx, textSelectAllModels) }
 
 // SelectAllModels is the package's SelectAllModels in the language of msgs.
 func (msgs Messages) SelectAllModels() string { return msgs.text(textSelectAllModels) }
 
 // SelectNoModels says "Select none"
 // in the language the app shows under cx.
-func SelectNoModels(cx *core.Scope) string { return For(cx).SelectNoModels() }
+func SelectNoModels(cx *core.Scope) string { return textFor(cx, textSelectNoModels) }
 
 // SelectNoModels is the package's SelectNoModels in the language of msgs.
 func (msgs Messages) SelectNoModels() string { return msgs.text(textSelectNoModels) }
 
 // NoResults says "No matching results."
 // in the language the app shows under cx.
-func NoResults(cx *core.Scope) string { return For(cx).NoResults() }
+func NoResults(cx *core.Scope) string { return textFor(cx, textNoResults) }
 
 // NoResults is the package's NoResults in the language of msgs.
 func (msgs Messages) NoResults() string { return msgs.text(textNoResults) }
 
 // ChooseModel says "Choose a model"
 // in the language the app shows under cx.
-func ChooseModel(cx *core.Scope) string { return For(cx).ChooseModel() }
+func ChooseModel(cx *core.Scope) string { return textFor(cx, textChooseModel) }
 
 // ChooseModel is the package's ChooseModel in the language of msgs.
 func (msgs Messages) ChooseModel() string { return msgs.text(textChooseModel) }
 
 // LoadingModels says "Looking for models…"
 // in the language the app shows under cx.
-func LoadingModels(cx *core.Scope) string { return For(cx).LoadingModels() }
+func LoadingModels(cx *core.Scope) string { return textFor(cx, textLoadingModels) }
 
 // LoadingModels is the package's LoadingModels in the language of msgs.
 func (msgs Messages) LoadingModels() string { return msgs.text(textLoadingModels) }
 
 // NoEnabledModels says "No models are enabled. Enable them in Settings › Agents."
 // in the language the app shows under cx.
-func NoEnabledModels(cx *core.Scope) string { return For(cx).NoEnabledModels() }
+func NoEnabledModels(cx *core.Scope) string { return textFor(cx, textNoEnabledModels) }
 
 // NoEnabledModels is the package's NoEnabledModels in the language of msgs.
 func (msgs Messages) NoEnabledModels() string { return msgs.text(textNoEnabledModels) }
 
 // Appearance says "Appearance"
 // in the language the app shows under cx.
-func Appearance(cx *core.Scope) string { return For(cx).Appearance() }
+func Appearance(cx *core.Scope) string { return textFor(cx, textAppearance) }
 
 // Appearance is the package's Appearance in the language of msgs.
 func (msgs Messages) Appearance() string { return msgs.text(textAppearance) }
 
 // AppearanceSystem says "Follow system"
 // in the language the app shows under cx.
-func AppearanceSystem(cx *core.Scope) string { return For(cx).AppearanceSystem() }
+func AppearanceSystem(cx *core.Scope) string { return textFor(cx, textAppearanceSystem) }
 
 // AppearanceSystem is the package's AppearanceSystem in the language of msgs.
 func (msgs Messages) AppearanceSystem() string { return msgs.text(textAppearanceSystem) }
 
 // AppearanceLight says "Light"
 // in the language the app shows under cx.
-func AppearanceLight(cx *core.Scope) string { return For(cx).AppearanceLight() }
+func AppearanceLight(cx *core.Scope) string { return textFor(cx, textAppearanceLight) }
 
 // AppearanceLight is the package's AppearanceLight in the language of msgs.
 func (msgs Messages) AppearanceLight() string { return msgs.text(textAppearanceLight) }
 
 // AppearanceDark says "Dark"
 // in the language the app shows under cx.
-func AppearanceDark(cx *core.Scope) string { return For(cx).AppearanceDark() }
+func AppearanceDark(cx *core.Scope) string { return textFor(cx, textAppearanceDark) }
 
 // AppearanceDark is the package's AppearanceDark in the language of msgs.
 func (msgs Messages) AppearanceDark() string { return msgs.text(textAppearanceDark) }
 
 // NewTask says "New task"
 // in the language the app shows under cx.
-func NewTask(cx *core.Scope) string { return For(cx).NewTask() }
+func NewTask(cx *core.Scope) string { return textFor(cx, textNewTask) }
 
 // NewTask is the package's NewTask in the language of msgs.
 func (msgs Messages) NewTask() string { return msgs.text(textNewTask) }
 
 // RunningTasks says "Running"
 // in the language the app shows under cx.
-func RunningTasks(cx *core.Scope) string { return For(cx).RunningTasks() }
+func RunningTasks(cx *core.Scope) string { return textFor(cx, textRunningTasks) }
 
 // RunningTasks is the package's RunningTasks in the language of msgs.
 func (msgs Messages) RunningTasks() string { return msgs.text(textRunningTasks) }
 
 // Today says "Today"
 // in the language the app shows under cx.
-func Today(cx *core.Scope) string { return For(cx).Today() }
+func Today(cx *core.Scope) string { return textFor(cx, textToday) }
 
 // Today is the package's Today in the language of msgs.
 func (msgs Messages) Today() string { return msgs.text(textToday) }
 
 // Yesterday says "Yesterday"
 // in the language the app shows under cx.
-func Yesterday(cx *core.Scope) string { return For(cx).Yesterday() }
+func Yesterday(cx *core.Scope) string { return textFor(cx, textYesterday) }
 
 // Yesterday is the package's Yesterday in the language of msgs.
 func (msgs Messages) Yesterday() string { return msgs.text(textYesterday) }
 
 // PreviousWeek says "Previous 7 days"
 // in the language the app shows under cx.
-func PreviousWeek(cx *core.Scope) string { return For(cx).PreviousWeek() }
+func PreviousWeek(cx *core.Scope) string { return textFor(cx, textPreviousWeek) }
 
 // PreviousWeek is the package's PreviousWeek in the language of msgs.
 func (msgs Messages) PreviousWeek() string { return msgs.text(textPreviousWeek) }
 
 // PreviousMonth says "Previous 30 days"
 // in the language the app shows under cx.
-func PreviousMonth(cx *core.Scope) string { return For(cx).PreviousMonth() }
+func PreviousMonth(cx *core.Scope) string { return textFor(cx, textPreviousMonth) }
 
 // PreviousMonth is the package's PreviousMonth in the language of msgs.
 func (msgs Messages) PreviousMonth() string { return msgs.text(textPreviousMonth) }
 
 // Older says "Older"
 // in the language the app shows under cx.
-func Older(cx *core.Scope) string { return For(cx).Older() }
+func Older(cx *core.Scope) string { return textFor(cx, textOlder) }
 
 // Older is the package's Older in the language of msgs.
 func (msgs Messages) Older() string { return msgs.text(textOlder) }
 
 // NoTasks says "No tasks yet."
 // in the language the app shows under cx.
-func NoTasks(cx *core.Scope) string { return For(cx).NoTasks() }
+func NoTasks(cx *core.Scope) string { return textFor(cx, textNoTasks) }
 
 // NoTasks is the package's NoTasks in the language of msgs.
 func (msgs Messages) NoTasks() string { return msgs.text(textNoTasks) }
@@ -2273,14 +1949,14 @@ func (msgs Messages) HeroTitle(project string) string {
 
 // HeroDetail says "Choose the project in the question, then describe the task."
 // in the language the app shows under cx.
-func HeroDetail(cx *core.Scope) string { return For(cx).HeroDetail() }
+func HeroDetail(cx *core.Scope) string { return textFor(cx, textHeroDetail) }
 
 // HeroDetail is the package's HeroDetail in the language of msgs.
 func (msgs Messages) HeroDetail() string { return msgs.text(textHeroDetail) }
 
 // ChooseProject says "Choose a project"
 // in the language the app shows under cx.
-func ChooseProject(cx *core.Scope) string { return For(cx).ChooseProject() }
+func ChooseProject(cx *core.Scope) string { return textFor(cx, textChooseProject) }
 
 // ChooseProject is the package's ChooseProject in the language of msgs.
 func (msgs Messages) ChooseProject() string { return msgs.text(textChooseProject) }
