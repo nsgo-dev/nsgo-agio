@@ -39,3 +39,9 @@ func TestLocateReadsTheEnvironment(t *testing.T) {
 		t.Fatal("found kiro-cli")
 	}
 }
+
+func TestAntigravityReachesMCPOverHTTP(t *testing.T) {
+	if !CLIs[agent.Antigravity].Spec.HTTPMCP {
+		t.Fatal("antigravity cannot take HTTP MCP servers")
+	}
+}

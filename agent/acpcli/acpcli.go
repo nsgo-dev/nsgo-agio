@@ -37,9 +37,10 @@ var CLIs = map[agent.Tool]CLI{
 		}},
 	// Antigravity's agy picks its credentials from the method it is
 	// authenticated with, and reads the system prompt under its own key.
+	// It reaches MCP servers over HTTP without declaring it.
 	agent.Antigravity: {Names: []string{"agy"}, Spec: acp.Spec{
 		Tool: agent.Antigravity, Provider: "Google", Args: []string{"acp"}, AuthMethod: "oauth-personal",
-		SystemPromptMeta: "antigravity"},
+		SystemPromptMeta: "antigravity", HTTPMCP: true},
 		configure: func(s *acp.Spec, env []string) {
 			if lookup(env, "GEMINI_API_KEY") != "" {
 				s.AuthMethod = "gemini-api-key"
