@@ -4,7 +4,7 @@
 // windows from the ChatGPT backend and xAI's included usage from its billing
 // endpoint, each for a CLI's and pi's logins as separate accounts,
 // Antigravity's model quotas from Google's Code Assist backend with agy's
-// keychain login, and DeepSeek's balance with pi's or the environment's API key. Credentials are
+// keychain login, DeepSeek's balance with pi's or the environment's API key, and EveryAPI's wallet balance with its CLI's login. Credentials are
 // only read, never refreshed or written. Everything blocks on files and the
 // network and must run off the UI thread.
 package quota
@@ -42,10 +42,12 @@ const (
 	PiXAI   Provider = "pi-xai"
 	// Antigravity is the Google account agy signs in to.
 	Antigravity Provider = "antigravity"
+	// EveryAPI is the account the everyapi CLI signs in to, whose wallet pays for the agents it launches.
+	EveryAPI Provider = "everyapi"
 )
 
 // Providers lists the readable accounts in presentation order.
-var Providers = []Provider{Claude, Codex, PiCodex, Grok, PiXAI, Antigravity, DeepSeek}
+var Providers = []Provider{Claude, Codex, PiCodex, Grok, PiXAI, Antigravity, DeepSeek, EveryAPI}
 
 // Name is the account's product name.
 func (p Provider) Name() string {
@@ -64,6 +66,8 @@ func (p Provider) Name() string {
 		return "Antigravity"
 	case DeepSeek:
 		return "DeepSeek"
+	case EveryAPI:
+		return "EveryAPI"
 	}
 	return string(p)
 }
@@ -81,6 +85,8 @@ func (p Provider) UsagePage() string {
 		return "https://gemini.google.com/usage"
 	case DeepSeek:
 		return "https://platform.deepseek.com/usage"
+	case EveryAPI:
+		return "https://app.everyapi.ai/wallet"
 	}
 	return ""
 }
@@ -193,6 +199,8 @@ func (s Source) Fetch(ctx context.Context, p Provider) (Usage, error) {
 		return s.antigravity(ctx)
 	case DeepSeek:
 		return s.deepSeek(ctx)
+	case EveryAPI:
+		return s.everyAPI(ctx)
 	}
 	return Usage{}, ErrNoCredentials
 }
