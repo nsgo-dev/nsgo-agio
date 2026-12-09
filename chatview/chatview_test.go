@@ -298,8 +298,8 @@ func TestSidebarShowsTheAccountsLimits(t *testing.T) {
 	app.Press("id:quota-claude")
 	// An account whose limits cannot be read says why.
 	app.WaitFor("id:quota-pi-xai", 5*time.Second)
-	if !hasText(app, "Sign-in expired") {
-		t.Fatalf("the expired sign-in is missing: %q", app.Texts())
+	if !hasText(app, "Refreshes on next use") {
+		t.Fatalf("the stale sign-in is missing: %q", app.Texts())
 	}
 	// It goes after the accounts read, though xAI's precedes DeepSeek's.
 	app.WaitFor("id:quota-deepseek", 5*time.Second)

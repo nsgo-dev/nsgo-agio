@@ -98,8 +98,7 @@ type Quota struct {
 	Provider quota.Provider `json:"provider"`
 	Usage    *quota.Usage   `json:"usage,omitempty"`
 	Err      string         `json:"err,omitempty"`
-	// Expired is set when the credential expired, Status to the HTTP
-	// status of a failed request, with the provider's Message.
+	// Expired is set when the stored access token expired, which the agent's CLI refreshes as it runs, so the account is likely still signed in; Status is the HTTP status of a failed request, with the provider's Message.
 	Expired  bool   `json:"expired,omitempty"`
 	Status   int    `json:"status,omitempty"`
 	Message  string `json:"message,omitempty"`
