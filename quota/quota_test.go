@@ -265,6 +265,50 @@ func TestDeepSeekReadsBalanceWithPiOrEnvironmentKey(t *testing.T) {
 	}
 }
 
+func TestEveryAPIReadsTheWalletWithTheCLILogin(t *testing.T) {
+	routes := map[string]func(http.ResponseWriter){
+		"/api/status":    reply(200, `{"success":true,"data":{"quota_per_unit":500000}}`),
+		"/api/user/self": reply(200, `{"success":true,"data":{"id":7,"quota":6170000,"used_quota":830000}}`),
+	}
+	base, headers := server(t, routes)
+	s := source(t, EveryAPI, base)
+	if _, err := s.Fetch(context.Background(), EveryAPI); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("err = %v, want no credentials", err)
+	}
+	// A login without its user has nothing to read with.
+	creds := filepath.Join(s.Home, ".config", "everyapi", "credentials.json")
+	write(t, creds, `{"access_token":"user-token"}`)
+	if _, err := s.Fetch(context.Background(), EveryAPI); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("err = %v, want no credentials", err)
+	}
+	write(t, creds, `{"api_base":"https://api.everyapi.ai","access_token":"user-token","relay_key":"sk-everyapi-relay","user_id":7}`)
+	u, err := s.Fetch(context.Background(), EveryAPI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headers.Get("Authorization") != "Bearer user-token" || headers.Get("EveryAPI-User-Id") != "7" {
+		t.Fatalf("authorization %q, user %q", headers.Get("Authorization"), headers.Get("EveryAPI-User-Id"))
+	}
+	if len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "12.34"}) {
+		t.Fatalf("balances %+v", u.Balances)
+	}
+	// XDG_CONFIG_HOME moves the login, as it moves the CLI's.
+	s.Env = []string{"XDG_CONFIG_HOME=" + filepath.Join(s.Home, "xdg")}
+	if _, err := s.Fetch(context.Background(), EveryAPI); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("err = %v, want no credentials", err)
+	}
+	write(t, filepath.Join(s.Home, "xdg", "everyapi", "credentials.json"), `{"access_token":"xdg-token","user_id":7}`)
+	if _, err := s.Fetch(context.Background(), EveryAPI); err != nil || headers.Get("Authorization") != "Bearer xdg-token" {
+		t.Fatalf("err = %v, authorization %q", err, headers.Get("Authorization"))
+	}
+	// An ended session is answered with 200 and success false.
+	routes["/api/user/self"] = reply(200, `{"success":false,"message":"invalid token"}`)
+	var status *StatusError
+	if _, err := s.Fetch(context.Background(), EveryAPI); !errors.As(err, &status) || status.Status != http.StatusUnauthorized || status.Message != "invalid token" {
+		t.Fatalf("err = %v, want a 401 with the gateway's message", err)
+	}
+}
+
 // xaiBody is trimmed from a live response captured on 2026-10-13.
 const xaiBody = `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-08-06T11:39:26.268+00:00",
 	"end":"2026-08-13T11:39:26.268+00:00"},"creditUsagePercent":37.5,"productUsage":[{"product":"GrokBuild","usagePercent":37.5}],

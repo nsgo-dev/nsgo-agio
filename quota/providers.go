@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +24,8 @@ const (
 	deepSeekOrigin   = "https://api.deepseek.com"
 	codeAssistOrigin = "https://daily-cloudcode-pa.googleapis.com"
 	aicodeOrigin     = "https://aicode.googleapis.com"
+	// everyAPIOrigin is the official gateway, used unless the everyapi CLI signed in to another.
+	everyAPIOrigin = "https://api.everyapi.ai"
 	// The usage endpoint rejects requests without this beta header.
 	oauthBeta = "oauth-2025-04-20"
 	// Claude Code stores its OAuth credential under this keychain service.
@@ -483,6 +487,54 @@ func (s Source) deepSeekKey() string {
 		}
 	}
 	return strings.TrimSpace(s.env("DEEPSEEK_API_KEY"))
+}
+
+// everyAPI reads the wallet balance of the account the everyapi CLI signed in to, in US dollars as `everyapi auth status` shows it: the user's raw quota over the gateway's quota per unit.
+func (s Source) everyAPI(ctx context.Context) (Usage, error) {
+	data, err := os.ReadFile(filepath.Join(s.dir("XDG_CONFIG_HOME", ".config"), "everyapi", "credentials.json"))
+	if err != nil {
+		return Usage{}, ErrNoCredentials
+	}
+	var creds struct {
+		APIBase     string `json:"api_base"`
+		AccessToken string `json:"access_token"`
+		UserID      int    `json:"user_id"`
+	}
+	if json.Unmarshal(data, &creds) != nil || creds.AccessToken == "" || creds.UserID <= 0 {
+		return Usage{}, ErrNoCredentials
+	}
+	origin := strings.TrimRight(creds.APIBase, "/")
+	if origin == "" {
+		origin = everyAPIOrigin
+	}
+	var status struct {
+		Data struct {
+			QuotaPerUnit float64 `json:"quota_per_unit"`
+		} `json:"data"`
+	}
+	if err := s.get(ctx, s.url(EveryAPI, origin, "/api/status"), nil, &status); err != nil {
+		return Usage{}, err
+	}
+	if status.Data.QuotaPerUnit <= 0 {
+		return Usage{}, errors.New("no quota unit reported")
+	}
+	headers := map[string]string{"Authorization": "Bearer " + creds.AccessToken, "EveryAPI-User-Id": strconv.Itoa(creds.UserID)}
+	var self struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+		Data    struct {
+			Quota int64 `json:"quota"`
+		} `json:"data"`
+	}
+	if err := s.get(ctx, s.url(EveryAPI, origin, "/api/user/self"), headers, &self); err != nil {
+		return Usage{}, err
+	}
+	if !self.Success {
+		// The gateway answers an ended session with 200 and success false.
+		return Usage{}, &StatusError{Status: http.StatusUnauthorized, Message: self.Message}
+	}
+	amount := strconv.FormatFloat(float64(self.Data.Quota)/status.Data.QuotaPerUnit, 'f', 2, 64)
+	return Usage{Balances: []Balance{{Currency: "USD", Amount: amount}}}, nil
 }
 
 // antigravity reads the weekly and five-hour limits each group of models
