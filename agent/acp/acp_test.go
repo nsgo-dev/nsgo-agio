@@ -368,15 +368,21 @@ func TestSkillsGoInATemporaryPlugin(t *testing.T) {
 		}
 	}
 
-	// Without the CLI's option the agent gets none.
+	// Without the CLI's option the system prompt tells where the skill is.
+	os.WriteFile(filepath.Join(skill, agent.SkillFile), []byte("---\nname: drawing\ndescription: Draw things.\n---\n"), 0o644)
 	d, methods = fakeDriver(t)
-	s, _, err = d.Start(agent.StartOptions{Dir: t.TempDir(), Skills: []string{skill}}, func(agent.Event) {}, nil)
+	s, _, err = d.Start(agent.StartOptions{Dir: t.TempDir(), SystemPrompt: "Be brief", Skills: []string{skill}}, func(agent.Event) {}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.Close(time.Second)
-	if log := methods(); strings.HasPrefix(log[0], "args") {
+	log := methods()
+	if strings.HasPrefix(log[0], "args") {
 		t.Fatalf("launch: %q", log)
+	}
+	entry, _ := json.Marshal("- drawing (" + filepath.Join(skill, agent.SkillFile) + "): Draw things.")
+	if all := strings.Join(log, "\n"); !strings.Contains(all, `"append":"Be brief\n\nSkills you have:`) || !strings.Contains(all, strings.Trim(string(entry), `"`)) {
+		t.Fatalf("session/new without the skill index: %s", all)
 	}
 }
 
