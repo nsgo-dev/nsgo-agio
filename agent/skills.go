@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // SkillFile names the instructions a skill directory holds.
@@ -72,4 +75,50 @@ func writePlugin(dir string, skills []string) error {
 		}
 	}
 	return nil
+}
+
+// SkillIndex lists skills in a system prompt for an agent that cannot load them: each skill's name and description from its SKILL.md front matter, and where that file is, so the agent reads it when the description fits its work. Empty when no skill can be read.
+func SkillIndex(skills []string) string {
+	var b strings.Builder
+	for _, skill := range skills {
+		file := filepath.Join(skill, SkillFile)
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		front := skillFront(data)
+		name := strings.TrimSpace(front.Name)
+		if name == "" {
+			name = filepath.Base(skill)
+		}
+		fmt.Fprintf(&b, "\n- %s (%s)", name, file)
+		if desc := strings.Join(strings.Fields(front.Description), " "); desc != "" {
+			b.WriteString(": " + desc)
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "Skills you have: before work a skill's description covers, read its SKILL.md in full and follow it; the paths it names are relative to its folder." + b.String()
+}
+
+type skillFrontMatter struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+}
+
+// skillFront reads the YAML front matter that opens a SKILL.md, if any.
+func skillFront(data []byte) skillFrontMatter {
+	var front skillFrontMatter
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	rest, ok := strings.CutPrefix(text, "---\n")
+	if !ok {
+		return front
+	}
+	head, _, ok := strings.Cut(rest, "\n---")
+	if !ok {
+		return front
+	}
+	_ = yaml.Unmarshal([]byte(head), &front)
+	return front
 }

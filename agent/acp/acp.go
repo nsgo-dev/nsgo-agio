@@ -36,7 +36,7 @@ type Spec struct {
 	AppendSystemPrompt string
 	// PluginDir is the CLI's option loading a plugin directory for one
 	// session, such as --plugin-dir; sessions give their skills to it as
-	// agent.PluginDir lays them out. Without one, agents get no skills.
+	// agent.PluginDir lays them out. Without one, the system prompt lists the skills and where their SKILL.md is, as agent.SkillIndex writes.
 	PluginDir string
 	// SystemPromptMeta, when set, nests the _meta.systemPrompt.append
 	// request under its own key, as Antigravity reads it.

@@ -21,6 +21,12 @@ const abortTimeout = 30 * time.Second
 func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit func(error)) (agent.Session, agent.Info, error) {
 	s := &session{emitter: agent.NewEmitter(onEvent), loading: o.Cursor != ""}
 	exited := make(chan error, 1)
+	if len(o.Skills) > 0 && d.PluginDir == "" {
+		// An agent with no way to load skills is told where they are instead.
+		if index := agent.SkillIndex(o.Skills); index != "" {
+			o.SystemPrompt = strings.TrimSpace(o.SystemPrompt + "\n\n" + index)
+		}
+	}
 	var args []string
 	if o.SystemPrompt != "" && d.AppendSystemPrompt != "" {
 		args = []string{d.AppendSystemPrompt, o.SystemPrompt}
