@@ -1,7 +1,12 @@
 package chatview
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/png"
+	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -705,5 +710,83 @@ func TestATurnSaysItsTokensAndSpeed(t *testing.T) {
 	}
 	if turnStats(msgs, &transcript.Turn{}, time.Unix(0, 0)) != nil {
 		t.Fatal("a turn without tokens has stats")
+	}
+}
+
+func TestPastedAndDroppedFilesGoWithTheMessage(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	dir, keep := t.TempDir(), t.TempDir()
+	// Keep copies what has no file of its own, as an app whose agents run on this computer does.
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := Bind(cx, h)
+		m.Keep = func(f core.File) (string, error) {
+			if f.Path != "" {
+				return f.Path, nil
+			}
+			in, err := f.Open()
+			if err != nil {
+				return "", err
+			}
+			defer in.Close()
+			data, err := io.ReadAll(in)
+			if err != nil {
+				return "", err
+			}
+			path := filepath.Join(keep, f.Name)
+			return path, os.WriteFile(path, data, 0o600)
+		}
+		return App{Model: m, Dir: dir}
+	}, nsgotest.Size(900, 640))
+	app.WaitUntil(5*time.Second, func() bool { return len(h.State().Conversations) == 1 && h.State().Ready() })
+	app.WaitFor("id:composer", 5*time.Second)
+
+	var screenshot bytes.Buffer
+	if err := png.Encode(&screenshot, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	notes, extra := filepath.Join(dir, "notes.txt"), filepath.Join(dir, "extra.txt")
+	for _, f := range []string{notes, extra} {
+		if err := os.WriteFile(f, []byte("notes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A screenshot has no name, so it is called after its type.
+	app.Paste("id:composer-input", core.PasteEvent{Files: []core.PastedFile{{MIME: "image/png", Data: screenshot.Bytes()}}})
+	app.WaitFor("role:button Remove image.png", 5*time.Second)
+	app.DropFiles("id:composer-input", "file://"+notes)
+	app.WaitFor("role:button Remove notes.txt", 5*time.Second)
+	app.DropFiles("id:composer-input", "file://"+extra)
+	app.WaitFor("role:button Remove extra.txt", 5*time.Second)
+	app.Press("role:button Remove extra.txt")
+	app.WaitUntil(5*time.Second, func() bool { return !app.Exists("role:button Remove extra.txt") })
+
+	app.Type("id:composer", "what is wrong here?")
+	app.Press("id:composer >> role:button Send")
+	app.WaitUntil(5*time.Second, func() bool {
+		turns := h.State().Conversations[0].Turns
+		return len(turns) == 1 && turns[0].Status == transcript.Completed
+	})
+	if got, want := h.State().Conversations[0].Turns[0].Files, []string{filepath.Join(keep, "image.png"), notes}; !slices.Equal(got, want) {
+		t.Fatalf("the message's files are %q, want %q", got, want)
+	}
+	if kept, err := os.ReadFile(filepath.Join(keep, "image.png")); err != nil || !bytes.Equal(kept, screenshot.Bytes()) {
+		t.Fatalf("the screenshot was kept as %d bytes (%v), want %d", len(kept), err, screenshot.Len())
+	}
+	// Sending empties the composer of its files too.
+	if app.Exists("role:button Remove image.png") || app.Exists("role:button Remove notes.txt") {
+		t.Fatal("the composer still holds the files it sent")
+	}
+}
+
+func TestAComposerWithoutKeepTakesNoFiles(t *testing.T) {
+	app, h := startApp(t)
+	app.WaitUntil(5*time.Second, func() bool { return len(h.State().Conversations) == 1 && h.State().Ready() })
+	app.WaitFor("id:composer", 5*time.Second)
+	app.Paste("id:composer-input", core.PasteEvent{Files: []core.PastedFile{{MIME: "image/png", Data: []byte("png")}}})
+	app.Settle()
+	if app.Exists("role:button Remove image.png") {
+		t.Fatal("a composer whose model keeps no files took a pasted one")
 	}
 }

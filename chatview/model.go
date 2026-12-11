@@ -16,6 +16,8 @@ import (
 // and follows it, and requests run off the engine, as a remote backend
 // answers over the network.
 type Model struct {
+	// Keep, when set, makes a file the user pastes or drops into a composer one the backend reads, returning its path there for agio.Message.Files; it runs off the engine. Without it a composer takes no files, as a server cannot read this computer's.
+	Keep    func(f core.File) (string, error)
 	backend agio.Backend
 	cx      *core.Scope
 	state   agio.State
