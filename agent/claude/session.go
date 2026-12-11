@@ -94,7 +94,7 @@ type streamState struct {
 	model  string
 	// retrying is set while a failed API request is being retried.
 	retrying bool
-	// called is when the API call in progress began; input, output and generating add up what the run's calls reported so far, which its result settles.
+	// called is when the API call in progress was requested; input, output and generating add up what the run's calls reported so far, which its result settles.
 	called        time.Time
 	input, output int64
 	generating    time.Duration
@@ -366,6 +366,10 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 	if r.ParentToolUseID != nil && *r.ParentToolUseID != "" {
 		return
 	}
+	// A call is timed from its request, which follows the run's first record, the previous call or a tool's result, rather than from message_start: a gateway that holds the stream sends that with the reply.
+	if st.called.IsZero() {
+		st.called = time.Now()
+	}
 	switch r.Type {
 	case "stream_event":
 		var e struct {
@@ -390,7 +394,6 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		switch e.Type {
 		case "message_start":
 			st.message = e.Message.ID
-			st.called = time.Now()
 			if in, _ := runTokens(e.Message.Usage); in > 0 {
 				st.input += in
 				emit(agent.Event{Type: agent.Usage, Input: in})
@@ -411,6 +414,8 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 				}
 				st.output += out
 				st.generating += took
+				// A next call follows at once, unless a tool runs first.
+				st.called = time.Now()
 				emit(agent.Event{Type: agent.Usage, Output: out, Generating: took})
 			}
 		case "content_block_start":
@@ -447,6 +452,7 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		}
 		for _, b := range r.Message.blocks() {
 			if b.Type == "tool_result" {
+				st.called = time.Now()
 				emit(agent.Event{Type: agent.ToolEnd, Segment: b.ToolUseID, Text: resultText(b.Content), Failed: b.IsError})
 			}
 		}
@@ -500,7 +506,7 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		if in > 0 || out > 0 {
 			in, out = in-st.input, out-st.output
 		}
-		st.input, st.output, st.generating = 0, 0, 0
+		st.input, st.output, st.generating, st.called = 0, 0, 0, time.Time{}
 		if window > 0 || in != 0 || out != 0 || generating != 0 {
 			emit(agent.Event{Type: agent.Usage, Window: window, Input: in, Output: out, Generating: generating})
 		}

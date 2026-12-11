@@ -446,3 +446,26 @@ func TestCallsReportTheirTokensBeforeTheResultSettlesThem(t *testing.T) {
 		t.Fatalf("usage in %v, out %v, over %v", in, out, generating)
 	}
 }
+
+func TestACallIsTimedFromItsRequestWhenTheGatewayHoldsTheStream(t *testing.T) {
+	var events []agent.Event
+	s := &session{emitter: agent.NewEmitter(func(e agent.Event) { events = append(events, e) }), stream: streamState{blocks: map[string]int{}}, running: true}
+	s.emitter.Open()
+	s.handle(nil, []byte(`{"type":"system","subtype":"init"}`))
+	time.Sleep(200 * time.Millisecond)
+	// The whole reply arrives at once, message_start with it.
+	for _, line := range []string{
+		`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","usage":{"input_tokens":10}}}}`,
+		`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}}`,
+		`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":40}}}`,
+	} {
+		s.handle(nil, []byte(line))
+	}
+	var took time.Duration
+	for _, e := range events {
+		took += e.Generating
+	}
+	if took < 200*time.Millisecond {
+		t.Fatalf("the call took %v", took)
+	}
+}
