@@ -25,9 +25,7 @@ const offGrey = "#8E8E93"
 
 var offIcons sync.Map
 
-// offIcon is a mark painted all in grey, standing for something turned
-// off. A sidebar draws colored marks as they are, so the grey is in the
-// mark itself.
+// offIcon is a mark painted all in grey, standing for something turned off. NSGo's settings cannot dim a sidebar row yet (https://github.com/nsgo-dev/nsgo/issues/4179), and the sidebar draws colored marks as they are, so the grey is in the mark itself.
 func offIcon(name string, data func() []byte) func() *core.SVG {
 	return func() *core.SVG {
 		if svg, ok := offIcons.Load(name); ok {
