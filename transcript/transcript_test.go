@@ -164,9 +164,12 @@ func TestOnlyTimedWritingSetsTheSpeed(t *testing.T) {
 	// The next arrives all at once, so how fast it was written cannot be told.
 	turn.Apply(agent.Event{Type: agent.TextDelta, Segment: "b", Text: "two", Time: time.Unix(60, 0)})
 	turn.Apply(agent.Event{Type: agent.Usage, Output: 400, Time: time.Unix(60, 0)})
+	// A large held-back reply takes a moment to arrive, still far faster than any model writes.
+	turn.Apply(agent.Event{Type: agent.TextDelta, Segment: "c", Text: "three", Time: time.Unix(70, 0)})
+	turn.Apply(agent.Event{Type: agent.Usage, Output: 10000, Time: time.Unix(70, 0).Add(140 * time.Millisecond)})
 	// An agent that times its writing itself is taken at its word.
 	turn.Apply(agent.Event{Type: agent.Usage, Output: 50, Generating: time.Second, Time: time.Unix(90, 0)})
-	if turn.Output != 550 || turn.Paced != 150 || turn.Generating != 3*time.Second {
+	if turn.Output != 10550 || turn.Paced != 150 || turn.Generating != 3*time.Second {
 		t.Fatalf("output %d, paced %d over %v", turn.Output, turn.Paced, turn.Generating)
 	}
 }
