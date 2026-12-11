@@ -12,6 +12,7 @@ import (
 	"github.com/nsgo-dev/nsgo/updater"
 	agio "github.com/oneo-me/nsgo-agio"
 	"github.com/oneo-me/nsgo-agio/chatview/locales"
+	"github.com/oneo-me/nsgo-agio/quota"
 )
 
 // App is a window of Model's conversations as tasks in a sidebar beside
@@ -61,9 +62,9 @@ type App struct {
 	// Backdrop is drawn over the chrome, behind the sidebar and the
 	// content, such as a texture.
 	Backdrop []core.Node
-	// OnAppearanceChange, when set, ends the sidebar with a menu choosing
-	// the appearance, which it reports so the app keeps it.
-	OnAppearanceChange func(core.Appearance)
+	// QuotaEnabled, when set, says which signed-in accounts show in the
+	// sidebar's footer; nil shows all of them.
+	QuotaEnabled func(quota.Provider) bool
 	// AltShortcuts, when it reports true, moves the shortcuts outside macOS
 	// from Ctrl to Alt.
 	AltShortcuts func() bool
@@ -256,7 +257,6 @@ func (a App) Render(cx *core.Scope) core.Node {
 							Selected: func() bool { return selected.Get() == "" && page.Get() == "" }, OnPress: newTask}},
 						a.pageButtons(page)...)},
 					sidebar,
-					quotas(cx, m),
 				}}},
 				SidebarFooter: a.toolbar(cx, msgs, openSettings),
 				Header: []core.Node{core.Text{ContentFunc: title, MaxLines: 1,
@@ -309,44 +309,14 @@ const (
 )
 
 // toolbar ends the sidebar with Settings, whose tooltip names its shortcut,
-// then the appearance menu when the app keeps the appearance.
+// then a ring for each signed-in account.
 func (a App) toolbar(cx *core.Scope, msgs locales.Messages, openSettings func()) []core.Node {
 	gear := ui.Tooltip{Text: msgs.Settings() + " (" + a.shortcutHint(",") + ")",
 		Trigger: ui.IconButton{Icon: lucide.Settings, Label: msgs.Settings(), TestID: "open-settings", Size: toolSize, IconSize: toolGlyph, OnPress: openSettings}}
-	if a.OnAppearanceChange == nil {
+	if a.Model == nil {
 		return []core.Node{gear}
 	}
-	env := cx.Env()
-	var items []core.Node
-	for _, choice := range []core.Appearance{core.AppearanceSystem, core.AppearanceLight, core.AppearanceDark} {
-		items = append(items, ui.MenuItem{Text: appearanceName(msgs, choice), Checked: func() bool { return env.Appearance() == choice },
-			OnSelect: func() {
-				cx.SetAppearance(choice)
-				a.OnAppearanceChange(choice)
-			}})
-	}
-	menu := core.Dynamic(func(cx *core.Scope) core.Node {
-		icon := lucide.Monitor
-		switch env.Appearance() {
-		case core.AppearanceLight:
-			icon = lucide.Sun
-		case core.AppearanceDark:
-			icon = lucide.Moon
-		}
-		return ui.Menu{Trigger: ui.Button{Variant: ui.ButtonGhost, Icon: icon, Label: msgs.Appearance(), Side: toolSize, IconSize: toolGlyph, Tint: ui.ColorsOf(cx).Muted},
-			Label: msgs.Appearance(), Placement: core.PlaceTop, Children: items, TestID: "appearance"}
-	})
-	return []core.Node{gear, ui.Spacer{}, menu}
-}
-
-func appearanceName(msgs locales.Messages, a core.Appearance) string {
-	switch a {
-	case core.AppearanceLight:
-		return msgs.AppearanceLight()
-	case core.AppearanceDark:
-		return msgs.AppearanceDark()
-	}
-	return msgs.AppearanceSystem()
+	return []core.Node{gear, ui.Spacer{}, quotaRings(cx, a.Model, a.QuotaEnabled)}
 }
 
 // bindShortcuts binds the shortcuts the macOS menu bar has: with Command
@@ -400,17 +370,17 @@ func (a App) shortcutHint(key string) string {
 }
 
 // Footer is the end of App's sidebar, for an app with a window of its own:
-// Settings, whose tooltip names its shortcut, then, with
-// OnAppearanceChange, a menu choosing the appearance, which it reports so
-// the app keeps it.
+// Settings, whose tooltip names its shortcut, then, with Model, a ring for
+// each signed-in account.
 type Footer struct {
-	OpenSettings       func()
-	OnAppearanceChange func(core.Appearance)
+	OpenSettings func()
+	Model        *Model
+	QuotaEnabled func(quota.Provider) bool
 }
 
 // Render implements core.Node.
 func (f Footer) Render(cx *core.Scope) core.Node {
-	return core.Group(App{OnAppearanceChange: f.OnAppearanceChange}.toolbar(cx, locales.For(cx), f.OpenSettings))
+	return core.Group(App{Model: f.Model, QuotaEnabled: f.QuotaEnabled}.toolbar(cx, locales.For(cx), f.OpenSettings))
 }
 
 // AppMenu is App's macOS menu bar for an app with a window of its own: the

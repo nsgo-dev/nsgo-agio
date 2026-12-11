@@ -28,6 +28,12 @@ func providerQuotas(p modelProvider) []quota.Provider {
 	return nil
 }
 
+// quotaEnabled reports whether p belongs to a provider currently added in
+// settings, reading a.get so the sidebar's quota rings follow changes.
+func (a *app) quotaEnabled(p quota.Provider) bool {
+	return quotaEnabled(a.get().allProviders(), p)
+}
+
 // quotaEnabled reports whether any of providers uses the quota account p.
 // EveryAPI's wallet balance comes from its CLI sign-in rather than a
 // provider entry, so it remains enabled whenever signed in.

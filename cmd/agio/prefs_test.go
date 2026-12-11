@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/oneo-me/nsgo-agio/chatview"
 	"github.com/oneo-me/nsgo-agio/host"
 	"github.com/oneo-me/nsgo-agio/internal/fakeagent"
+	"github.com/oneo-me/nsgo-agio/quota"
 )
 
 func TestSettingsApplyTheLanguageAndKeepProviders(t *testing.T) {
@@ -28,7 +30,7 @@ func TestSettingsApplyTheLanguageAndKeepProviders(t *testing.T) {
 		return chatview.App{Model: m, Dir: t.TempDir(),
 			Header: a.launchButtons, Settings: a.settingsCategories, SettingsKey: a.settingsKey,
 			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category,
-			OnAppearanceChange: a.setAppearance, AltShortcuts: a.altShortcuts}
+			QuotaEnabled: a.quotaEnabled, AltShortcuts: a.altShortcuts}
 	}, nsgotest.Size(minWindowWidth, minWindowHeight))
 	settled := func(disabled bool) bool {
 		s, hs := m.State(), h.State()
@@ -395,6 +397,52 @@ func TestSettingsSections(t *testing.T) {
 	}
 	if _, ok := sections["agents"]; ok {
 		t.Error("agents still has a separate page under Tasks")
+	}
+}
+
+// TestSidebarQuotaRingsFollowEnabledProviders checks that the sidebar footer
+// omits the appearance menu and shows quota rings only for enabled providers.
+func TestSidebarQuotaRingsFollowEnabledProviders(t *testing.T) {
+	read := func(_ context.Context, _ []string, p quota.Provider) (quota.Usage, error) {
+		switch p {
+		case quota.Claude, quota.Antigravity:
+			return quota.Usage{Plan: "Pro", Windows: []quota.Window{{Minutes: 300, Percent: 20}}}, nil
+		default:
+			return quota.Usage{}, quota.ErrNoCredentials
+		}
+	}
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude, agent.Antigravity},
+		Disabled: []agent.Tool{agent.Antigravity},
+		Drivers: map[agent.Tool]agent.Driver{
+			agent.Claude:      &fakeagent.Driver{},
+			agent.Antigravity: &fakeagent.Driver{As: agent.Antigravity},
+		}, Home: t.TempDir(), ReadQuota: read})
+	t.Cleanup(func() { h.Close() })
+	var s settings
+	s.addAgent(agent.Claude)
+	st := &store[settings]{s: s}
+	var a *app
+	uiApp := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := chatview.Bind(cx, h)
+		a = newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "en" }))
+		return chatview.App{Model: m, Dir: t.TempDir(), QuotaEnabled: a.quotaEnabled}
+	}, nsgotest.Size(minWindowWidth, minWindowHeight))
+	uiApp.WaitFor("id:quota-claude", 5*time.Second)
+	if uiApp.Exists("id:appearance") {
+		t.Fatal("sidebar footer still shows the appearance menu")
+	}
+	if uiApp.Exists("id:quota-antigravity") {
+		t.Fatal("disabled Antigravity quota ring should not show")
+	}
+	uiApp.Post(func() {
+		a.change(func(s *settings) {
+			s.removeAgent(s.Providers[0].ID)
+			s.addAgent(agent.Antigravity)
+		})
+	})
+	uiApp.WaitFor("id:quota-antigravity", 5*time.Second)
+	if uiApp.Exists("id:quota-claude") {
+		t.Fatal("removed Claude quota ring should hide")
 	}
 }
 

@@ -61,3 +61,7 @@ func openBackend(dir, home, lastModel string, st *store[settings]) (agio.Backend
 	}
 	return h, piSync
 }
+
+// quotaFilter limits the sidebar's quota rings to the providers added in
+// settings; a demo build shows every scripted account instead (demo.go).
+func quotaFilter(a *app) func(quota.Provider) bool { return a.quotaEnabled }

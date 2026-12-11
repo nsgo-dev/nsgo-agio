@@ -206,7 +206,7 @@ func main() {
 			Projects: func() []string { return ws.get().Projects }, SidebarOpen: window.open, SidebarWidth: window.width, Selected: selected,
 			Header: a.launchButtons, Settings: a.settingsCategories, SettingsKey: a.settingsKey,
 			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category,
-			OnAppearanceChange: a.setAppearance, AltShortcuts: a.altShortcuts, ChromeStyle: a.chrome, Backdrop: a.grain()}
+			QuotaEnabled: quotaFilter(a), AltShortcuts: a.altShortcuts, ChromeStyle: a.chrome, Backdrop: a.grain()}
 	}, options...)
 	// The window closed: its place is kept, and its agents end with it.
 	if window != nil {
