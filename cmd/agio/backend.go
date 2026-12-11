@@ -3,6 +3,7 @@
 package main
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/oneo-me/nsgo-agio/agent/builtin"
 	"github.com/oneo-me/nsgo-agio/host"
 	"github.com/oneo-me/nsgo-agio/quota"
+	"github.com/oneo-me/nsgo-agio/shellenv"
 )
 
 // shownFirst is the task the window opens on, "" for New task.
@@ -20,14 +22,25 @@ const shownFirst = ""
 // with the signed-in accounts' limits, recording them in Agio's directory so
 // a crash's agents end at the next launch; a demo build shows a scripted one
 // instead (demo.go).
-func openBackend(dir, home string, st *store[settings]) agio.Backend {
+func openBackend(dir, home string, st *store[settings]) (agio.Backend, func(before, after settings)) {
 	s := st.get()
-	o := host.Options{Dir: dir, Disabled: s.Disabled, DisabledModels: s.DisabledModels,
-		ReadQuota: quota.Reader(home)}
-	var sessionsDir string
+	o := host.Options{
+		Dir:            dir,
+		Disabled:       s.disabledAgents(),
+		DisabledModels: s.DisabledModels,
+		ReadQuota:      quotaReader(func() []modelProvider { return st.get().allProviders() }, quota.Reader(home)),
+	}
+	var sessionsDir, piDir, userPi string
 	if config, err := os.UserConfigDir(); err == nil {
-		o.StateDir = filepath.Join(config, "Agio", "agents")
-		sessionsDir = filepath.Join(config, "Agio", "sessions")
+		base := filepath.Join(config, "Agio")
+		o.StateDir = filepath.Join(base, "agents")
+		sessionsDir = filepath.Join(base, "sessions")
+		env := shellenv.Load()
+		piDir, userPi = filepath.Join(base, "pi"), userPiDir(env, home)
+		if err := writePiDir(piDir, userPi, s.Pi); err != nil {
+			log.Printf("write pi's configuration: %v", err)
+		}
+		o.Env = withPiDir(env, piDir)
 	}
 	o.Drivers = map[agent.Tool]agent.Driver{
 		agent.Builtin: &builtin.Driver{
@@ -35,5 +48,15 @@ func openBackend(dir, home string, st *store[settings]) agio.Backend {
 			Models:      func() []builtin.ModelConfig { return st.get().builtinModelConfigs() },
 		},
 	}
-	return host.New(o)
+	h := host.New(o)
+	var piSync func(before, after settings)
+	if piDir != "" {
+		piSync = func(_, after settings) {
+			if err := writePiDir(piDir, userPi, after.Pi); err != nil {
+				log.Printf("write pi's configuration: %v", err)
+			}
+			h.Discover()
+		}
+	}
+	return h, piSync
 }

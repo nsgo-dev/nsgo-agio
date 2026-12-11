@@ -38,9 +38,9 @@ func (s settings) builtinModelConfigs() []builtin.ModelConfig {
 		}
 		out = append(out, builtin.ModelConfig{
 			ID:            bm.Provider + "/" + bm.Model,
-			Name:          modelName,
+			Name:          pm.label(),
 			Provider:      strings.TrimSpace(p.Name),
-			BaseURL:       p.BaseURL,
+			BaseURL:       p.url(),
 			APIKey:        p.APIKey,
 			Model:         modelName,
 			ContextWindow: bm.ContextWindow,
@@ -91,17 +91,16 @@ func (a *app) addBuiltinModelButton() core.Node {
 	s := a.get()
 
 	var addItems []core.Node
-	for _, p := range s.Providers {
+	for _, p := range s.services() {
 		for _, pm := range p.Models {
-			modelName := strings.TrimSpace(pm.Model)
-			if modelName == "" {
+			if pm.Disabled || strings.TrimSpace(pm.Model) == "" {
 				continue
 			}
 			ref := modelReference{Provider: p.ID, Model: pm.ID}
 			if s.hasBuiltinModel(ref) {
 				continue
 			}
-			label := a.providerName(p) + " · " + modelName
+			label := a.providerName(p) + " · " + pm.label()
 			addItems = append(addItems, ui.MenuItem{Text: label, OnSelect: func() {
 				a.change(func(s *settings) { s.addBuiltinModel(ref) })
 			}})
@@ -117,9 +116,10 @@ func (a *app) addBuiltinModelButton() core.Node {
 	}
 }
 
-// builtinSettings is the Built-in agent page under Tasks: it lets the user
-// separately add models from Model services for the built-in minimalist agent.
-func (a *app) builtinSettings() ui.SettingsCategory {
+// builtinGroups are the built-in minimalist agent's settings on its
+// provider page: it lets the user separately add enabled models from model
+// services with an optional context window override.
+func (a *app) builtinGroups() []ui.SettingsGroup {
 	m := a.msgs()
 	s := a.st.get()
 
@@ -139,12 +139,12 @@ func (a *app) builtinSettings() ui.SettingsCategory {
 			continue
 		}
 		ref := bm.ref()
-		title := a.providerName(p) + " · " + modelName
+		title := a.providerName(p) + " · " + pm.label()
 		initialWindow := formatContextWindowInput(bm.ContextWindow)
 		group.Items = append(group.Items, ui.SettingsItem{
 			ID:       bm.Provider + ":" + bm.Model,
 			Title:    title,
-			Keywords: []string{modelName, a.providerName(p), "builtin", "agent", "freehand", "内置", "智能体"},
+			Keywords: []string{modelName, pm.label(), a.providerName(p), "builtin", "agent", "freehand", "内置", "智能体"},
 			Control: core.View{
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, MinWidth: core.Pt(0)},
 				Children: []core.Node{
@@ -154,7 +154,7 @@ func (a *app) builtinSettings() ui.SettingsCategory {
 						}
 					}),
 					ui.IconButton{
-						Icon: lucide.Trash, Size: titleSize, IconSize: 16.25,
+						Icon: lucide.Trash, Size: 28, IconSize: 14,
 						Label: m.RemoveBuiltinModel(title),
 						OnPress: func() {
 							a.change(func(s *settings) { s.removeBuiltinModel(ref) })
@@ -168,12 +168,7 @@ func (a *app) builtinSettings() ui.SettingsCategory {
 		group.Items = []ui.SettingsItem{{ID: "empty", Title: m.BuiltinModelsEmpty()}}
 	}
 
-	return ui.SettingsCategory{
-		ID:     "builtin-agent",
-		Title:  m.BuiltinAgent(),
-		Icon:   lucide.Terminal,
-		Groups: []ui.SettingsGroup{group},
-	}
+	return []ui.SettingsGroup{group}
 }
 
 func compactTextInput(initial, label, placeholder string, width core.Points, apply func(string)) core.Node {

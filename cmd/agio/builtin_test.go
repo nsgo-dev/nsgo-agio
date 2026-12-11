@@ -15,13 +15,16 @@ import (
 func TestBuiltinAgentSeparatelyAddsProviderModels(t *testing.T) {
 	st := &store[settings]{s: settings{
 		Language: "zh-Hans",
-		Providers: []modelProvider{{
-			ID: "p1", Name: "OpenAI", BaseURL: "https://api.example.com/v1", APIKey: "sk-test",
-			Models: []providerModel{
-				{ID: "m-mini", Model: "gpt-5-mini"},
-				{ID: "m-pro", Model: "gpt-5.4"},
+		Providers: []modelProvider{
+			{ID: "a-builtin", Agent: agent.Builtin},
+			{
+				ID: "p1", Name: "OpenAI", BaseURL: "https://api.example.com/v1", APIKey: "sk-test",
+				Models: []providerModel{
+					{ID: "m-mini", Model: "gpt-5-mini"},
+					{ID: "m-pro", Model: "gpt-5.4"},
+				},
 			},
-		}},
+		},
 	}}
 	h := host.New(host.Options{
 		Env:   []string{},
@@ -37,12 +40,13 @@ func TestBuiltinAgentSeparatelyAddsProviderModels(t *testing.T) {
 	t.Cleanup(func() { h.Close() })
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		a := newApp(cx, st, &awake{}, newNamer(h, st, func() string { return "zh-Hans" }))
+		m := chatview.Bind(cx, h)
+		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "zh-Hans" }))
 		a.discover = h.Discover
 		return chatview.App{
-			Model: chatview.Bind(cx, h), Dir: t.TempDir(),
+			Model: m, Dir: t.TempDir(),
 			Settings: a.settingsCategories, SettingsKey: a.settingsKey,
-			SettingsSectionActions: a.sectionActions, SettingsCategory: a.category,
+			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category,
 		}
 	}, nsgotest.Size(minWindowWidth, minWindowHeight))
 
@@ -53,8 +57,8 @@ func TestBuiltinAgentSeparatelyAddsProviderModels(t *testing.T) {
 	}
 
 	app.Press("id:open-settings")
-	app.WaitFor("text:内置智能体", 5*time.Second)
-	app.Press("text:内置智能体")
+	app.WaitFor("text:"+agent.Builtin.Name(), 5*time.Second)
+	app.Press("text:" + agent.Builtin.Name())
 	app.WaitFor("role:button 添加模型", 5*time.Second)
 
 	// Add only gpt-5.4 (leaving gpt-5-mini out).

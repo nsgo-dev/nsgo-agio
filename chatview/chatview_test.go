@@ -3,6 +3,7 @@ package chatview
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -397,5 +398,58 @@ func TestEveryToolsMarkParses(t *testing.T) {
 		if toolIcon(tool)() == nil {
 			t.Fatal(tool)
 		}
+	}
+	if DeepSeekIcon()() == nil {
+		t.Fatal("DeepSeekIcon")
+	}
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		for _, tool := range agent.Tools {
+			if ToolIcon(cx, tool)() == nil {
+				t.Errorf("ToolIcon(%s) = nil", tool)
+			}
+		}
+		return core.Group(nil)
+	})
+}
+
+func TestSortedToolModelsPutsEnabledFirstThenByID(t *testing.T) {
+	tool := agio.Tool{Tool: agent.Claude, DisabledModels: []string{"a", "d"},
+		Catalog: agent.Catalog{Models: []agent.Model{{ID: "d"}, {ID: "c"}, {ID: "a"}, {ID: "b"}}}}
+	var ids []string
+	for _, mo := range sortedToolModels(tool) {
+		ids = append(ids, mo.ID)
+	}
+	if want := []string{"b", "c", "a", "d"}; !slices.Equal(ids, want) {
+		t.Fatalf("got %v, want %v", ids, want)
+	}
+	if tool.Catalog.Models[0].ID != "d" {
+		t.Fatal("sorting changed the catalog")
+	}
+}
+
+func TestAgentGroupsAndHeaderActions(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	pressed := false
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := Bind(cx, h)
+		return App{Model: m, Dir: t.TempDir(),
+			Settings: func([]ui.SettingsCategory) []ui.SettingsCategory {
+				return []ui.SettingsCategory{{ID: "claude", Title: agent.Claude.Name(), Icon: ToolIcon(cx, agent.Claude), Groups: AgentGroups(cx, m, agent.Claude)}}
+			},
+			SettingsHeaderActions: func(*core.Scope) core.Node {
+				return ui.Button{Text: "Remove", TestID: "custom-header-action", OnPress: func() { pressed = true }}
+			}}
+	}, nsgotest.Size(900, 640))
+	app.WaitUntil(5*time.Second, func() bool { return h.State().Ready() })
+	app.Press("id:open-settings")
+	app.WaitFor("id:custom-header-action", 5*time.Second)
+	app.WaitFor("id:model-claude:opus", 5*time.Second)
+	app.Press("id:model-claude:opus")
+	app.WaitUntil(5*time.Second, func() bool { return slices.Contains(h.State().Tools[0].DisabledModels, "opus") })
+	app.Press("id:custom-header-action")
+	if !pressed {
+		t.Fatal("HeaderActions button did not run")
 	}
 }

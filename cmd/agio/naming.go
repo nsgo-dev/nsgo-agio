@@ -58,7 +58,7 @@ func (n *namer) provider() naming.Provider {
 	}
 	p := naming.Provider{Effort: s.NamingEffort, TitleLanguage: language}
 	if provider, model, ok := s.providerModel(s.NamingModel); ok {
-		p.BaseURL, p.APIKey, p.Model = provider.BaseURL, provider.APIKey, model.Model
+		p.BaseURL, p.APIKey, p.Model = provider.url(), provider.APIKey, model.Model
 	}
 	return p
 }
@@ -165,11 +165,11 @@ func (a *app) namingModelSetting() core.Node {
 	m := a.msgs()
 	s := a.get()
 	options := []ui.Option[modelReference]{{Label: m.NamingModelNone()}}
-	for _, p := range s.Providers {
+	for _, p := range s.services() {
 		for _, pm := range p.Models {
-			if model := strings.TrimSpace(pm.Model); model != "" {
+			if !pm.Disabled && strings.TrimSpace(pm.Model) != "" {
 				options = append(options, ui.Option[modelReference]{
-					Value: modelReference{Provider: p.ID, Model: pm.ID}, Label: a.providerName(p) + " · " + model})
+					Value: modelReference{Provider: p.ID, Model: pm.ID}, Label: a.providerName(p) + " · " + pm.label()})
 			}
 		}
 	}

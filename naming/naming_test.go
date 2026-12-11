@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -79,5 +80,37 @@ func TestEndpoint(t *testing.T) {
 	}
 	if got := shorten(strings.Repeat("a", 70) + "\nmore"); len([]rune(got)) != 61 {
 		t.Errorf("long title %q", got)
+	}
+}
+
+func TestModels(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer secret" {
+				t.Errorf("request %s %s %q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
+			}
+			w.Write([]byte(`{"data":[{"id":"gpt-5-mini"},{"id":" "},{"id":"deepseek-chat"}]}`))
+		case "/empty/models":
+			w.Write([]byte(`{"data":[]}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error":{"message":"bad key"}}`))
+		}
+	}))
+	defer server.Close()
+
+	got, err := Provider{BaseURL: server.URL + "/v1/chat/completions", APIKey: "secret"}.Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"gpt-5-mini", "deepseek-chat"}; !slices.Equal(got, want) {
+		t.Fatalf("Models = %v, want %v", got, want)
+	}
+	if _, err := (Provider{BaseURL: server.URL + "/empty"}).Models(context.Background()); err == nil {
+		t.Fatal("empty models response accepted")
+	}
+	if _, err := (Provider{BaseURL: server.URL + "/bad"}).Models(context.Background()); err == nil || !strings.Contains(err.Error(), "bad key") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

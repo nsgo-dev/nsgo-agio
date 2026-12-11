@@ -27,6 +27,7 @@ type SettingsDialog struct {
 	Settings       func(own []ui.SettingsCategory) []ui.SettingsCategory
 	Key            func() string
 	SectionActions func(cx *core.Scope, section string) core.Node
+	HeaderActions  func(cx *core.Scope) core.Node
 	Category       *core.Signal[string]
 }
 
@@ -63,6 +64,7 @@ func (a SettingsDialog) Render(cx *core.Scope) core.Node {
 					Title: msgs.Settings(), SearchLabel: msgs.SearchSettings(), SearchPlaceholder: msgs.SearchSettings(),
 					ResultsTitle: msgs.SettingsResults(), EmptyText: msgs.NoMatchingSettings(),
 					SectionActions: a.SectionActions,
+					HeaderActions:  a.HeaderActions,
 					OnClose:        func() { open.Set(false) }, CloseLabel: msgs.CloseSettings()}
 			})
 		}}
@@ -79,6 +81,83 @@ func agentsKey(cx *core.Scope, m *Model) string {
 	}
 	b.WriteString(i18n.Language(cx))
 	return b.String()
+}
+
+// AgentGroups are one agent provider's settings groups: what looking for
+// the agent found, with a button looking again, and its models, those
+// turned on first, then by ID, each with a switch turning it on or off for
+// new conversations; pi's name their providers.
+func AgentGroups(cx *core.Scope, m *Model, id agent.Tool) []ui.SettingsGroup {
+	msgs := locales.For(cx)
+	s := m.State()
+	t := tool(m, id)
+	title := id.Name()
+	if t.Version != "" {
+		title += " " + t.Version
+	}
+	description := t.Path
+	if status := toolStatus(msgs, t, s.Discovering); !found(t) || t.Err != "" {
+		description = status
+	}
+	refresh := ui.IconButton{Icon: lucide.RefreshCw, Size: 28, IconSize: 14, TestID: "refresh-agents",
+		LabelFunc: live(m, func() string {
+			if m.State().Discovering {
+				return msgs.CheckingAgents()
+			}
+			return msgs.RefreshAgents()
+		}),
+		Disabled: live(m, func() bool { return m.State().Discovering }),
+		OnPress:  func() { m.Do(func(b agio.Backend) error { b.Discover(); return nil }, nil) }}
+	groups := []ui.SettingsGroup{{ID: "agent", Items: []ui.SettingsItem{{
+		ID: "agent", Title: title, Description: description,
+		Keywords: []string{"agent", "智能体", "provider", "提供商"},
+		Control:  refresh,
+	}}}}
+	if len(t.Catalog.Models) == 0 {
+		return groups
+	}
+	models := ui.SettingsGroup{ID: "models", Title: msgs.ProviderModelsCount(len(t.Catalog.Models), enabledToolModels(t))}
+	for _, mo := range sortedToolModels(t) {
+		detail := modelDetail(mo)
+		if mo.Tool == agent.Pi && mo.Provider != "" {
+			detail = strings.TrimSuffix(mo.Provider+" · "+detail, " · ")
+		}
+		key := mo.Key()
+		models.Items = append(models.Items, ui.SettingsItem{
+			ID: key, Title: mo.Name, Description: detail, Keywords: []string{mo.ID, mo.Provider, id.Name()},
+			Control: ui.Switch{Label: msgs.EnableModel(mo.Name), TestID: "model-" + key,
+				Checked:  live(m, func() bool { return !slices.Contains(tool(m, mo.Tool).DisabledModels, mo.ID) }),
+				OnChange: func(on bool) { m.Do(func(b agio.Backend) error { return b.EnableModels([]string{key}, on) }, nil) }},
+		})
+	}
+	return append(groups, models)
+}
+
+// sortedToolModels are a tool's models, those turned on first, then by ID.
+func sortedToolModels(t agio.Tool) []agent.Model {
+	models := slices.Clone(t.Catalog.Models)
+	disabled := func(mo agent.Model) bool { return slices.Contains(t.DisabledModels, mo.ID) }
+	slices.SortStableFunc(models, func(a, b agent.Model) int {
+		if da, db := disabled(a), disabled(b); da != db {
+			if da {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return models
+}
+
+// enabledToolModels counts a tool's models turned on.
+func enabledToolModels(t agio.Tool) int {
+	enabled := 0
+	for _, mo := range t.Catalog.Models {
+		if !slices.Contains(t.DisabledModels, mo.ID) {
+			enabled++
+		}
+	}
+	return enabled
 }
 
 // Agents is the agents' settings for an app with a settings page of its

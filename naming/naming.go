@@ -55,15 +55,83 @@ func (p Provider) Configured() bool { return strings.TrimSpace(p.Model) != "" }
 
 // Endpoint is the chat completions URL. A base URL already naming the
 // endpoint is accepted as is.
-func (p Provider) Endpoint() string {
+func (p Provider) Endpoint() string { return p.base() + "/chat/completions" }
+
+// base is the base URL without a trailing slash or the chat completions
+// endpoint.
+func (p Provider) base() string {
 	base := strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
 	if base == "" {
 		base = DefaultBaseURL
 	}
-	if strings.HasSuffix(base, "/chat/completions") {
-		return base
+	return strings.TrimSuffix(base, "/chat/completions")
+}
+
+// Models lists the IDs of the endpoint's models, in the order it gives.
+func (p Provider) Models(ctx context.Context) ([]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.base()+"/models", nil)
+	if err != nil {
+		return nil, err
 	}
-	return base + "/chat/completions"
+	var reply struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := p.do(req, &reply); err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, m := range reply.Data {
+		if id := strings.TrimSpace(m.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("the response lists no models")
+	}
+	return ids, nil
+}
+
+// do sends req with the key and decodes its JSON reply into v, failing
+// with the error the endpoint reports.
+func (p Provider) do(req *http.Request, v any) error {
+	req.Header.Set("Content-Type", "application/json")
+	if key := strings.TrimSpace(p.APIKey); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	client := p.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return err
+	}
+	var failure struct {
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	decodeErr := json.Unmarshal(data, &failure)
+	if decodeErr == nil && failure.Error != nil && failure.Error.Message != "" {
+		if resp.StatusCode/100 != 2 {
+			return fmt.Errorf("%s: %s", resp.Status, failure.Error.Message)
+		}
+		return errors.New(failure.Error.Message)
+	}
+	if resp.StatusCode/100 != 2 {
+		return errors.New(resp.Status)
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("unexpected response: %w", err)
+	}
+	return nil
 }
 
 // Suggest asks the model to title a task described by prompt.
@@ -96,45 +164,15 @@ func (p Provider) Suggest(ctx context.Context, prompt string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if key := strings.TrimSpace(p.APIKey); key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
-	client := p.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
 	var reply struct {
 		Choices []struct {
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
 	}
-	decodeErr := json.Unmarshal(data, &reply)
-	if resp.StatusCode/100 != 2 {
-		if decodeErr == nil && reply.Error != nil && reply.Error.Message != "" {
-			return "", fmt.Errorf("%s: %s", resp.Status, reply.Error.Message)
-		}
-		return "", errors.New(resp.Status)
-	}
-	if decodeErr != nil {
-		return "", fmt.Errorf("unexpected response: %w", decodeErr)
-	}
-	if reply.Error != nil && reply.Error.Message != "" {
-		return "", errors.New(reply.Error.Message)
+	if err := p.do(req, &reply); err != nil {
+		return "", err
 	}
 	if len(reply.Choices) == 0 {
 		return "", errors.New("the response has no choices")

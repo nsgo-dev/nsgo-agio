@@ -76,6 +76,8 @@ var Parameters = map[string][]string{
 	"CurrentVersion":          {"version"},
 	"EnableAgent":             {"tool"},
 	"ModelsEnabled":           {"count", "enabled"},
+	"ProviderModelsCount":     {"count", "enabled"},
+	"EnableModel":             {"model"},
 	"ToolModels":              {"tool"},
 	"HeroTitle":               {"project"},
 }
@@ -118,6 +120,8 @@ type Translation struct {
 	CurrentVersion          func(version string) string
 	EnableAgent             func(tool string) string
 	ModelsEnabled           func(count int, enabled int) string
+	ProviderModelsCount     func(count int, enabled int) string
+	EnableModel             func(model string) string
 	ToolModels              func(tool string) string
 	HeroTitle               func(project string) string
 }
@@ -509,6 +513,12 @@ func Supply(lang string, t Translation) {
 	}
 	if t.ModelsEnabled != nil {
 		s.ModelsEnabled = t.ModelsEnabled
+	}
+	if t.ProviderModelsCount != nil {
+		s.ProviderModelsCount = t.ProviderModelsCount
+	}
+	if t.EnableModel != nil {
+		s.EnableModel = t.EnableModel
 	}
 	if t.ToolModels != nil {
 		s.ToolModels = t.ToolModels
@@ -1900,6 +1910,58 @@ func (msgs Messages) ModelsEnabled(count int, enabled int) string {
 			return b.String()
 		case "zh-Hans":
 			return i18n.FormatNumber("zh-Hans", float64(enabled)) + "/" + i18n.FormatNumber("zh-Hans", float64(count)) + " 个模型"
+		}
+	}
+}
+
+// ProviderModelsCount says "Models · {enabled}/{count} enabled"
+// in the language the app shows under cx.
+func ProviderModelsCount(cx *core.Scope, count int, enabled int) string {
+	return For(cx).ProviderModelsCount(count, enabled)
+}
+
+// ProviderModelsCount is the package's ProviderModelsCount in the language of msgs.
+func (msgs Messages) ProviderModelsCount(count int, enabled int) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.ProviderModelsCount(count, enabled))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if s != nil {
+			if f := (*s)[lang].ProviderModelsCount; f != nil {
+				return f(count, enabled)
+			}
+		}
+		switch lang {
+		case "", "en":
+			return "Models · " + msgs.arg(i18n.FormatNumber("en", float64(enabled))) + "/" + msgs.arg(i18n.FormatNumber("en", float64(count))) + " enabled"
+		case "zh-Hans":
+			return "模型 · " + i18n.FormatNumber("zh-Hans", float64(enabled)) + "/" + i18n.FormatNumber("zh-Hans", float64(count)) + " 已启用"
+		}
+	}
+}
+
+// EnableModel says "Enable {model}"
+// in the language the app shows under cx.
+func EnableModel(cx *core.Scope, model string) string { return For(cx).EnableModel(model) }
+
+// EnableModel is the package's EnableModel in the language of msgs.
+func (msgs Messages) EnableModel(model string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.EnableModel(model))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if s != nil {
+			if f := (*s)[lang].EnableModel; f != nil {
+				return f(model)
+			}
+		}
+		switch lang {
+		case "", "en":
+			return "Enable " + msgs.arg(model)
+		case "zh-Hans":
+			return "启用" + model
 		}
 	}
 }
