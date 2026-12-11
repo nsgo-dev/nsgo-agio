@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -96,8 +97,17 @@ func TestCatalogFoldsTheDefaultAlias(t *testing.T) {
 	// A default alias resolving to an unlisted model keeps its own entry,
 	// named after the model its description names.
 	c := parseCatalog(t, `[{"value":"default","resolvedModel":"x-1","displayName":"Default (recommended)","description":"X One · Fast"}]`)
-	if len(c.Models) != 1 || c.Models[0].Name != "Claude X One" || c.Model != "default" {
+	if len(c.Models) != 1 || c.Models[0].Name != "X One" || c.Model != "default" {
 		t.Fatalf("unlisted default: %+v", c)
+	}
+	// Through a gateway, its other models keep their names.
+	c = parseCatalog(t, `[{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5"},{"value":"gpt-6.2-astra","displayName":"gpt-6.2-astra"},{"value":"qwen2.5:7b"}]`)
+	var names []string
+	for _, m := range c.Models {
+		names = append(names, m.Name)
+	}
+	if !slices.Equal(names, []string{"Claude Sonnet 5.5", "gpt-6.2-astra", "qwen2.5:7b"}) {
+		t.Fatalf("gateway models: %q", names)
 	}
 }
 

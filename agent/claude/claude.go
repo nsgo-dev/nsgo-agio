@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -170,7 +171,9 @@ func catalog(models []modelInfo) agent.Catalog {
 			name, _, _ = strings.Cut(m.Description, " · ")
 			name = firstNonEmpty(strings.TrimSpace(name), concrete)
 		}
-		if !strings.HasPrefix(strings.ToLower(name), "claude") {
+		// Claude's own models are named with the family, as Claude Code
+		// does; a gateway's other models keep their names.
+		if isClaude(name, concrete) && !strings.HasPrefix(strings.ToLower(name), "claude") {
 			name = "Claude " + name
 		}
 		model := agent.Model{Tool: agent.Claude, ID: id, Name: name, Provider: "Anthropic", Detail: concrete, Images: true}
@@ -278,6 +281,16 @@ func (d *Driver) projectsDir() string {
 		home, _ = os.UserHomeDir()
 	}
 	return filepath.Join(home, ".claude", "projects")
+}
+
+// isClaude says whether a model is one of Claude's, by its id or its
+// family's name.
+func isClaude(name, id string) bool {
+	if strings.Contains(strings.ToLower(id), "claude") {
+		return true
+	}
+	family, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(name)), " ")
+	return slices.Contains([]string{"claude", "opus", "sonnet", "haiku", "fable"}, family)
 }
 
 func firstNonEmpty(values ...string) string {

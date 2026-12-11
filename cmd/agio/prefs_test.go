@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"github.com/nsgo-dev/nsgo/ui"
+	agio "github.com/oneo-me/nsgo-agio"
 	"github.com/oneo-me/nsgo-agio/agent"
 	"github.com/oneo-me/nsgo-agio/chatview"
 	"github.com/oneo-me/nsgo-agio/host"
@@ -473,4 +474,57 @@ func drawsIcon(v *nsgotest.View) bool {
 		return true
 	}
 	return slices.ContainsFunc(v.Children, drawsIcon)
+}
+
+// TestProviderSwitchTurnsAllItsModelsOnOrOff is on while any of a
+// provider's models is, and turns all of them on or off, a service's in
+// the settings and an agent's in the host.
+func TestProviderSwitchTurnsAllItsModelsOnOrOff(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	st := &store[settings]{s: settings{Language: "zh-Hans", AgentsMigrated: true, Providers: []modelProvider{
+		{ID: "a1", Agent: agent.Claude},
+		{ID: "s1", Name: "Service", Models: []providerModel{{ID: "m1", Model: "one"}, {ID: "m2", Model: "two", Disabled: true}}},
+	}}}
+	var m *chatview.Model
+	var a *app
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m = chatview.Bind(cx, h)
+		a = newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "zh-Hans" }))
+		return chatview.App{Model: m, Dir: t.TempDir(), Settings: a.settingsCategories, SettingsKey: a.settingsKey,
+			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category}
+	}, nsgotest.Size(minWindowWidth, minWindowHeight))
+	modelsOn := func() []bool {
+		var on []bool
+		for _, p := range st.get().services() {
+			for _, mo := range p.Models {
+				on = append(on, !mo.Disabled)
+			}
+		}
+		return on
+	}
+	app.Press("id:open-settings")
+	app.Press("text:Service")
+	app.WaitFor("id:provider-models", 5*time.Second)
+	// One model on keeps the switch on, so pressing it turns them all off.
+	app.Press("id:provider-models")
+	app.WaitUntil(5*time.Second, func() bool { return slices.Equal(modelsOn(), []bool{false, false}) })
+	if a.providerMark(nil, st.get().services()[0])() != chatview.ServiceIconOff()() {
+		t.Fatal("a service turned off keeps its mark in color")
+	}
+	app.Press("id:provider-models")
+	app.WaitUntil(5*time.Second, func() bool { return slices.Equal(modelsOn(), []bool{true, true}) })
+	if a.providerMark(nil, st.get().services()[0])() == chatview.ServiceIconOff()() {
+		t.Fatal("a service turned on is grey")
+	}
+
+	// The page follows the model, which the UI loop refreshes after the host.
+	claude := func() agio.Tool { return m.State().Tools[0] }
+	app.WaitUntil(5*time.Second, func() bool { return len(claude().Catalog.Models) > 0 })
+	app.Press("text:Claude Code")
+	app.Press("id:provider-models")
+	app.WaitUntil(5*time.Second, func() bool { return len(claude().DisabledModels) == len(claude().Catalog.Models) })
+	app.Press("id:provider-models")
+	app.WaitUntil(5*time.Second, func() bool { return len(claude().DisabledModels) == 0 })
 }
