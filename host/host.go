@@ -85,6 +85,7 @@ type Host struct {
 
 	mu          sync.Mutex
 	discovering int
+	rediscover  bool
 	tools       map[agent.Tool]*toolInfo
 	disabled    map[agent.Tool]bool
 	models      map[string]bool // turned off

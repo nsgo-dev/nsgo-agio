@@ -176,6 +176,8 @@ func toolStatus(msgs locales.Messages, t agio.Tool, discovering bool) string {
 	switch {
 	case !found(t) && t.Err == "" && !t.Disabled && discovering:
 		return msgs.CheckingAgent()
+	case t.Tool == agent.Builtin && !found(t) && !t.Disabled:
+		return msgs.AgentNoModels()
 	case !found(t) && (t.Err != "" || !t.Disabled):
 		return msgs.AgentNotFound()
 	}
@@ -312,7 +314,7 @@ func modelsPopover(cx *core.Scope, m *Model, msgs locales.Messages, id agent.Too
 						var rows []core.Node
 						group := ""
 						for i, mo := range list {
-							if heading := mo.Provider; mo.Tool == agent.Pi && heading != "" && (i == 0 || heading != group) {
+							if heading := mo.Provider; (mo.Tool == agent.Pi || mo.Tool == agent.Builtin) && heading != "" && (i == 0 || heading != group) {
 								t := ui.Text(heading, 11.5, ui.Regular, colors.Muted)
 								t.Style.Padding = core.Edges{Top: 8, Right: 8, Bottom: 3, Left: 8}
 								rows = append(rows, t)

@@ -52,6 +52,7 @@ var Parameters = map[string][]string{
 	"ProviderModelLabel":  {"index"},
 	"RemoveProviderModel": {"index"},
 	"NamingFailed":        {"reason"},
+	"RemoveBuiltinModel":  {"model"},
 }
 
 // Translation is a language's messages another package supplies:
@@ -67,6 +68,7 @@ type Translation struct {
 	ProviderModelLabel  func(index int) string
 	RemoveProviderModel func(index int) string
 	NamingFailed        func(reason string) string
+	RemoveBuiltinModel  func(model string) string
 }
 
 var supplied = map[string]Translation{}
@@ -173,6 +175,12 @@ const (
 	textTitleLanguage
 	textTitleLanguageDescription
 	textTitleLanguageInterface
+	textBuiltinAgent
+	textBuiltinModels
+	textAddBuiltinModel
+	textBuiltinModelsEmpty
+	textBuiltinContextWindow
+	textBuiltinContextPlaceholder
 	numTexts
 )
 
@@ -279,10 +287,16 @@ var keyOfText = [numTexts]string{
 	"titleLanguage",
 	"titleLanguageDescription",
 	"titleLanguageInterface",
+	"builtinAgent",
+	"builtinModels",
+	"addBuiltinModel",
+	"builtinModelsEmpty",
+	"builtinContextWindow",
+	"builtinContextPlaceholder",
 }
 
 // textsEn are the messages without arguments in en.
-var textsEn = i18n.NewTexts("ApplicationGeneralLanguageLanguage preferenceThemeTheme preferenceFollow systemLightDarkLight colorsShown while the appearance is light.Dark colorsShown while the appearance is dark.Background grainScatters a fine film grain over the window behind the content.Grain strengthMistBlossomLagoonMeadowSunsetGraphiteAuroraDuskEmberCitrusOceanLilacNebulaMossCrimsonInkEnglish简体中文KeyboardShortcut modifierUse Alt for Agio shortcuts; text editing keeps Ctrl.CtrlAlt (like Command on macOS)PowerPrevent sleep while agents workKeeps the computer awake while agents work. The display can still turn off.Prevent screen lock while agents workKeeps the display on and the screen unlocked while agents work.AlertsSound when an agent stopsRises when it completes, falls when it fails.NoneChimeGlassMarimbaPopDigitalNotify when an agent stopsThe agent completedThe agent failedUntitled taskToolsTerminalDevelopment toolGit toolAutomaticDon't showModel servicesAboutOpenAI-compatibleNo model servicesAdd providerNew providerProvider namee.g. OpenAI or LocalBase URLAPI keyModelsAdd modelNo models yete.g. gpt-5-miniRemove providerRemoves this provider and its models.PrivacyStatisticsSend usage statisticsSend when Agio is open and used, and which agents messages go to, with no prompts, folders or personal data, to help improve Agio.TasksNamingTask naming modelChoose task naming modelTitles each task from its first message.Use first messageReasoning effortHow long the naming model thinks before titling; less is faster.Model defaultOffLowMediumHighMaxTitle languageTitles the naming model gives use this language.Same as interface",
+var textsEn = i18n.NewTexts("ApplicationGeneralLanguageLanguage preferenceThemeTheme preferenceFollow systemLightDarkLight colorsShown while the appearance is light.Dark colorsShown while the appearance is dark.Background grainScatters a fine film grain over the window behind the content.Grain strengthMistBlossomLagoonMeadowSunsetGraphiteAuroraDuskEmberCitrusOceanLilacNebulaMossCrimsonInkEnglish简体中文KeyboardShortcut modifierUse Alt for Agio shortcuts; text editing keeps Ctrl.CtrlAlt (like Command on macOS)PowerPrevent sleep while agents workKeeps the computer awake while agents work. The display can still turn off.Prevent screen lock while agents workKeeps the display on and the screen unlocked while agents work.AlertsSound when an agent stopsRises when it completes, falls when it fails.NoneChimeGlassMarimbaPopDigitalNotify when an agent stopsThe agent completedThe agent failedUntitled taskToolsTerminalDevelopment toolGit toolAutomaticDon't showModel servicesAboutOpenAI-compatibleNo model servicesAdd providerNew providerProvider namee.g. OpenAI or LocalBase URLAPI keyModelsAdd modelNo models yete.g. gpt-5-miniRemove providerRemoves this provider and its models.PrivacyStatisticsSend usage statisticsSend when Agio is open and used, and which agents messages go to, with no prompts, folders or personal data, to help improve Agio.TasksNamingTask naming modelChoose task naming modelTitles each task from its first message.Use first messageReasoning effortHow long the naming model thinks before titling; less is faster.Model defaultOffLowMediumHighMaxTitle languageTitles the naming model gives use this language.Same as interfaceBuilt-in agentModelsAdd modelNo models added. Add an OpenAI-compatible provider and model under Model services first.Context windowContext, e.g. 128k",
 	[]uint16{
 		11, 7, 8, 19, 5, 16, 13, 5, 4, 12, 36, 11, 35, 16, 62, 14,
 		4, 7, 6, 6, 6, 8, 6, 4, 5, 6, 5, 5, 6, 4, 7, 3,
@@ -290,11 +304,11 @@ var textsEn = i18n.NewTexts("ApplicationGeneralLanguageLanguage preferenceThemeT
 		5, 5, 7, 3, 7, 26, 19, 16, 13, 5, 8, 16, 8, 9, 10, 14,
 		5, 17, 17, 12, 12, 13, 20, 8, 7, 6, 9, 13, 15, 15, 37, 7,
 		10, 21, 130, 5, 6, 17, 24, 40, 17, 16, 64, 13, 3, 3, 6, 4,
-		3, 14, 48, 17,
+		3, 14, 48, 17, 14, 6, 9, 88, 14, 18,
 	})
 
 // textsZhHans are the messages without arguments in zh-Hans.
-var textsZhHans = i18n.NewTexts("应用通用语言语言偏好主题主题偏好跟随系统浅色深色浅色主题色外观为浅色时使用。深色主题色外观为深色时使用。背景噪点在内容后方的窗口背景上叠加细腻的噪点颗粒。噪点强度晨雾花朝澄湖青野晚霞石墨极光暮紫余烬柠夏海风丁香星云苔原绯夜墨蓝English简体中文键盘快捷键修饰键Agio 快捷键使用 Alt；文本编辑仍使用 Ctrl。CtrlAlt（如 macOS 的 Command）电源智能体工作时阻止休眠智能体工作时保持电脑不休眠。显示器仍可关闭。智能体工作时阻止锁屏智能体工作时保持显示器常亮、屏幕不锁定。提醒智能体停止时的音效完成时上扬，失败时下降。无叮咚玻璃木琴气泡电子智能体停止时发送通知智能体已完成智能体失败未命名任务工具终端开发工具Git 工具自动不显示模型服务关于OpenAI 兼容未添加模型服务添加提供商新提供商提供商名称例如 OpenAI 或本地服务Base URLAPI 密钥模型添加模型尚无模型例如 gpt-5-mini删除提供商删除此提供商及其模型。隐私统计发送使用统计发送 Agio 何时打开和使用，以及消息发给了哪些智能体，不含提示词、文件夹或个人信息，帮助改进 Agio。任务命名任务命名模型选择任务命名模型根据每条任务的首条消息生成标题。使用首条消息推理强度命名模型生成标题前的思考程度，越低越快。模型默认关闭低中高最高标题语言命名模型生成的标题使用此语言。跟随界面语言",
+var textsZhHans = i18n.NewTexts("应用通用语言语言偏好主题主题偏好跟随系统浅色深色浅色主题色外观为浅色时使用。深色主题色外观为深色时使用。背景噪点在内容后方的窗口背景上叠加细腻的噪点颗粒。噪点强度晨雾花朝澄湖青野晚霞石墨极光暮紫余烬柠夏海风丁香星云苔原绯夜墨蓝English简体中文键盘快捷键修饰键Agio 快捷键使用 Alt；文本编辑仍使用 Ctrl。CtrlAlt（如 macOS 的 Command）电源智能体工作时阻止休眠智能体工作时保持电脑不休眠。显示器仍可关闭。智能体工作时阻止锁屏智能体工作时保持显示器常亮、屏幕不锁定。提醒智能体停止时的音效完成时上扬，失败时下降。无叮咚玻璃木琴气泡电子智能体停止时发送通知智能体已完成智能体失败未命名任务工具终端开发工具Git 工具自动不显示模型服务关于OpenAI 兼容未添加模型服务添加提供商新提供商提供商名称例如 OpenAI 或本地服务Base URLAPI 密钥模型添加模型尚无模型例如 gpt-5-mini删除提供商删除此提供商及其模型。隐私统计发送使用统计发送 Agio 何时打开和使用，以及消息发给了哪些智能体，不含提示词、文件夹或个人信息，帮助改进 Agio。任务命名任务命名模型选择任务命名模型根据每条任务的首条消息生成标题。使用首条消息推理强度命名模型生成标题前的思考程度，越低越快。模型默认关闭低中高最高标题语言命名模型生成的标题使用此语言。跟随界面语言内置智能体模型添加模型尚未添加模型。请先在「模型服务」中添加 OpenAI 兼容服务和模型。上下文窗口上下文，如 128k",
 	[]uint16{
 		6, 6, 6, 12, 6, 12, 12, 6, 6, 15, 27, 15, 27, 12, 63, 12,
 		6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
@@ -302,7 +316,7 @@ var textsZhHans = i18n.NewTexts("应用通用语言语言偏好主题主题偏�
 		6, 6, 6, 6, 6, 30, 18, 15, 15, 6, 6, 12, 10, 6, 9, 12,
 		6, 13, 21, 15, 12, 15, 29, 8, 10, 6, 12, 12, 17, 15, 33, 6,
 		6, 18, 140, 6, 6, 18, 24, 48, 18, 12, 60, 12, 6, 3, 3, 3,
-		6, 12, 45, 18,
+		6, 12, 45, 18, 15, 6, 12, 89, 15, 20,
 	})
 
 // texts returns the messages without arguments in lang, nil for a
@@ -389,6 +403,9 @@ func Supply(lang string, t Translation) {
 	}
 	if t.NamingFailed != nil {
 		s.NamingFailed = t.NamingFailed
+	}
+	if t.RemoveBuiltinModel != nil {
+		s.RemoveBuiltinModel = t.RemoveBuiltinModel
 	}
 	supplied[lang] = s
 	Catalog.Add(lang)
@@ -1278,3 +1295,73 @@ func TitleLanguageInterface(cx *core.Scope) string { return textFor(cx, textTitl
 
 // TitleLanguageInterface is the package's TitleLanguageInterface in the language of msgs.
 func (msgs Messages) TitleLanguageInterface() string { return msgs.text(textTitleLanguageInterface) }
+
+// BuiltinAgent says "Built-in agent"
+// in the language the app shows under cx.
+func BuiltinAgent(cx *core.Scope) string { return textFor(cx, textBuiltinAgent) }
+
+// BuiltinAgent is the package's BuiltinAgent in the language of msgs.
+func (msgs Messages) BuiltinAgent() string { return msgs.text(textBuiltinAgent) }
+
+// BuiltinModels says "Models"
+// in the language the app shows under cx.
+func BuiltinModels(cx *core.Scope) string { return textFor(cx, textBuiltinModels) }
+
+// BuiltinModels is the package's BuiltinModels in the language of msgs.
+func (msgs Messages) BuiltinModels() string { return msgs.text(textBuiltinModels) }
+
+// AddBuiltinModel says "Add model"
+// in the language the app shows under cx.
+func AddBuiltinModel(cx *core.Scope) string { return textFor(cx, textAddBuiltinModel) }
+
+// AddBuiltinModel is the package's AddBuiltinModel in the language of msgs.
+func (msgs Messages) AddBuiltinModel() string { return msgs.text(textAddBuiltinModel) }
+
+// BuiltinModelsEmpty says "No models added. Add an OpenAI-compatible provider and model under Model services first."
+// in the language the app shows under cx.
+func BuiltinModelsEmpty(cx *core.Scope) string { return textFor(cx, textBuiltinModelsEmpty) }
+
+// BuiltinModelsEmpty is the package's BuiltinModelsEmpty in the language of msgs.
+func (msgs Messages) BuiltinModelsEmpty() string { return msgs.text(textBuiltinModelsEmpty) }
+
+// BuiltinContextWindow says "Context window"
+// in the language the app shows under cx.
+func BuiltinContextWindow(cx *core.Scope) string { return textFor(cx, textBuiltinContextWindow) }
+
+// BuiltinContextWindow is the package's BuiltinContextWindow in the language of msgs.
+func (msgs Messages) BuiltinContextWindow() string { return msgs.text(textBuiltinContextWindow) }
+
+// BuiltinContextPlaceholder says "Context, e.g. 128k"
+// in the language the app shows under cx.
+func BuiltinContextPlaceholder(cx *core.Scope) string {
+	return textFor(cx, textBuiltinContextPlaceholder)
+}
+
+// BuiltinContextPlaceholder is the package's BuiltinContextPlaceholder in the language of msgs.
+func (msgs Messages) BuiltinContextPlaceholder() string {
+	return msgs.text(textBuiltinContextPlaceholder)
+}
+
+// RemoveBuiltinModel says "Remove {model}"
+// in the language the app shows under cx.
+func RemoveBuiltinModel(cx *core.Scope, model string) string {
+	return For(cx).RemoveBuiltinModel(model)
+}
+
+// RemoveBuiltinModel is the package's RemoveBuiltinModel in the language of msgs.
+func (msgs Messages) RemoveBuiltinModel(model string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.RemoveBuiltinModel(model))
+	}
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if f := supplied[lang].RemoveBuiltinModel; f != nil {
+			return f(model)
+		}
+		switch lang {
+		case "", "en":
+			return "Remove " + msgs.arg(model)
+		case "zh-Hans":
+			return "移除 " + model
+		}
+	}
+}

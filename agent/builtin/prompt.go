@@ -1,0 +1,103 @@
+package builtin
+
+import (
+	"fmt"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/oneo-me/nsgo-agio/agent"
+)
+
+// buildSystemPrompt constructs FreeHand's minimal runtime description (~200
+// words), followed by the session's custom system prompt, skill index and MCP
+// server instructions when present.
+func buildSystemPrompt(sessionDir, workDir, extraPrompt string, skills []string, mcp *mcpHub) string {
+	transcriptPath := filepath.Join(sessionDir, "transcript.json")
+	shellName := "bash"
+	if runtime.GOOS == "windows" {
+		shellName = "bash (PowerShell)"
+	}
+	toolsLine := "Tool: " + shellName + "."
+	if mcp != nil && len(mcp.tools) > 0 {
+		names := make([]string, 0, len(mcp.tools)+1)
+		names = append(names, shellName)
+		for _, t := range mcp.tools {
+			names = append(names, t.openAIName)
+		}
+		toolsLine = "Tools: " + strings.Join(names, ", ") + "."
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, `You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.
+
+Working directory: %s
+%s
+
+Your editable context is stored in %s. The framework writes it after every turn. You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent next. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. To view an image, add it as an image_url part to %s; you will see it on the next turn.
+
+After each turn the framework appends one line with the turn number, the current context size, tokens so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.`,
+		workDir, toolsLine, transcriptPath, transcriptPath)
+
+	if idx := agent.SkillIndex(skills); idx != "" {
+		b.WriteString("\n\n")
+		b.WriteString(idx)
+	}
+	if mcp != nil {
+		for _, inst := range mcp.instructions {
+			if inst = strings.TrimSpace(inst); inst != "" {
+				b.WriteString("\n\n")
+				b.WriteString(inst)
+			}
+		}
+	}
+	if extra := strings.TrimSpace(extraPrompt); extra != "" {
+		b.WriteString("\n\n")
+		b.WriteString(extra)
+	}
+	return b.String()
+}
+
+func currentUsername() string {
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		return u.Username
+	}
+	return "the current user"
+}
+
+// bashToolSpec defines FreeHand's single shell tool for OpenAI Chat Completions.
+func bashToolSpec(workDir string, defaultTimeout time.Duration) toolDef {
+	runner := "bash -lc"
+	if runtime.GOOS == "windows" {
+		runner = "PowerShell"
+	}
+	desc := fmt.Sprintf(
+		"Run a shell command (%s) as %s in %s. Returns combined stdout+stderr and the exit code; the process group is killed after timeout_s seconds (default %ds). For a job that should keep running, start it detached and log to a file, then read the log later.",
+		runner, currentUsername(), workDir, int(defaultTimeout.Seconds()),
+	)
+	return toolDef{
+		Name:        "bash",
+		Description: desc,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"command": map[string]any{
+					"type":        "string",
+					"description": "The shell command to run.",
+				},
+				"description": map[string]any{
+					"type":        "string",
+					"description": "Required: a clear, concise description of what this command does, in active voice and in the user's language (about 5-10 words). Do not echo flags or full commands.",
+				},
+				"timeout_s": map[string]any{
+					"type":        "integer",
+					"description": "Seconds before the command process group is killed (1-86400).",
+				},
+			},
+			"required":             []string{"command", "description"},
+			"additionalProperties": false,
+		},
+	}
+}

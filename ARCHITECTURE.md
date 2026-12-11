@@ -8,6 +8,7 @@ Agio is the agent core of NSGo apps: drivers that run coding agent CLIs and turn
 | --- | --- |
 | `.` (`agio`) | `Backend`, the contract between what runs conversations and what shows them, and its state types |
 | `agent` | Tool-neutral driver, session, model catalog and event types, and child process plumbing shared by drivers |
+| `agent/builtin` | In-process minimalist driver talking to OpenAI-compatible Chat Completions endpoints: a single shell tool, model-editable `transcript.json`, per-turn status meters, automatic context compaction and MCP support |
 | `agent/pi`, `agent/codex`, `agent/claude`, `agent/acp` | One driver per CLI; `acp` runs the CLIs speaking the Agent Client Protocol |
 | `agent/codebuddy`, `agent/acpcli` | How each ACP CLI is found and started: CodeBuddy Code, and in `acpcli` OpenCode, Grok Build, Antigravity, Kiro, Muse Code and fx, which reuse the sign-in their CLI keeps |
 | `quota` | Account limits read the way the providers' CLIs read them, and which account a model uses |
@@ -33,7 +34,7 @@ Agio is the agent core of NSGo apps: drivers that run coding agent CLIs and turn
 - Agents run with full access in their directory and are never asked for approval; a host signals only the process groups it started, or that an earlier process recorded in `host.Options.StateDir` and left running when it died, so a resumed session never has two agents writing it.
 - Agio persists nothing but the records of live agents' process groups in `StateDir`. An application that keeps conversations stores their `Cursor`, `Earlier`, `Dir`, `Model` and times, and passes its remembered folders to `chatview.App`.
 - Agents do not keep the `SystemPrompt`, `Skills`, `MCPServers` and `Env` an application gave, so it passes them again when it resumes a conversation with `Create`.
-- Skills are directories holding `SKILL.md`, offered for one session in each CLI's own way: pi's `--skill`, Codex's extra skill roots, and a temporary plugin for Claude Code and CodeBuddy Code, so their names carry the client's prefix; the other ACP CLIs, which load no skills for one session, are told in the system prompt each skill's name, description and `SKILL.md` path.
+- Skills are directories holding `SKILL.md`, offered for one session in each CLI's own way: pi's `--skill`, Codex's extra skill roots, and a temporary plugin for Claude Code and CodeBuddy Code, so their names carry the client's prefix; `agent/builtin` and the other ACP CLIs, which load no skills for one session, are told in the system prompt each skill's name, description and `SKILL.md` path.
 - System prompts, skills and MCP servers last one session and never change the user's configuration files.
 - MCP servers, over stdio or streamable HTTP, join each CLI's own: Claude Code's `--mcp-config`, Codex's thread configuration, ACP's `mcpServers` and a temporary pi extension. In pi, a server of the same name in `mcp.json` wins.
 - A conversation's `Env` is set over the environment of its agent's own process, so the commands it runs see it. Its `PATH` only adds directories around the agent's, which `$PATH` stands for.

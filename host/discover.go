@@ -47,19 +47,29 @@ var (
 // tool is usable as soon as its own check ends.
 func (h *Host) Discover() {
 	h.mu.Lock()
-	if h.discovering > 0 || h.closed {
+	if h.closed {
 		h.mu.Unlock()
 		return
 	}
+	if h.discovering > 0 {
+		h.rediscover = true
+		h.mu.Unlock()
+		return
+	}
+	h.rediscover = false
+	h.discover(h.enabledTools())
+	h.mu.Unlock()
+	h.changed()
+}
+
+func (h *Host) enabledTools() []agent.Tool {
 	var tools []agent.Tool
 	for _, tool := range h.opts.Tools {
 		if !h.disabled[tool] {
 			tools = append(tools, tool)
 		}
 	}
-	h.discover(tools)
-	h.mu.Unlock()
-	h.changed()
+	return tools
 }
 
 // Enable implements agio.Backend. A tool turned on is looked for unless it
@@ -124,6 +134,10 @@ func (h *Host) discover(tools []agent.Tool) {
 							h.start(c)
 						}
 					}
+					if h.discovering == 0 && h.rediscover && !h.closed {
+						h.rediscover = false
+						h.discover(h.enabledTools())
+					}
 				})
 			}()
 		}
@@ -135,9 +149,15 @@ func (h *Host) discoverTool(tool agent.Tool, env []string) *toolInfo {
 	info := &toolInfo{}
 	ctx := context.Background()
 	if d := h.opts.Drivers[tool]; d != nil {
+		if setter, ok := d.(interface{ SetEnv([]string) }); ok {
+			setter.SetEnv(env)
+		}
 		info.driver = d
 	} else {
 		switch tool {
+		case agent.Builtin:
+			info.err = errNoModels
+			return info
 		case agent.Pi:
 			command, err := pi.Locate(env)
 			if err != nil {

@@ -271,6 +271,10 @@ func (h *Host) start(c *conversation) {
 		return
 	}
 	if d == nil {
+		if tool == agent.Builtin {
+			h.failRun(c, tool.Name()+" has no models configured. Add a model in settings, then try again.")
+			return
+		}
 		h.failRun(c, tool.Name()+" is not available. Install it, then look for agents again.")
 		return
 	}

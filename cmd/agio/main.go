@@ -49,10 +49,11 @@ type settings struct {
 	TaskSound        string `yaml:"task_sound,omitempty"`
 	TaskNotification bool   `yaml:"task_notification,omitempty"`
 	// Terminal, Editor and GitTool are launchers' IDs, or launchers.None.
-	Terminal  string          `yaml:"terminal,omitempty"`
-	Editor    string          `yaml:"editor,omitempty"`
-	GitTool   string          `yaml:"git_tool,omitempty"`
-	Providers []modelProvider `yaml:"providers,omitempty"`
+	Terminal      string          `yaml:"terminal,omitempty"`
+	Editor        string          `yaml:"editor,omitempty"`
+	GitTool       string          `yaml:"git_tool,omitempty"`
+	Providers     []modelProvider `yaml:"providers,omitempty"`
+	BuiltinModels []builtinModel  `yaml:"builtin_models,omitempty"`
 	// NamingModel is the providers' model titling new tasks, none to keep
 	// their first message, NamingEffort its reasoning effort, empty for the
 	// model's default; TitleLanguage "en" or "zh-Hans" is the titles'
@@ -155,7 +156,7 @@ func main() {
 	st := openStore[settings]("settings")
 	ws := openStore[state]("state")
 	ws.update((*state).normalize)
-	h := openBackend(dir, home, st.get())
+	h := openBackend(dir, home, st)
 	// Tasks resume before their list is followed, which would drop those
 	// not resumed yet.
 	kept := restoreTasks(h, ws.get().Tasks)
@@ -198,6 +199,7 @@ func main() {
 	nsgo.Run(func(cx *core.Scope) core.Node {
 		reportUsage(cx, h, st)
 		a := newApp(cx, st, aw, nm)
+		a.discover = h.Discover
 		window = keepWindow(cx, ws)
 		cx.Effect(func() { lang.Store(i18n.Language(cx)) })
 		// Pressing an agent's notification shows its conversation.

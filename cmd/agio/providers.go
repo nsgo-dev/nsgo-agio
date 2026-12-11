@@ -79,6 +79,7 @@ func (s *settings) addProvider(name string) string {
 
 func (s *settings) removeProvider(id string) {
 	s.Providers = slices.DeleteFunc(slices.Clone(s.Providers), func(p modelProvider) bool { return p.ID == id })
+	s.BuiltinModels = slices.DeleteFunc(slices.Clone(s.BuiltinModels), func(m builtinModel) bool { return m.Provider == id })
 	if s.NamingModel.Provider == id {
 		s.NamingModel = modelReference{}
 	}
@@ -94,7 +95,9 @@ func (s *settings) removeProviderModel(provider, model string) {
 	s.editProvider(provider, func(p *modelProvider) {
 		p.Models = slices.DeleteFunc(p.Models, func(m providerModel) bool { return m.ID == model })
 	})
-	if s.NamingModel == (modelReference{Provider: provider, Model: model}) {
+	ref := modelReference{Provider: provider, Model: model}
+	s.removeBuiltinModel(ref)
+	if s.NamingModel == ref {
 		s.NamingModel = modelReference{}
 	}
 }
