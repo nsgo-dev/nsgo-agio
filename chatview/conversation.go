@@ -392,6 +392,16 @@ func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, dr
 	if m.Keep == nil {
 		return composer
 	}
+	// Files come by their URLs when dropped, or pasted after a file manager or a clipboard history such as Raycast's copied them.
+	attachURLs := func(uris []string) {
+		for _, uri := range uris {
+			var preview core.ImageSource
+			if isImage(mime.TypeByExtension(path.Ext(uri))) {
+				preview = core.ImageSource{URI: uri}
+			}
+			attach(func() (core.File, error) { return core.FileFromURL(uri) }, preview)
+		}
+	}
 	composer.OnPaste = func(e core.PasteEvent) {
 		for _, p := range e.Files {
 			var preview core.ImageSource
@@ -401,16 +411,9 @@ func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, dr
 			f := pastedFile(p)
 			attach(func() (core.File, error) { return f, nil }, preview)
 		}
+		attachURLs(e.URIs)
 	}
-	composer.OnDropFiles = func(uris []string) {
-		for _, uri := range uris {
-			var preview core.ImageSource
-			if isImage(mime.TypeByExtension(path.Ext(uri))) {
-				preview = core.ImageSource{URI: uri}
-			}
-			attach(func() (core.File, error) { return core.FileFromURL(uri) }, preview)
-		}
-	}
+	composer.OnDropFiles = attachURLs
 	composer.HasAttachments = func() bool { return len(files.Get()) > 0 }
 	composer.Attachments = func(cx *core.Scope) core.Node {
 		return core.Dynamic(func(cx *core.Scope) core.Node {

@@ -755,7 +755,8 @@ func TestPastedAndDroppedFilesGoWithTheMessage(t *testing.T) {
 	// A screenshot has no name, so it is called after its type.
 	app.Paste("id:composer-input", core.PasteEvent{Files: []core.PastedFile{{MIME: "image/png", Data: screenshot.Bytes()}}})
 	app.WaitFor("role:button Remove image.png", 5*time.Second)
-	app.DropFiles("id:composer-input", "file://"+notes)
+	// A file copied in a file manager, or by a clipboard history, pastes as its URL.
+	app.Paste("id:composer-input", core.PasteEvent{URIs: []string{"file://" + notes}})
 	app.WaitFor("role:button Remove notes.txt", 5*time.Second)
 	app.DropFiles("id:composer-input", "file://"+extra)
 	app.WaitFor("role:button Remove extra.txt", 5*time.Second)
