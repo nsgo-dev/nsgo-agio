@@ -49,7 +49,25 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: true
+          # A cache saved on a tag is never read again, so restore the one warm-cache.yml saves on main and save nothing.
+          cache: false
+
+      - name: Locate Go caches
+        id: go-cache
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go caches
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: release-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            release-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+            release-go-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install NSIS
         run: brew install makensis
