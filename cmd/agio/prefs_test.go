@@ -488,10 +488,9 @@ func TestProviderSwitchTurnsAllItsModelsOnOrOff(t *testing.T) {
 		{ID: "s1", Name: "Service", Models: []providerModel{{ID: "m1", Model: "one"}, {ID: "m2", Model: "two", Disabled: true}}},
 	}}}
 	var m *chatview.Model
-	var a *app
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		m = chatview.Bind(cx, h)
-		a = newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "zh-Hans" }))
+		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "zh-Hans" }))
 		return chatview.App{Model: m, Dir: t.TempDir(), Settings: a.settingsCategories, SettingsKey: a.settingsKey,
 			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category}
 	}, nsgotest.Size(minWindowWidth, minWindowHeight))
@@ -504,20 +503,21 @@ func TestProviderSwitchTurnsAllItsModelsOnOrOff(t *testing.T) {
 		}
 		return on
 	}
+	// A provider whose models are all off is dimmed in the sidebar.
+	faded := func(id string) bool {
+		parts := app.Find("id:settings-nav-" + providerCategory(id)).Children
+		return len(parts) == 2 && parts[0].Style.Opacity < 1 && parts[1].Style.Opacity < 1
+	}
 	app.Press("id:open-settings")
 	app.Press("text:Service")
 	app.WaitFor("id:provider-models", 5*time.Second)
 	// One model on keeps the switch on, so pressing it turns them all off.
 	app.Press("id:provider-models")
 	app.WaitUntil(5*time.Second, func() bool { return slices.Equal(modelsOn(), []bool{false, false}) })
-	if a.providerMark(nil, st.get().services()[0])() != chatview.ServiceIconOff()() {
-		t.Fatal("a service turned off keeps its mark in color")
-	}
+	app.WaitUntil(5*time.Second, func() bool { return faded("s1") })
 	app.Press("id:provider-models")
 	app.WaitUntil(5*time.Second, func() bool { return slices.Equal(modelsOn(), []bool{true, true}) })
-	if a.providerMark(nil, st.get().services()[0])() == chatview.ServiceIconOff()() {
-		t.Fatal("a service turned on is grey")
-	}
+	app.WaitUntil(5*time.Second, func() bool { return !faded("s1") })
 
 	// The page follows the model, which the UI loop refreshes after the host.
 	claude := func() agio.Tool { return m.State().Tools[0] }
@@ -525,6 +525,8 @@ func TestProviderSwitchTurnsAllItsModelsOnOrOff(t *testing.T) {
 	app.Press("text:Claude Code")
 	app.Press("id:provider-models")
 	app.WaitUntil(5*time.Second, func() bool { return len(claude().DisabledModels) == len(claude().Catalog.Models) })
+	app.WaitUntil(5*time.Second, func() bool { return faded("a1") })
 	app.Press("id:provider-models")
 	app.WaitUntil(5*time.Second, func() bool { return len(claude().DisabledModels) == 0 })
+	app.WaitUntil(5*time.Second, func() bool { return !faded("a1") })
 }

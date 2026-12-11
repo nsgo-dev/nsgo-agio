@@ -45,6 +45,8 @@ github.com/modelcontextprotocol/go-sdk v1.9.1 h1:rNIV7/c0NLIZpknHmxmdQsl8APoJOUp
 github.com/modelcontextprotocol/go-sdk v1.9.1/go.mod h1:dL7u98E/zjJTGzEq+j30jQ8K2k1mb6LeAH4inEcSGts=
 github.com/nsgo-dev/nsgo v0.6.1-nightly.20261210.0.20261211032304-29fbc0a5ad64 h1:rpfdeXvqAnxo3PxgXJDpoUJLJf36RNO9d+XfMmbgcFI=
 github.com/nsgo-dev/nsgo v0.6.1-nightly.20261210.0.20261211032304-29fbc0a5ad64/go.mod h1:uCp4FOic4pL4WG6UJPNVK72rF4CPQXceEvhC8m7fBrY=
+github.com/nsgo-dev/nsgo v0.6.1-nightly.20261211.0.20261211154404-7edc2c6f6934 h1:iIcSVZCA+Qi0dHcbmZ31J4kSdd51WfeFEzxk/PP6+Y0=
+github.com/nsgo-dev/nsgo v0.6.1-nightly.20261211.0.20261211154404-7edc2c6f6934/go.mod h1:uCp4FOic4pL4WG6UJPNVK72rF4CPQXceEvhC8m7fBrY=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/segmentio/asm v1.2.1 h1:DTNbBqs57ioxAD4PrArqftgypG4/qNpXoJx8TVXxPR0=
 github.com/segmentio/asm v1.2.1/go.mod h1:BqMnlJP91P8d+4ibuonYZw9mfnzI9HfxselHZr5aAcs=
