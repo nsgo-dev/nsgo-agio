@@ -2,223 +2,48 @@ package main
 
 import (
 	"fmt"
-	"math"
-	"slices"
-	"strconv"
 	"strings"
 
-	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
-	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/oneo-me/nsgo-agio/agent"
 	"github.com/oneo-me/nsgo-agio/agent/builtin"
 )
 
-// builtinModel selects one provider model from Model services for the built-in
-// minimalist agent, with an optional context window override.
-type builtinModel struct {
-	Provider      string `yaml:"provider"`
-	Model         string `yaml:"model"`
-	ContextWindow int64  `yaml:"context_window,omitempty"`
-}
-
-func (b builtinModel) ref() modelReference {
-	return modelReference{Provider: b.Provider, Model: b.Model}
-}
-
 func (s settings) builtinModelConfigs() []builtin.ModelConfig {
 	var out []builtin.ModelConfig
-	for _, bm := range s.BuiltinModels {
-		p, pm, ok := s.providerModel(bm.ref())
-		if !ok {
+	for _, p := range s.Providers {
+		if p.Agent != agent.Builtin {
 			continue
 		}
-		modelName := strings.TrimSpace(pm.Model)
-		if modelName == "" {
-			continue
+		provider := strings.TrimSpace(p.Name)
+		for _, pm := range p.Models {
+			if pm.Disabled {
+				continue
+			}
+			modelName := strings.TrimSpace(pm.Model)
+			if modelName == "" {
+				continue
+			}
+			out = append(out, builtin.ModelConfig{
+				ID:       p.ID + "/" + pm.ID,
+				Name:     pm.label(),
+				Provider: provider,
+				BaseURL:  p.url(),
+				APIKey:   p.APIKey,
+				Model:    modelName,
+				Images:   true,
+			})
 		}
-		out = append(out, builtin.ModelConfig{
-			ID:            bm.Provider + "/" + bm.Model,
-			Name:          pm.label(),
-			Provider:      strings.TrimSpace(p.Name),
-			BaseURL:       p.url(),
-			APIKey:        p.APIKey,
-			Model:         modelName,
-			ContextWindow: bm.ContextWindow,
-			Images:        true,
-		})
 	}
 	return out
 }
 
-func (s *settings) hasBuiltinModel(ref modelReference) bool {
-	return slices.ContainsFunc(s.BuiltinModels, func(m builtinModel) bool { return m.ref() == ref })
-}
-
-func (s *settings) addBuiltinModel(ref modelReference) {
-	if ref.Provider == "" || ref.Model == "" || s.hasBuiltinModel(ref) {
-		return
-	}
-	s.BuiltinModels = append(slices.Clone(s.BuiltinModels), builtinModel{Provider: ref.Provider, Model: ref.Model})
-}
-
-func (s *settings) removeBuiltinModel(ref modelReference) {
-	s.BuiltinModels = slices.DeleteFunc(slices.Clone(s.BuiltinModels), func(m builtinModel) bool { return m.ref() == ref })
-}
-
-func (s *settings) setBuiltinContextWindow(ref modelReference, tokens int64) {
-	models := slices.Clone(s.BuiltinModels)
-	for i := range models {
-		if models[i].ref() == ref {
-			models[i].ContextWindow = max(tokens, 0)
-			s.BuiltinModels = models
-			return
-		}
-	}
-}
-
 // builtinCatalogSignature summarizes the built-in agent's visible catalog so
-// edits to unrelated fields (like API keys) do not re-trigger discovery.
+// edits to unrelated fields (like Base URL or API keys) do not re-trigger
+// discovery.
 func (s settings) builtinCatalogSignature() string {
 	var b strings.Builder
 	for _, mc := range s.builtinModelConfigs() {
-		fmt.Fprintf(&b, "%s|%s|%s|%d;", mc.ID, mc.Name, mc.Provider, mc.ContextWindow)
+		fmt.Fprintf(&b, "%s|%s|%s;", mc.ID, mc.Name, mc.Provider)
 	}
 	return b.String()
-}
-
-func (a *app) addBuiltinModelButton() core.Node {
-	m := a.msgs()
-	s := a.get()
-
-	var addItems []core.Node
-	for _, p := range s.services() {
-		for _, pm := range p.Models {
-			if pm.Disabled || strings.TrimSpace(pm.Model) == "" {
-				continue
-			}
-			ref := modelReference{Provider: p.ID, Model: pm.ID}
-			if s.hasBuiltinModel(ref) {
-				continue
-			}
-			label := a.providerName(p) + " · " + pm.label()
-			addItems = append(addItems, ui.MenuItem{Text: label, OnSelect: func() {
-				a.change(func(s *settings) { s.addBuiltinModel(ref) })
-			}})
-		}
-	}
-	if len(addItems) == 0 {
-		return ui.Button{Text: m.AddBuiltinModel(), Variant: ui.ButtonSecondary, Icon: lucide.Plus, Disabled: func() bool { return true }}
-	}
-	return ui.Menu{
-		Trigger:  ui.Button{Text: m.AddBuiltinModel(), Variant: ui.ButtonSecondary, Icon: lucide.Plus},
-		Label:    m.AddBuiltinModel(),
-		Children: addItems,
-	}
-}
-
-// builtinGroups are the built-in minimalist agent's settings on its
-// provider page: it lets the user separately add enabled models from model
-// services with an optional context window override.
-func (a *app) builtinGroups() []ui.SettingsGroup {
-	m := a.msgs()
-	s := a.st.get()
-
-	group := ui.SettingsGroup{
-		ID:      "builtin-models",
-		Title:   m.BuiltinModels(),
-		Actions: []core.Node{core.Dynamic(func(*core.Scope) core.Node { return a.addBuiltinModelButton() })},
-	}
-
-	for _, bm := range s.BuiltinModels {
-		p, pm, ok := s.providerModel(bm.ref())
-		if !ok {
-			continue
-		}
-		modelName := strings.TrimSpace(pm.Model)
-		if modelName == "" {
-			continue
-		}
-		ref := bm.ref()
-		title := a.providerName(p) + " · " + pm.label()
-		initialWindow := formatContextWindowInput(bm.ContextWindow)
-		group.Items = append(group.Items, ui.SettingsItem{
-			ID:       bm.Provider + ":" + bm.Model,
-			Title:    title,
-			Keywords: []string{modelName, pm.label(), a.providerName(p), "builtin", "agent", "freehand", "内置", "智能体"},
-			Control: core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, MinWidth: core.Pt(0)},
-				Children: []core.Node{
-					compactTextInput(initialWindow, m.BuiltinContextWindow(), m.BuiltinContextPlaceholder(), 132, func(value string) {
-						if tokens, ok := parseContextWindowInput(value); ok {
-							a.change(func(s *settings) { s.setBuiltinContextWindow(ref, tokens) })
-						}
-					}),
-					ui.IconButton{
-						Icon: lucide.Trash, Size: 28, IconSize: 14,
-						Label: m.RemoveBuiltinModel(title),
-						OnPress: func() {
-							a.change(func(s *settings) { s.removeBuiltinModel(ref) })
-						},
-					},
-				},
-			},
-		})
-	}
-	if len(group.Items) == 0 {
-		group.Items = []ui.SettingsItem{{ID: "empty", Title: m.BuiltinModelsEmpty()}}
-	}
-
-	return []ui.SettingsGroup{group}
-}
-
-func compactTextInput(initial, label, placeholder string, width core.Points, apply func(string)) core.Node {
-	return core.Func(func(cx *core.Scope) core.Node {
-		value := core.NewSignal(cx, initial)
-		s := core.Style{Width: core.Pt(width), MaxWidth: core.Pct(100), FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}
-		return ui.Input{
-			Value: value.Get, Label: label, Placeholder: placeholder, Style: s,
-			OnChange: func(text string) {
-				value.Set(text)
-				apply(text)
-			},
-		}
-	})
-}
-
-// parseContextWindowInput parses token counts such as "128k", "1m", "200000"
-// or empty (0).
-func parseContextWindowInput(raw string) (int64, bool) {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	s = strings.ReplaceAll(s, ",", "")
-	s = strings.ReplaceAll(s, "_", "")
-	if s == "" {
-		return 0, true
-	}
-	mult := 1.0
-	switch {
-	case strings.HasSuffix(s, "k"):
-		mult = 1000
-		s = strings.TrimSpace(strings.TrimSuffix(s, "k"))
-	case strings.HasSuffix(s, "m"):
-		mult = 1_000_000
-		s = strings.TrimSpace(strings.TrimSuffix(s, "m"))
-	}
-	v, err := strconv.ParseFloat(s, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-		return 0, false
-	}
-	return int64(math.Round(v * mult)), true
-}
-
-func formatContextWindowInput(tokens int64) string {
-	switch {
-	case tokens <= 0:
-		return ""
-	case tokens%1_000_000 == 0:
-		return fmt.Sprintf("%dm", tokens/1_000_000)
-	case tokens%1000 == 0:
-		return fmt.Sprintf("%dk", tokens/1000)
-	default:
-		return strconv.FormatInt(tokens, 10)
-	}
 }

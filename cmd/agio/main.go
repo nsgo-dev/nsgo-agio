@@ -48,12 +48,11 @@ type settings struct {
 	TaskSound        string `yaml:"task_sound,omitempty"`
 	TaskNotification bool   `yaml:"task_notification,omitempty"`
 	// Terminal, Editor and GitTool are launchers' IDs, or launchers.None.
-	Terminal      string          `yaml:"terminal,omitempty"`
-	Editor        string          `yaml:"editor,omitempty"`
-	GitTool       string          `yaml:"git_tool,omitempty"`
-	Providers     []modelProvider `yaml:"providers,omitempty"`
-	Pi            []piProvider    `yaml:"pi,omitempty"`
-	BuiltinModels []builtinModel  `yaml:"builtin_models,omitempty"`
+	Terminal  string          `yaml:"terminal,omitempty"`
+	Editor    string          `yaml:"editor,omitempty"`
+	GitTool   string          `yaml:"git_tool,omitempty"`
+	Providers []modelProvider `yaml:"providers,omitempty"`
+	Pi        []piProvider    `yaml:"pi,omitempty"`
 	// NamingModel is the providers' model titling new tasks, none to keep
 	// their first message, NamingEffort its reasoning effort, empty for the
 	// model's default; TitleLanguage "en" or "zh-Hans" is the titles'

@@ -130,9 +130,6 @@ func (a *app) settingsKey() string {
 	for _, p := range s.Pi {
 		fmt.Fprint(&b, "pi", p.ID, len(p.Models), ";")
 	}
-	for _, bm := range s.BuiltinModels {
-		fmt.Fprint(&b, bm.Provider, ":", bm.Model, ";")
-	}
 	if a.model != nil {
 		for _, t := range a.model.State().Tools {
 			fmt.Fprint(&b, t.Tool, t.Path, len(t.DisabledModels), ";")
