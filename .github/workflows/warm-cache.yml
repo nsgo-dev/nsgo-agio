@@ -1,0 +1,66 @@
+name: Warm release cache
+
+# A tag's run reads only the caches saved on the default branch, so without this every release compiles every target from scratch. This runs the release build on main and saves the Go build and module caches the release workflow restores. Nothing is published.
+on:
+  push:
+    branches: [main]
+    paths:
+      - go.mod
+      - go.sum
+      - .github/workflows/warm-cache.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-cache
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    # Same runner as the release job, so the cached build matches what it compiles.
+    runs-on: macos-26
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Locate Go caches
+        id: go-cache
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+
+      # The key is unique per run so every warm-up saves; the restore keys pick up the newest earlier one.
+      - name: Restore Go caches
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: release-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            release-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+            release-go-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install NSIS
+        run: brew install makensis
+
+      - name: Build
+        env:
+          NSGO_UPDATES_KEY: ${{ secrets.NSGO_UPDATES_KEY }}
+        run: go tool nsgo build cmd/agio
+
+      - name: Save Go caches
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: release-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
