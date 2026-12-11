@@ -160,6 +160,7 @@ const (
 	textProviderApiKey
 	textProviderApiKeyEveryapi
 	textAddProviderModel
+	textProviderModels
 	textProviderModelsEmpty
 	textProviderModelPlaceholder
 	textRemoveProvider
@@ -282,6 +283,7 @@ var keyOfText = [numTexts]string{
 	"providerApiKey",
 	"providerApiKeyEveryapi",
 	"addProviderModel",
+	"providerModels",
 	"providerModelsEmpty",
 	"providerModelPlaceholder",
 	"removeProvider",
@@ -325,29 +327,29 @@ var keyOfText = [numTexts]string{
 }
 
 // textsEn are the messages without arguments in en.
-var textsEn = i18n.NewTexts("ApplicationGeneralLanguageLanguage preferenceThemeAppearanceAppearanceFollow systemLightDarkLight colorsShown while the appearance is light.Dark colorsShown while the appearance is dark.Background grainScatters a fine film grain over the window behind the content.Grain strengthMistBlossomLagoonMeadowSunsetGraphiteAuroraDuskEmberCitrusOceanLilacNebulaMossCrimsonInkEnglish简体中文KeyboardShortcut modifierUse Alt for Agio shortcuts; text editing keeps Ctrl.CtrlAlt (like Command on macOS)PowerPrevent sleep while agents workKeeps the computer awake while agents work. The display can still turn off.Prevent screen lock while agents workKeeps the display on and the screen unlocked while agents work.AlertsSound when an agent stopsRises when it completes, falls when it fails.NoneChimeGlassMarimbaPopDigitalNotify when an agent stopsThe agent completedThe agent failedUntitled taskToolsTerminalDevelopment toolGit toolAutomaticDon't showProvidersAboutOpenAI-compatibleNo providersAdd providerNew providerProvider namee.g. OpenAI or LocalBase URLAPI keyFrom the everyapi CLI sign-inCustom modelNo models yet; fetch theme.g. gpt-5-miniRemoveFetch modelsFetching…CustomFetchedModel nameDisplay nameModel IDPi's modelspi's models.jsonKept in Agio's configuration folder, where pi uses these providers in place of this computer's own models.json. pi's login and conversations stay as they are.Provider IDe.g. ollamaAPIModele.g. qwen2.5-coder:7bAdd modelPrivacyStatisticsSend usage statisticsSend when Agio is open and used, and which agents messages go to, with no prompts, folders or personal data, to help improve Agio.TasksNamingTask naming modelChoose task naming modelTitles each task from its first message.Use first messageReasoning effortHow long the naming model thinks before titling; less is faster.Model defaultOffLowMediumHighMaxTitle languageTitles the naming model gives use this language.Same as interface",
+var textsEn = i18n.NewTexts("ApplicationGeneralLanguageLanguage preferenceThemeAppearanceAppearanceFollow systemLightDarkLight colorsShown while the appearance is light.Dark colorsShown while the appearance is dark.Background grainScatters a fine film grain over the window behind the content.Grain strengthMistBlossomLagoonMeadowSunsetGraphiteAuroraDuskEmberCitrusOceanLilacNebulaMossCrimsonInkEnglish简体中文KeyboardShortcut modifierUse Alt for Agio shortcuts; text editing keeps Ctrl.CtrlAlt (like Command on macOS)PowerPrevent sleep while agents workKeeps the computer awake while agents work. The display can still turn off.Prevent screen lock while agents workKeeps the display on and the screen unlocked while agents work.AlertsSound when an agent stopsRises when it completes, falls when it fails.NoneChimeGlassMarimbaPopDigitalNotify when an agent stopsThe agent completedThe agent failedUntitled taskToolsTerminalDevelopment toolGit toolAutomaticDon't showProvidersAboutOpenAI-compatibleNo providersAdd providerNew providerProvider namee.g. OpenAI or LocalBase URLAPI keyFrom the everyapi CLI sign-inCustom modelModelsNo models yet; fetch theme.g. gpt-5-miniRemoveFetch modelsFetching…CustomFetchedModel nameDisplay nameModel IDPi's modelspi's models.jsonKept in Agio's configuration folder, where pi uses these providers in place of this computer's own models.json. pi's login and conversations stay as they are.Provider IDe.g. ollamaAPIModele.g. qwen2.5-coder:7bAdd modelPrivacyStatisticsSend usage statisticsSend when Agio is open and used, and which agents messages go to, with no prompts, folders or personal data, to help improve Agio.TasksNamingTask naming modelChoose task naming modelTitles each task from its first message.Use first messageReasoning effortHow long the naming model thinks before titling; less is faster.Model defaultOffLowMediumHighMaxTitle languageTitles the naming model gives use this language.Same as interface",
 	[]uint16{
 		11, 7, 8, 19, 5, 10, 10, 13, 5, 4, 12, 36, 11, 35, 16, 62,
 		14, 4, 7, 6, 6, 6, 8, 6, 4, 5, 6, 5, 5, 6, 4, 7,
 		3, 7, 12, 8, 17, 52, 4, 27, 5, 31, 75, 37, 63, 6, 25, 45,
 		4, 5, 5, 7, 3, 7, 26, 19, 16, 13, 5, 8, 16, 8, 9, 10,
-		9, 5, 17, 12, 12, 12, 13, 20, 8, 7, 29, 12, 25, 15, 6, 12,
-		11, 6, 7, 10, 12, 8, 11, 16, 158, 11, 11, 3, 5, 21, 9, 7,
-		10, 21, 130, 5, 6, 17, 24, 40, 17, 16, 64, 13, 3, 3, 6, 4,
-		3, 14, 48, 17,
+		9, 5, 17, 12, 12, 12, 13, 20, 8, 7, 29, 12, 6, 25, 15, 6,
+		12, 11, 6, 7, 10, 12, 8, 11, 16, 158, 11, 11, 3, 5, 21, 9,
+		7, 10, 21, 130, 5, 6, 17, 24, 40, 17, 16, 64, 13, 3, 3, 6,
+		4, 3, 14, 48, 17,
 	})
 
 // textsZhHans are the messages without arguments in zh-Hans.
-var textsZhHans = i18n.NewTexts("应用通用语言语言偏好主题外观外观跟随系统浅色深色浅色主题色外观为浅色时使用。深色主题色外观为深色时使用。背景噪点在内容后方的窗口背景上叠加细腻的噪点颗粒。噪点强度晨雾花朝澄湖青野晚霞石墨极光暮紫余烬柠夏海风丁香星云苔原绯夜墨蓝English简体中文键盘快捷键修饰键Agio 快捷键使用 Alt；文本编辑仍使用 Ctrl。CtrlAlt（如 macOS 的 Command）电源智能体工作时阻止休眠智能体工作时保持电脑不休眠。显示器仍可关闭。智能体工作时阻止锁屏智能体工作时保持显示器常亮、屏幕不锁定。提醒智能体停止时的音效完成时上扬，失败时下降。无叮咚玻璃木琴气泡电子智能体停止时发送通知智能体已完成智能体失败未命名任务工具终端开发工具Git 工具自动不显示提供商关于OpenAI 兼容未添加提供商添加提供商新提供商提供商名称例如 OpenAI 或本地服务Base URLAPI 密钥沿用 everyapi CLI 的登录自定义模型尚无模型，点获取模型例如 gpt-5-mini删除获取模型正在获取…自定义自动获取模型名称显示的名称模型 IDpi 的模型设置pi 的 models.json保存在 Agio 的配置目录中，pi 用这些提供商代替本机自己的 models.json；pi 的登录和对话照旧。提供商 ID如 ollamaAPI 类型模型如 qwen2.5-coder:7b添加模型隐私统计发送使用统计发送 Agio 何时打开和使用，以及消息发给了哪些智能体，不含提示词、文件夹或个人信息，帮助改进 Agio。任务命名任务命名模型选择任务命名模型根据每条任务的首条消息生成标题。使用首条消息推理强度命名模型生成标题前的思考程度，越低越快。模型默认关闭低中高最高标题语言命名模型生成的标题使用此语言。跟随界面语言",
+var textsZhHans = i18n.NewTexts("应用通用语言语言偏好主题外观外观跟随系统浅色深色浅色主题色外观为浅色时使用。深色主题色外观为深色时使用。背景噪点在内容后方的窗口背景上叠加细腻的噪点颗粒。噪点强度晨雾花朝澄湖青野晚霞石墨极光暮紫余烬柠夏海风丁香星云苔原绯夜墨蓝English简体中文键盘快捷键修饰键Agio 快捷键使用 Alt；文本编辑仍使用 Ctrl。CtrlAlt（如 macOS 的 Command）电源智能体工作时阻止休眠智能体工作时保持电脑不休眠。显示器仍可关闭。智能体工作时阻止锁屏智能体工作时保持显示器常亮、屏幕不锁定。提醒智能体停止时的音效完成时上扬，失败时下降。无叮咚玻璃木琴气泡电子智能体停止时发送通知智能体已完成智能体失败未命名任务工具终端开发工具Git 工具自动不显示提供商关于OpenAI 兼容未添加提供商添加提供商新提供商提供商名称例如 OpenAI 或本地服务Base URLAPI 密钥沿用 everyapi CLI 的登录自定义模型模型尚无模型，点获取模型例如 gpt-5-mini删除获取模型正在获取…自定义自动获取模型名称显示的名称模型 IDpi 的模型设置pi 的 models.json保存在 Agio 的配置目录中，pi 用这些提供商代替本机自己的 models.json；pi 的登录和对话照旧。提供商 ID如 ollamaAPI 类型模型如 qwen2.5-coder:7b添加模型隐私统计发送使用统计发送 Agio 何时打开和使用，以及消息发给了哪些智能体，不含提示词、文件夹或个人信息，帮助改进 Agio。任务命名任务命名模型选择任务命名模型根据每条任务的首条消息生成标题。使用首条消息推理强度命名模型生成标题前的思考程度，越低越快。模型默认关闭低中高最高标题语言命名模型生成的标题使用此语言。跟随界面语言",
 	[]uint16{
 		6, 6, 6, 12, 6, 6, 6, 12, 6, 6, 15, 27, 15, 27, 12, 63,
 		12, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
 		6, 7, 12, 6, 18, 56, 4, 30, 6, 30, 66, 30, 60, 6, 27, 36,
 		3, 6, 6, 6, 6, 6, 30, 18, 15, 15, 6, 6, 12, 10, 6, 9,
-		9, 6, 13, 18, 15, 12, 15, 29, 8, 10, 29, 15, 30, 17, 6, 12,
-		15, 9, 12, 12, 15, 9, 18, 18, 123, 12, 10, 10, 6, 20, 12, 6,
-		6, 18, 140, 6, 6, 18, 24, 48, 18, 12, 60, 12, 6, 3, 3, 3,
-		6, 12, 45, 18,
+		9, 6, 13, 18, 15, 12, 15, 29, 8, 10, 29, 15, 6, 30, 17, 6,
+		12, 15, 9, 12, 12, 15, 9, 18, 18, 123, 12, 10, 10, 6, 20, 12,
+		6, 6, 18, 140, 6, 6, 18, 24, 48, 18, 12, 60, 12, 6, 3, 3,
+		3, 6, 12, 45, 18,
 	})
 
 // texts returns the messages without arguments in lang, nil for a
@@ -1115,6 +1117,13 @@ func AddProviderModel(cx *core.Scope) string { return textFor(cx, textAddProvide
 
 // AddProviderModel is the package's AddProviderModel in the language of msgs.
 func (msgs Messages) AddProviderModel() string { return msgs.text(textAddProviderModel) }
+
+// ProviderModels says "Models"
+// in the language the app shows under cx.
+func ProviderModels(cx *core.Scope) string { return textFor(cx, textProviderModels) }
+
+// ProviderModels is the package's ProviderModels in the language of msgs.
+func (msgs Messages) ProviderModels() string { return msgs.text(textProviderModels) }
 
 // ProviderModelsEmpty says "No models yet; fetch them"
 // in the language the app shows under cx.

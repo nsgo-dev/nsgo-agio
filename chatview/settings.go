@@ -87,6 +87,17 @@ func agentsKey(cx *core.Scope, m *Model) string {
 	return b.String()
 }
 
+// GroupTitle is a settings group's title that follows what it says, for a group whose count changes while it shows: set as the first of the group's Actions, with no Title, so the page is not built again for it. ui.SettingsGroup's Title is fixed (https://github.com/nsgo-dev/nsgo/issues/4188).
+func GroupTitle(text func() string) core.Node {
+	return core.Func(func(cx *core.Scope) core.Node {
+		colors := ui.ColorsOf(cx)
+		return core.Text{ContentFunc: text, MaxLines: 1,
+			// Grows over the empty title before it, so it starts the row.
+			Style:     core.Style{FontSize: 13, FontWeight: ui.Regular, FlexGrow: 1e6, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
+			StyleFunc: func() core.Style { return core.Style{Color: colors.Text()} }}
+	})
+}
+
 // AgentGroups are one agent provider's settings groups: what looking for
 // the agent found, with a button looking again, and its models, those
 // turned on first, then by ID, each with a switch turning it on or off for
@@ -120,7 +131,10 @@ func AgentGroups(cx *core.Scope, m *Model, id agent.Tool) []ui.SettingsGroup {
 	if len(t.Catalog.Models) == 0 {
 		return groups
 	}
-	models := ui.SettingsGroup{ID: "models", Title: msgs.ProviderModelsCount(len(t.Catalog.Models), enabledToolModels(t))}
+	models := ui.SettingsGroup{ID: "models", Actions: []core.Node{GroupTitle(live(m, func() string {
+		t := tool(m, id)
+		return msgs.ProviderModelsCount(len(t.Catalog.Models), enabledToolModels(t))
+	}))}}
 	for _, mo := range sortedToolModels(t) {
 		detail := modelDetail(mo)
 		if mo.Tool == agent.Pi && mo.Provider != "" {
