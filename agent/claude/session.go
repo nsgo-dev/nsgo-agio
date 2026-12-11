@@ -94,10 +94,8 @@ type streamState struct {
 	model  string
 	// retrying is set while a failed API request is being retried.
 	retrying bool
-	// called is when the API call in progress was requested; input, output and generating add up what the run's calls reported so far, which its result settles.
-	called        time.Time
+	// input and output add up what the run's calls reported so far, which its result settles.
 	input, output int64
-	generating    time.Duration
 }
 
 func (s *session) args() []string {
@@ -303,10 +301,9 @@ type record struct {
 	Message         *apiMessage     `json:"message"`
 	IsError         bool            `json:"is_error"`
 	Result          string          `json:"result"`
-	// Usage and DurationAPIMs are a result's: the run's tokens and the time its model calls took.
-	Usage         json.RawMessage `json:"usage"`
-	DurationAPIMs int64           `json:"duration_api_ms"`
-	ModelUsage    map[string]struct {
+	// Usage is a result's: the run's tokens.
+	Usage      json.RawMessage `json:"usage"`
+	ModelUsage map[string]struct {
 		ContextWindow  int64  `json:"contextWindow"`
 		CanonicalModel string `json:"canonicalModel"`
 	} `json:"modelUsage"`
@@ -366,10 +363,6 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 	if r.ParentToolUseID != nil && *r.ParentToolUseID != "" {
 		return
 	}
-	// A call is timed from its request, which follows the run's first record, the previous call or a tool's result, rather than from message_start: a gateway that holds the stream sends that with the reply.
-	if st.called.IsZero() {
-		st.called = time.Now()
-	}
 	switch r.Type {
 	case "stream_event":
 		var e struct {
@@ -406,17 +399,10 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 				emit(agent.Event{Type: agent.Error})
 			}
 		case "message_delta":
-			// A call's output is reported as it ends, so the turn shows it live instead of after the run.
+			// A call's output is reported as it ends, so the turn shows it live instead of after the run; the turn times it from the output it saw stream.
 			if _, out := runTokens(e.Usage); out > 0 {
-				var took time.Duration
-				if !st.called.IsZero() {
-					took = time.Since(st.called)
-				}
 				st.output += out
-				st.generating += took
-				// A next call follows at once, unless a tool runs first.
-				st.called = time.Now()
-				emit(agent.Event{Type: agent.Usage, Output: out, Generating: took})
+				emit(agent.Event{Type: agent.Usage, Output: out})
 			}
 		case "content_block_start":
 			if e.ContentBlock.Type == "tool_use" {
@@ -452,7 +438,6 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		}
 		for _, b := range r.Message.blocks() {
 			if b.Type == "tool_result" {
-				st.called = time.Now()
 				emit(agent.Event{Type: agent.ToolEnd, Segment: b.ToolUseID, Text: resultText(b.Content), Failed: b.IsError})
 			}
 		}
@@ -499,16 +484,12 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		}
 		// The result's totals are authoritative; the turn already has what each call reported.
 		in, out := runTokens(r.Usage)
-		var generating time.Duration
-		if r.DurationAPIMs > 0 {
-			generating = time.Duration(r.DurationAPIMs)*time.Millisecond - st.generating
-		}
 		if in > 0 || out > 0 {
 			in, out = in-st.input, out-st.output
 		}
-		st.input, st.output, st.generating, st.called = 0, 0, 0, time.Time{}
-		if window > 0 || in != 0 || out != 0 || generating != 0 {
-			emit(agent.Event{Type: agent.Usage, Window: window, Input: in, Output: out, Generating: generating})
+		st.input, st.output = 0, 0
+		if window > 0 || in != 0 || out != 0 {
+			emit(agent.Event{Type: agent.Usage, Window: window, Input: in, Output: out})
 		}
 		if waiting {
 			return

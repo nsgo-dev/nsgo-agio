@@ -155,3 +155,18 @@ func TestAStreamingReplyEstimatesItsTokensUntilTheyAreReported(t *testing.T) {
 		t.Fatal("a settled turn keeps its estimate")
 	}
 }
+
+func TestOnlyTimedWritingSetsTheSpeed(t *testing.T) {
+	turn := New("t", "go", nil, time.Unix(0, 0))
+	// A call streams for two seconds after a long wait for its first token.
+	turn.Apply(agent.Event{Type: agent.TextDelta, Segment: "a", Text: "one", Time: time.Unix(30, 0)})
+	turn.Apply(agent.Event{Type: agent.Usage, Output: 100, Time: time.Unix(32, 0)})
+	// The next arrives all at once, so how fast it was written cannot be told.
+	turn.Apply(agent.Event{Type: agent.TextDelta, Segment: "b", Text: "two", Time: time.Unix(60, 0)})
+	turn.Apply(agent.Event{Type: agent.Usage, Output: 400, Time: time.Unix(60, 0)})
+	// An agent that times its writing itself is taken at its word.
+	turn.Apply(agent.Event{Type: agent.Usage, Output: 50, Generating: time.Second, Time: time.Unix(90, 0)})
+	if turn.Output != 550 || turn.Paced != 150 || turn.Generating != 3*time.Second {
+		t.Fatalf("output %d, paced %d over %v", turn.Output, turn.Paced, turn.Generating)
+	}
+}

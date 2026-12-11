@@ -332,7 +332,7 @@ type journalEntry struct {
 	Aborted bool            `json:"aborted,omitempty"`
 	Tokens  int64           `json:"tokens,omitempty"`
 	Window  int64           `json:"window,omitempty"`
-	// Input, Output and Generating are a model call's tokens and time.
+	// Input, Output and Generating are a model call's tokens and the time it took to write, from its first output.
 	Input      int64         `json:"input,omitempty"`
 	Output     int64         `json:"output,omitempty"`
 	Generating time.Duration `json:"generating,omitempty"`

@@ -55,9 +55,10 @@ type Turn struct {
 	Started  time.Time  `json:"started,omitzero"`
 	Ended    time.Time  `json:"ended,omitzero"`
 	Err      string     `json:"err,omitempty"`
-	// Input and Output are the tokens its model calls read and wrote, and Generating how long they took, as far as the agent reports them.
+	// Input and Output are the tokens its model calls read and wrote, as far as the agent reports them. Generating is how long the model took to write the Paced part of Output, from each call's first output to its end; calls whose writing could not be timed, such as one that arrived all at once, are left out of both.
 	Input      int64         `json:"input,omitempty"`
 	Output     int64         `json:"output,omitempty"`
+	Paced      int64         `json:"paced,omitempty"`
 	Generating time.Duration `json:"generating,omitempty"`
 	// Stream is what the model call in progress has written so far, until the agent reports it.
 	Stream Stream `json:"stream,omitzero"`
@@ -169,8 +170,8 @@ func (t *Turn) Apply(e agent.Event) {
 	case agent.Usage:
 		t.Input += e.Input
 		t.Output += e.Output
-		t.Generating += e.Generating
 		if e.Output != 0 {
+			t.pace(e)
 			t.endStream()
 		}
 	}
@@ -185,6 +186,21 @@ type Stream struct {
 
 // Tokens estimates the stream's tokens: about four ASCII bytes to a token, and a token for each other character, as in Chinese.
 func (s Stream) Tokens() int64 { return s.Runes + s.Bytes/4 }
+
+// minPace is the shortest writing a call's speed is told from; output arriving faster than that came all at once, held back on its way.
+const minPace = 100 * time.Millisecond
+
+// pace times the output a Usage event reports: as the agent timed it, or else from when the turn saw it start streaming.
+func (t *Turn) pace(e agent.Event) {
+	took := e.Generating
+	if took <= 0 && !t.Stream.Since.IsZero() && !e.Time.IsZero() {
+		took = e.Time.Sub(t.Stream.Since)
+	}
+	if took >= minPace && e.Output > 0 {
+		t.Paced += e.Output
+		t.Generating += took
+	}
+}
 
 // stream adds a delta's text to what the model call in progress has written.
 func (t *Turn) stream(e agent.Event) {
