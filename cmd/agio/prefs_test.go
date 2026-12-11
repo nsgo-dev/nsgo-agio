@@ -46,7 +46,7 @@ func TestSettingsApplyTheLanguageAndKeepProviders(t *testing.T) {
 	// An agent added is looked for and offered; its page's title removes
 	// it beside the close button.
 	app.Press("role:button 添加提供商")
-	for _, name := range []string{"Claude Code", "DeepSeek", "OpenAI 兼容"} {
+	for _, name := range []string{"Claude Code", "DeepSeek", "EveryAPI", "OpenAI 兼容"} {
 		if !drawsIcon(app.Find("role:menuitem " + name)) {
 			t.Fatalf("the add menu's %s has no mark", name)
 		}
@@ -64,6 +64,18 @@ func TestSettingsApplyTheLanguageAndKeepProviders(t *testing.T) {
 	app.WaitFor("text:Base URL", 5*time.Second)
 	app.Press("id:add-model")
 	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers[0].Models) == 1 })
+	app.Press("id:remove-provider")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers) == 0 })
+	app.Press("role:button 添加提供商")
+	app.Press("text:EveryAPI")
+	app.WaitUntil(5*time.Second, func() bool {
+		ps := st.get().Providers
+		return len(ps) == 1 && ps[0].Kind == everyapiKind && ps[0].url() == "https://api.everyapi.ai/v1" && len(ps[0].Models) == 1 && ps[0].Models[0].Model == "gpt-image-2"
+	})
+	app.WaitFor("text:模型 · 1/1 已启用", 5*time.Second)
+	if app.Exists("text:Base URL") {
+		t.Fatal("EveryAPI showed a Base URL field")
+	}
 	app.Press("id:remove-provider")
 	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers) == 0 })
 	app.Press("text:通用")
@@ -135,6 +147,15 @@ func TestServicesModels(t *testing.T) {
 	p := s.Providers[0]
 	if p.url() != "https://api.deepseek.com" || len(p.Models) != 2 || !p.Models[0].Fetched {
 		t.Fatalf("DeepSeek starts as %+v", p)
+	}
+	everyapi := s.addProvider(everyapiKind, "EveryAPI")
+	if p := s.Providers[1]; p.url() != "https://api.everyapi.ai/v1" || len(p.Models) != 1 || p.Models[0].Model != "gpt-image-2" || !p.Models[0].Fetched {
+		t.Fatalf("EveryAPI starts as %+v", p)
+	}
+	s.NamingModel = modelReference{Provider: everyapi, Model: s.Providers[1].Models[0].ID}
+	s.removeProvider(everyapi)
+	if s.NamingModel != (modelReference{}) {
+		t.Fatal("the naming model outlived its EveryAPI provider")
 	}
 	s.fetchedModels(id, []string{"deepseek-chat", "deepseek-v4"})
 	if got := len(s.Providers[0].Models); got != 2 {

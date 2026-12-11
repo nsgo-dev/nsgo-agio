@@ -19,10 +19,11 @@ import (
 // modelProvider is a provider the user added: a coding agent such as
 // Claude Code, whose models and state the host keeps, the built-in agent,
 // which configures its own OpenAI-compatible URL, API key and models
-// directly, or an OpenAI-compatible model service, of which DeepSeek is a
-// kind with its URL set. Only the services' models name tasks. IDs are
-// stable local identities, not display names or remote model IDs. Text
-// keeps its spacing while edited and is trimmed only when used.
+// directly, or an OpenAI-compatible model service, of which DeepSeek and
+// EveryAPI are kinds with their URLs set. Only the services' models name
+// tasks. IDs are stable local identities, not display names or remote
+// model IDs. Text keeps its spacing while edited and is trimmed only when
+// used.
 type modelProvider struct {
 	ID string `yaml:"id"`
 	// Agent is the coding agent this provider is, empty for a service.
@@ -53,7 +54,10 @@ type modelReference struct {
 	Model    string `yaml:"model,omitempty"`
 }
 
-const deepseekKind = "deepseek"
+const (
+	deepseekKind = "deepseek"
+	everyapiKind = "everyapi"
+)
 
 // serviceKind is a kind of service at a URL of its own, starting with
 // models before the user fetches the list.
@@ -66,6 +70,7 @@ type serviceKind struct {
 // before any OpenAI-compatible one.
 var serviceKinds = []serviceKind{
 	{kind: deepseekKind, name: "DeepSeek", baseURL: "https://api.deepseek.com", models: []string{"deepseek-chat", "deepseek-reasoner"}},
+	{kind: everyapiKind, name: "EveryAPI", baseURL: "https://api.everyapi.ai/v1", models: []string{"gpt-image-2"}},
 }
 
 func kindOf(kind string) (serviceKind, bool) {
@@ -309,6 +314,8 @@ func (a *app) providerMark(cx *core.Scope, p modelProvider) func() *core.SVG {
 		return chatview.ToolIcon(cx, p.Agent)
 	case p.Kind == deepseekKind:
 		return chatview.DeepSeekIcon()
+	case p.Kind == everyapiKind:
+		return lucide.Image
 	}
 	return lucide.Cloud
 }
