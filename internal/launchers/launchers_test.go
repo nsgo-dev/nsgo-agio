@@ -93,14 +93,14 @@ func TestResolveAndNormalize(t *testing.T) {
 
 func TestFindsTheTerminalsAndEditorsAsTheirBundlesAreNamed(t *testing.T) {
 	apps := t.TempDir()
-	for _, name := range []string{"Otty", "cmux", "Rex", "kitty", "Antigravity IDE", "Antigravity"} {
+	for _, name := range []string{"Otty", "cmux", "Rex", "kitty", "Antigravity IDE", "Antigravity", "Tower", "GitSquid"} {
 		os.MkdirAll(filepath.Join(apps, name+".app"), 0755)
 	}
 	var got []string
 	for _, l := range Find("darwin", nil, []string{apps}) {
 		got = append(got, l.Kind+":"+l.Name)
 	}
-	want := []string{"terminal:Otty", "terminal:cmux", "terminal:Rex", "terminal:kitty", "editor:Antigravity"}
+	want := []string{"terminal:Otty", "terminal:cmux", "terminal:Rex", "terminal:kitty", "editor:Antigravity", "git:Tower", "git:GitSquid"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("found %q, want %q", got, want)
 	}

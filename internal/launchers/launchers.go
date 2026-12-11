@@ -74,10 +74,16 @@ var Catalog = []Launcher{
 	{ID: "webstorm", Name: "WebStorm", Kind: Editor, App: "WebStorm", Command: "webstorm", Args: dirArg},
 	{ID: "pycharm", Name: "PyCharm", Kind: Editor, App: "PyCharm", Command: "pycharm", Args: dirArg},
 	{ID: "android-studio", Name: "Android Studio", Kind: Editor, App: "Android Studio"},
-	{ID: "tower", Name: "Tower", Kind: Editor, App: "Tower"},
 
 	// Git clients are found only as macOS applications.
 	{ID: "fork", Name: "Fork", Kind: Git, App: "Fork"},
+	{ID: "tower", Name: "Tower", Kind: Git, App: "Tower"},
+	{ID: "github-desktop", Name: "GitHub Desktop", Kind: Git, App: "GitHub Desktop"},
+	{ID: "sourcetree", Name: "Sourcetree", Kind: Git, App: "Sourcetree"},
+	{ID: "gitkraken", Name: "GitKraken", Kind: Git, App: "GitKraken"},
+	{ID: "sublime-merge", Name: "Sublime Merge", Kind: Git, App: "Sublime Merge"},
+	{ID: "gitbutler", Name: "GitButler", Kind: Git, App: "GitButler"},
+	{ID: "gitsquid", Name: "GitSquid", Kind: Git, App: "GitSquid"},
 }
 
 // Kinds lists the kinds in the order a window shows their buttons.
