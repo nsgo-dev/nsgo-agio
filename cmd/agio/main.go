@@ -201,6 +201,10 @@ func main() {
 	if f := ws.get().Window.frame(); f != nil {
 		options = append(options, nsgo.WindowFrame(*f))
 	}
+	// The window opens maximized, unless it was left in full screen; restoring it gives back its last frame.
+	if !ws.get().Window.FullScreen {
+		options = append(options, nsgo.WindowMaximized())
+	}
 	var window *windowKeeper
 	nsgo.Run(func(cx *core.Scope) core.Node {
 		reportUsage(cx, h, st)
