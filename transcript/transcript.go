@@ -187,8 +187,11 @@ type Stream struct {
 // Tokens estimates the stream's tokens: about four ASCII bytes to a token, and a token for each other character, as in Chinese.
 func (s Stream) Tokens() int64 { return s.Runes + s.Bytes/4 }
 
-// minPace is the shortest writing a call's speed is told from; output arriving faster than that came all at once, held back on its way.
-const minPace = 100 * time.Millisecond
+// minPace is the shortest writing a call's speed is told from, and MaxSpeed a speed in tokens a second no model writes at: output arriving faster than either came all at once, held back on its way, and a large held-back reply can take a few hundred milliseconds to arrive.
+const (
+	minPace  = 100 * time.Millisecond
+	MaxSpeed = 5000
+)
 
 // pace times the output a Usage event reports: as the agent timed it, or else from when the turn saw it start streaming.
 func (t *Turn) pace(e agent.Event) {
@@ -196,7 +199,7 @@ func (t *Turn) pace(e agent.Event) {
 	if took <= 0 && !t.Stream.Since.IsZero() && !e.Time.IsZero() {
 		took = e.Time.Sub(t.Stream.Since)
 	}
-	if took >= minPace && e.Output > 0 {
+	if took >= minPace && e.Output > 0 && float64(e.Output)/took.Seconds() <= MaxSpeed {
 		t.Paced += e.Output
 		t.Generating += took
 	}

@@ -260,7 +260,7 @@ func turnStats(m locales.Messages, t *transcript.Turn, now time.Time) []string {
 	case t.Generating > 0:
 		speed = float64(t.Paced) / t.Generating.Seconds()
 	}
-	if speed > 0 {
+	if speed > 0 && speed <= transcript.MaxSpeed {
 		format := "%.0f"
 		if speed < 10 {
 			format = "%.1f"
