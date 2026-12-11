@@ -4,7 +4,7 @@
 // windows from the ChatGPT backend and xAI's included usage from its billing
 // endpoint, each for a CLI's and pi's logins as separate accounts,
 // Antigravity's model quotas from Google's Code Assist backend with agy's
-// keychain login, DeepSeek's balance with pi's or the environment's API key, and EveryAPI's wallet balance with its CLI's login. Credentials are
+// keychain login, DeepSeek's balance with pi's or the environment's API key, and EveryAPI's wallet balance with its CLI's login or an API key's credit. Credentials are
 // only read, never refreshed or written. Everything blocks on files and the
 // network and must run off the UI thread.
 package quota
@@ -126,9 +126,11 @@ func (u *Usage) NextReset(after time.Time) time.Time {
 	return next
 }
 
-// Balance is prepaid credit in a currency.
+// Balance is prepaid credit in a currency, or, when Spent, what credit
+// without a limit has spent.
 type Balance struct {
 	Currency, Amount string
+	Spent            bool `json:",omitempty"`
 }
 
 var (

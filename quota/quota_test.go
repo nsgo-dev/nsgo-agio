@@ -309,6 +309,62 @@ func TestEveryAPIReadsTheWalletWithTheCLILogin(t *testing.T) {
 	}
 }
 
+func TestEveryAPIReadsAKeysCreditWithoutTheCLILogin(t *testing.T) {
+	routes := map[string]func(http.ResponseWriter){
+		"/dashboard/billing/subscription": reply(200, `{"object":"billing_subscription","hard_limit_usd":25}`),
+		"/dashboard/billing/usage":        reply(200, `{"object":"list","total_usage":766}`),
+	}
+	base, headers := server(t, routes)
+	s := Source{Home: t.TempDir(), BaseURLs: map[Provider]string{EveryAPI: base}}
+	if _, err := s.Fetch(context.Background(), EveryAPI); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("err = %v, want no credentials", err)
+	}
+	s.Env = []string{"EVERYAPI_API_KEY= sk-everyapi-own "}
+	u, err := s.Fetch(context.Background(), EveryAPI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headers.Get("Authorization") != "Bearer sk-everyapi-own" {
+		t.Fatalf("authorization %q", headers.Get("Authorization"))
+	}
+	if len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "17.34"}) {
+		t.Fatalf("a key with a limit: %+v", u.Balances)
+	}
+	// A key without a limit reports a placeholder one, so it shows what it spent.
+	routes["/dashboard/billing/subscription"] = reply(200, `{"hard_limit_usd":100000000}`)
+	routes["/dashboard/billing/usage"] = reply(200, `{"total_usage":912391.2514}`)
+	if u, err = s.Fetch(context.Background(), EveryAPI); err != nil || len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "9123.91", Spent: true}) {
+		t.Fatalf("a key without a limit: %+v, %v", u.Balances, err)
+	}
+	// The CLI's sign-in reads the wallet instead.
+	write(t, filepath.Join(s.Home, ".config", "everyapi", "credentials.json"), `{"api_base":"`+base+`","access_token":"user-token","user_id":7}`)
+	routes["/api/status"] = reply(200, `{"success":true,"data":{"quota_per_unit":500000}}`)
+	routes["/api/user/self"] = reply(200, `{"success":true,"data":{"quota":6170000}}`)
+	if u, err = s.Fetch(context.Background(), EveryAPI); err != nil || headers.Get("Authorization") != "Bearer user-token" || u.Balances[0] != (Balance{Currency: "USD", Amount: "12.34"}) {
+		t.Fatalf("signed in: %+v, %v, authorization %q", u.Balances, err, headers.Get("Authorization"))
+	}
+}
+
+func TestEveryAPIRelayUsesTheCLISignIn(t *testing.T) {
+	s := Source{Home: t.TempDir()}
+	if base, key := s.EveryAPIRelay(); base != "https://api.everyapi.ai/v1" || key != "" {
+		t.Fatalf("without a sign-in: %q, %q", base, key)
+	}
+	creds := filepath.Join(s.Home, ".config", "everyapi", "credentials.json")
+	write(t, creds, `{"access_token":"user-token","relay_key":" sk-everyapi-relay ","user_id":7}`)
+	if base, key := s.EveryAPIRelay(); base != "https://api.everyapi.ai/v1" || key != "sk-everyapi-relay" {
+		t.Fatalf("official gateway: %q, %q", base, key)
+	}
+	write(t, creds, `{"api_base":"https://api-cn.everyapi.ai/","relay_key":"sk-everyapi-cn"}`)
+	if base, key := s.EveryAPIRelay(); base != "https://api-cn.everyapi.ai/v1" || key != "sk-everyapi-cn" {
+		t.Fatalf("another gateway: %q, %q", base, key)
+	}
+	write(t, creds, `not json`)
+	if base, key := s.EveryAPIRelay(); base != "https://api.everyapi.ai/v1" || key != "" {
+		t.Fatalf("unreadable sign-in: %q, %q", base, key)
+	}
+}
+
 // xaiBody is trimmed from a live response captured on 2026-10-13.
 const xaiBody = `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-08-06T11:39:26.268+00:00",
 	"end":"2026-08-13T11:39:26.268+00:00"},"creditUsagePercent":37.5,"productUsage":[{"product":"GrokBuild","usagePercent":37.5}],
