@@ -20,6 +20,8 @@ type TurnPatch struct {
 	ID       string         `json:"id"`
 	Header   *Header        `json:"header,omitempty"`
 	Segments []SegmentPatch `json:"segments,omitempty"`
+	// Stream changes with each streamed delta, apart from the header so that is not sent again.
+	Stream *Stream `json:"stream,omitempty"`
 }
 
 // Header is everything of a turn but its segments.
@@ -105,6 +107,10 @@ func Diff(old, cur []*Turn) (Patch, bool) {
 func full(t *Turn) TurnPatch {
 	h := t.header()
 	tp := TurnPatch{ID: t.ID, Header: &h}
+	if t.Stream != (Stream{}) {
+		st := t.Stream
+		tp.Stream = &st
+	}
 	for _, s := range t.Segments {
 		tp.Segments = append(tp.Segments, SegmentPatch{Segment: *s})
 	}
@@ -115,6 +121,10 @@ func diffTurn(old, cur *Turn) (TurnPatch, bool) {
 	tp := TurnPatch{ID: cur.ID}
 	if h := cur.header(); !h.equal(old.header()) {
 		tp.Header = &h
+	}
+	if cur.Stream != old.Stream {
+		st := cur.Stream
+		tp.Stream = &st
 	}
 	for i, s := range cur.Segments {
 		if i >= len(old.Segments) || old.Segments[i].ID != s.ID {
@@ -132,7 +142,7 @@ func diffTurn(old, cur *Turn) (TurnPatch, bool) {
 		}
 		tp.Segments = append(tp.Segments, sp)
 	}
-	return tp, tp.Header != nil || len(tp.Segments) > 0
+	return tp, tp.Header != nil || tp.Stream != nil || len(tp.Segments) > 0
 }
 
 // Apply returns turns with p applied. It changes the turns in place and
@@ -174,6 +184,9 @@ func applyTurn(t *Turn, tp TurnPatch) {
 	if h := tp.Header; h != nil {
 		t.Prompt, t.Files, t.Status, t.Started, t.Ended, t.Err = h.Prompt, h.Files, h.Status, h.Started, h.Ended, h.Err
 		t.Input, t.Output, t.Generating = h.Input, h.Output, h.Generating
+	}
+	if tp.Stream != nil {
+		t.Stream = *tp.Stream
 	}
 	for _, sp := range tp.Segments {
 		s := t.find(sp.ID)

@@ -575,6 +575,10 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 		c.updated = now
 	default:
 		if t != nil {
+			if e.Time.IsZero() && (e.Type == agent.TextDelta || e.Type == agent.ThinkingDelta) {
+				// The turn times how fast its reply streams.
+				e.Time = now
+			}
 			t.Apply(e)
 		}
 	}

@@ -1,11 +1,11 @@
 // Package fakeagent is a scripted agent.Driver for tests: it answers each
-// prompt with its text echoed back, unless the prompt is "wait", which runs
-// a tool until aborted.
+// prompt with its text echoed back, unless the prompt is "wait", which runs a tool until aborted, or "stream", which first reads and starts writing as a model call does.
 package fakeagent
 
 import (
 	"context"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -92,8 +92,13 @@ func (s *session) Prompt(_ context.Context, p agent.Prompt) error {
 	s.d.mu.Unlock()
 	seg := "t" + strconv.Itoa(s.run)
 	s.emit(agent.Event{Type: agent.Started})
-	if p.Text == "wait" {
+	if p.Text == "wait" || p.Text == "stream" {
 		s.busy = true
+		if p.Text == "stream" {
+			// A call that read 500 tokens is still writing: 400 bytes, about 100 tokens.
+			s.emit(agent.Event{Type: agent.Usage, Input: 500})
+			s.emit(agent.Event{Type: agent.ThinkingDelta, Segment: "think" + seg, Text: strings.Repeat("a", 400)})
+		}
 		s.emit(agent.Event{Type: agent.ToolStart, Segment: seg, Tool: "bash", Preview: "sleep"})
 		return nil
 	}

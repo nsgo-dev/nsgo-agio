@@ -419,3 +419,30 @@ func TestRunTokensCountCachedInput(t *testing.T) {
 		t.Fatal("a result without usage reported tokens")
 	}
 }
+
+func TestCallsReportTheirTokensBeforeTheResultSettlesThem(t *testing.T) {
+	var events []agent.Event
+	s := &session{emitter: agent.NewEmitter(func(e agent.Event) { events = append(events, e) }), stream: streamState{blocks: map[string]int{}}, running: true, settled: make(chan struct{})}
+	s.emitter.Open()
+	for _, line := range []string{
+		`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","usage":{"input_tokens":10,"cache_read_input_tokens":990,"output_tokens":1}}}}`,
+		`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":40}}}`,
+		`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m2","usage":{"input_tokens":1100}}}}`,
+		`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":20}}}`,
+		`{"type":"result","subtype":"success","duration_api_ms":3000,"usage":{"input_tokens":2150,"output_tokens":70}}`,
+	} {
+		s.handle(nil, []byte(line))
+	}
+	var in, out []int64
+	var generating time.Duration
+	for _, e := range events {
+		if e.Type == agent.Usage {
+			in, out = append(in, e.Input), append(out, e.Output)
+			generating += e.Generating
+		}
+	}
+	// Each call shows as it goes; the result adds what the calls left out, such as a subagent's.
+	if !slices.Equal(in, []int64{1000, 0, 1100, 0, 50}) || !slices.Equal(out, []int64{0, 40, 0, 20, 10}) || generating != 3*time.Second {
+		t.Fatalf("usage in %v, out %v, over %v", in, out, generating)
+	}
+}

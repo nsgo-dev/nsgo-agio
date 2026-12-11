@@ -124,3 +124,34 @@ func TestTurnsAddUpTheirTokens(t *testing.T) {
 		t.Fatalf("the patch carries %d in, %d out, %v", got.Input, got.Output, got.Generating)
 	}
 }
+
+func TestAStreamingReplyEstimatesItsTokensUntilTheyAreReported(t *testing.T) {
+	turn := New("t", "go", nil, time.Unix(0, 0))
+	turn.Apply(agent.Event{Type: agent.TextDelta, Segment: "a", Text: "twelve chars", Time: time.Unix(5, 0)})
+	turn.Apply(agent.Event{Type: agent.ThinkingDelta, Segment: "b", Text: "abcd你好", Time: time.Unix(6, 0)})
+	if turn.Stream.Tokens() != 6 || !turn.Stream.Since.Equal(time.Unix(5, 0)) {
+		t.Fatalf("streamed %+v", turn.Stream)
+	}
+	old := Clone([]*Turn{turn})
+	turn.Apply(agent.Event{Type: agent.TextDelta, Segment: "a", Text: "1234"})
+	p, _ := Diff(old, []*Turn{turn})
+	if p.Turns[0].Header != nil {
+		t.Fatal("a streamed delta sent the turn's header again")
+	}
+	if got := Apply(old, p)[0]; got.Stream.Tokens() != 7 || !got.Stream.Since.Equal(time.Unix(5, 0)) {
+		t.Fatalf("the patch carries %+v", got.Stream)
+	}
+	turn.Apply(agent.Event{Type: agent.Usage, Input: 50})
+	if turn.Stream.Tokens() != 7 {
+		t.Fatal("what a call read cleared what it is writing")
+	}
+	turn.Apply(agent.Event{Type: agent.Usage, Output: 9})
+	if turn.Stream != (Stream{}) || turn.Output != 9 {
+		t.Fatalf("a reported output left the estimate %+v", turn.Stream)
+	}
+	turn.Apply(agent.Event{Type: agent.TextDelta, Segment: "c", Text: "more", Time: time.Unix(9, 0)})
+	turn.Finish(Completed, time.Unix(10, 0))
+	if turn.Stream != (Stream{}) {
+		t.Fatal("a settled turn keeps its estimate")
+	}
+}

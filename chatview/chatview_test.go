@@ -680,12 +680,29 @@ func TestATurnSaysItsTokensAndSpeed(t *testing.T) {
 	// The fake agent read 1200 tokens and wrote 60 in 2s.
 	app.WaitUntil(5*time.Second, func() bool { return hasText(app, "1.3k tokens · 30 tok/s") })
 
+	// A running turn counts what its call has read and is writing, and how fast, as it goes.
+	app.Type("id:composer", "stream")
+	app.Press("role:button Send")
+	app.WaitUntil(5*time.Second, func() bool {
+		return slices.ContainsFunc(app.Texts(), func(s string) bool {
+			return strings.HasPrefix(s, "600 tokens · ") && strings.HasSuffix(s, " tok/s")
+		})
+	})
+
 	msgs := locales.In("en")
-	turn := &transcript.Turn{Started: time.Unix(0, 0), Ended: time.Unix(20, 0), Input: 900, Output: 50}
-	if got := turnStats(msgs, turn); !slices.Equal(got, []string{"950 tokens", "2.5 tok/s"}) {
+	turn := &transcript.Turn{Status: transcript.Completed, Started: time.Unix(0, 0), Ended: time.Unix(20, 0), Input: 900, Output: 50}
+	if got := turnStats(msgs, turn, time.Unix(30, 0)); !slices.Equal(got, []string{"950 tokens", "2.5 tok/s"}) {
 		t.Fatalf("stats over the turn's time: %q", got)
 	}
-	if turnStats(msgs, &transcript.Turn{}) != nil {
+	running := &transcript.Turn{Status: transcript.Running, Started: time.Unix(0, 0), Input: 1000, Output: 30, Generating: time.Second, Stream: transcript.Stream{Bytes: 160, Since: time.Unix(8, 0)}}
+	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.1k tokens", "20 tok/s"}) {
+		t.Fatalf("stats while a call streams: %q", got)
+	}
+	running.Stream = transcript.Stream{}
+	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.0k tokens", "30 tok/s"}) {
+		t.Fatalf("stats between calls: %q", got)
+	}
+	if turnStats(msgs, &transcript.Turn{}, time.Unix(0, 0)) != nil {
 		t.Fatal("a turn without tokens has stats")
 	}
 }
