@@ -98,6 +98,8 @@ quotaDays:
     count: {type: int}
 quotaLeft: "{percent}% left"
 quotaBalance: "Balance"
+quotaSpent: "Spent"
+quotaSpentAmount: "{amount} spent"
 quotaResetsSoon: "Resets soon"
 quotaResetsSeconds:
   message: "Resets in {count}s"

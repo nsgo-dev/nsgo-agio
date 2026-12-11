@@ -576,6 +576,24 @@ func TestAgentGroupsAndHeaderActions(t *testing.T) {
 	}
 }
 
+func TestASpentSumSaysSo(t *testing.T) {
+	msgs := locales.In("zh-Hans")
+	q := &agio.Quota{Provider: quota.EveryAPI, Usage: &quota.Usage{Balances: []quota.Balance{{Currency: "USD", Amount: "9123.91", Spent: true}}}}
+	if rows := quotaRows(msgs, q, time.Now()); len(rows) != 1 || rows[0].Label != "已用" || rows[0].Value != "$9123.91" {
+		t.Fatalf("rows %+v", rows)
+	}
+	if r, ok := quotaSummary(msgs, q, time.Now()); !ok || r.Value != "已用 $9123.91" {
+		t.Fatalf("summary %+v, %v", r, ok)
+	}
+	q.Usage.Balances[0].Spent = false
+	if r, _ := quotaSummary(msgs, q, time.Now()); r.Value != "$9123.91" {
+		t.Fatalf("balance summary %+v", r)
+	}
+	if quotaIcon(quota.EveryAPI)() == nil {
+		t.Fatal("EveryAPI's mark did not parse")
+	}
+}
+
 func TestNewTaskRemembersTheLastUsedModel(t *testing.T) {
 	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude, agent.Codex},
 		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}, agent.Codex: &fakeagent.Driver{As: agent.Codex}}, Home: t.TempDir()})

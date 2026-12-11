@@ -35,7 +35,11 @@ func quotaRows(msgs locales.Messages, q *agio.Quota, now time.Time) []chat.Quota
 		rows = append(rows, row)
 	}
 	for _, b := range q.Usage.Balances {
-		rows = append(rows, chat.QuotaRow{Label: msgs.QuotaBalance(), Value: formatBalance(b), Fraction: -1})
+		label := msgs.QuotaBalance()
+		if b.Spent {
+			label = msgs.QuotaSpent()
+		}
+		rows = append(rows, chat.QuotaRow{Label: label, Value: formatBalance(b), Fraction: -1})
 	}
 	return rows
 }
@@ -228,7 +232,12 @@ func quotaSummary(msgs locales.Messages, q *agio.Quota, now time.Time) (chat.Quo
 		}
 		index = len(u.Windows)
 	}
-	return quotaRows(msgs, q, now)[index], true
+	r := quotaRows(msgs, q, now)[index]
+	if b := index - len(u.Windows); b >= 0 && u.Balances[b].Spent {
+		// Alone, a sum spent would read as a balance.
+		r.Value = msgs.QuotaSpentAmount(r.Value)
+	}
+	return r, true
 }
 
 func quotaWindowBefore(a, b quota.Window) bool {
