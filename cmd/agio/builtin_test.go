@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -12,18 +14,20 @@ import (
 	"github.com/oneo-me/nsgo-agio/host"
 )
 
-func TestBuiltinAgentSeparatelyAddsProviderModels(t *testing.T) {
+func TestBuiltinAgentInlineConfig(t *testing.T) {
+	var authHeader string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authHeader = r.Header.Get("Authorization")
+		w.Write([]byte(`{"data":[{"id":"gpt-5-mini"},{"id":"gpt-5.4"}]}`))
+	}))
+	defer server.Close()
+
+	// No other model service exists; built-in Agio configures name, URL,
+	// API key and models directly on its own page.
 	st := &store[settings]{s: settings{
 		Language: "zh-Hans",
 		Providers: []modelProvider{
 			{ID: "a-builtin", Agent: agent.Builtin},
-			{
-				ID: "p1", Name: "OpenAI", BaseURL: "https://api.example.com/v1", APIKey: "sk-test",
-				Models: []providerModel{
-					{ID: "m-mini", Model: "gpt-5-mini"},
-					{ID: "m-pro", Model: "gpt-5.4"},
-				},
-			},
 		},
 	}}
 	h := host.New(host.Options{
@@ -50,7 +54,6 @@ func TestBuiltinAgentSeparatelyAddsProviderModels(t *testing.T) {
 		}
 	}, nsgotest.Size(minWindowWidth, minWindowHeight))
 
-	// Initially, models in Model services are NOT automatically added to the built-in agent.
 	app.WaitUntil(5*time.Second, func() bool { return !h.State().Discovering })
 	if got := h.State().Models(); len(got) != 0 {
 		t.Fatalf("expected 0 built-in models initially, got %+v", got)
@@ -59,49 +62,122 @@ func TestBuiltinAgentSeparatelyAddsProviderModels(t *testing.T) {
 	app.Press("id:open-settings")
 	app.WaitFor("text:"+agent.Builtin.Name(), 5*time.Second)
 	app.Press("text:" + agent.Builtin.Name())
-	app.WaitFor("role:button 添加模型", 5*time.Second)
+	app.WaitFor("text:提供商名称", 5*time.Second)
+	app.WaitFor("text:Base URL", 5*time.Second)
+	app.WaitFor("text:API 密钥", 5*time.Second)
 
-	// Add only gpt-5.4 (leaving gpt-5-mini out).
-	app.Press("role:button 添加模型")
-	app.WaitFor("text:OpenAI · gpt-5.4", 5*time.Second)
-	app.Press("text:OpenAI · gpt-5.4")
-
+	// Configure name, Base URL and API key directly, then fetch models.
+	baseURL := server.URL + "/v1"
+	app.Type("role:textbox 提供商名称", "OpenAI")
+	app.Type("role:textbox Base URL", baseURL)
+	app.Type("role:textbox API 密钥", "sk-inline")
 	app.WaitUntil(5*time.Second, func() bool {
-		models := h.State().Models()
-		return len(models) == 1 && models[0].Tool == agent.Builtin && models[0].Name == "gpt-5.4"
+		p := st.get().Providers[0]
+		return p.Name == "OpenAI" && p.BaseURL == baseURL && p.APIKey == "sk-inline"
 	})
 
-	// Removing it removes it from both settings and host catalog.
-	app.Press("role:button 移除 OpenAI · gpt-5.4")
+	app.Press("id:fetch-models")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers[0].Models) == 2 })
+	if authHeader != "Bearer sk-inline" {
+		t.Fatalf("fetch Authorization = %q, want Bearer sk-inline", authHeader)
+	}
 	app.WaitUntil(5*time.Second, func() bool {
-		return len(st.get().BuiltinModels) == 0 && len(h.State().Models()) == 0
+		models := h.State().Models()
+		return len(models) == 2 && models[0].Tool == agent.Builtin && models[0].Provider == "OpenAI" && models[0].Name == "gpt-5-mini" && models[1].Name == "gpt-5.4"
+	})
+
+	// Disabling a model removes it from the built-in catalog.
+	miniID := st.get().Providers[0].Models[0].ID
+	app.Press("id:model-" + miniID)
+	app.WaitUntil(5*time.Second, func() bool {
+		models := h.State().Models()
+		return len(models) == 1 && models[0].Name == "gpt-5.4"
+	})
+	app.WaitFor("text:模型 · 1/2 已启用", 5*time.Second)
+
+	// Adding a custom model adds it directly to the built-in catalog.
+	app.Press("id:add-model")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers[0].Models) == 3 })
+	app.Type("role:textbox 模型 ID", "my-local-model")
+	app.WaitUntil(5*time.Second, func() bool {
+		models := h.State().Models()
+		return len(models) == 2 && models[1].Name == "my-local-model"
+	})
+
+	cfgs := st.get().builtinModelConfigs()
+	if len(cfgs) != 2 || cfgs[0].Provider != "OpenAI" || cfgs[0].BaseURL != baseURL || cfgs[0].APIKey != "sk-inline" || cfgs[0].Model != "gpt-5.4" || cfgs[1].Model != "my-local-model" {
+		t.Fatalf("unexpected builtinModelConfigs: %+v", cfgs)
+	}
+
+	// Removing a model removes it from both settings and host catalog.
+	proID := st.get().Providers[0].Models[1].ID
+	app.Press("id:remove-model-" + proID)
+	app.WaitUntil(5*time.Second, func() bool {
+		models := h.State().Models()
+		return len(models) == 1 && models[0].Name == "my-local-model"
+	})
+
+	// A second built-in provider can be added with its own name and models;
+	// removing one keeps the other enabled, removing the last disables the tool.
+	app.Press("role:button 添加提供商")
+	app.Press("role:menuitem " + agent.Builtin.Name())
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers) == 2 })
+	app.Type("role:textbox 提供商名称", "Local")
+	app.Press("id:add-model")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers[1].Models) == 1 })
+	app.Type("role:textbox 模型 ID", "qwen-coder")
+	app.WaitUntil(5*time.Second, func() bool {
+		models := h.State().Models()
+		return len(models) == 2 && models[0].Provider == "OpenAI" && models[1].Provider == "Local" && models[1].Name == "qwen-coder"
+	})
+
+	// Remove the second built-in provider; the first stays enabled with its model.
+	app.Press("id:remove-provider")
+	app.WaitUntil(5*time.Second, func() bool {
+		models := h.State().Models()
+		return len(st.get().Providers) == 1 && !h.State().Tools[0].Disabled && len(models) == 1 && models[0].Provider == "OpenAI"
+	})
+
+	// Remove the last built-in provider; the tool is now disabled.
+	app.Press("id:remove-provider")
+	app.WaitUntil(5*time.Second, func() bool {
+		return len(st.get().Providers) == 0 && h.State().Tools[0].Disabled
 	})
 }
 
-func TestParseAndFormatContextWindow(t *testing.T) {
-	cases := []struct {
-		in   string
-		want int64
-		ok   bool
-		fmt  string
-	}{
-		{"", 0, true, ""},
-		{"128k", 128_000, true, "128k"},
-		{"1M", 1_000_000, true, "1m"},
-		{"200,000", 200_000, true, "200k"},
-		{"131072", 131_072, true, "131072"},
-		{"abc", 0, false, ""},
-		{"-10", 0, false, ""},
+func TestBuiltinModelConfigsIgnoresOtherServices(t *testing.T) {
+	s := settings{
+		Providers: []modelProvider{
+			{
+				ID: "svc", Name: "OpenAI", BaseURL: "https://other.example/v1", APIKey: "sk-other",
+				Models: []providerModel{{ID: "m1", Model: "gpt-5-mini"}},
+			},
+			{
+				ID: "a-builtin-1", Agent: agent.Builtin, Name: "Primary", BaseURL: "https://mine.example/v1", APIKey: "sk-mine",
+				Models: []providerModel{
+					{ID: "b1", Model: "model-a", Name: "Model A"},
+					{ID: "b2", Model: "model-b", Disabled: true},
+					{ID: "b3", Model: "   "},
+				},
+			},
+			{
+				ID: "a-builtin-2", Agent: agent.Builtin, BaseURL: "https://local.example/v1",
+				Models: []providerModel{
+					{ID: "b1", Model: "local-1"},
+				},
+			},
+		},
 	}
-	for _, tc := range cases {
-		got, ok := parseContextWindowInput(tc.in)
-		if ok != tc.ok || got != tc.want {
-			t.Errorf("parseContextWindowInput(%q) = (%d, %v), want (%d, %v)", tc.in, got, ok, tc.want, tc.ok)
-		}
-		if ok {
-			if f := formatContextWindowInput(got); f != tc.fmt {
-				t.Errorf("formatContextWindowInput(%d) = %q, want %q", got, f, tc.fmt)
-			}
-		}
+	got := s.builtinModelConfigs()
+	if len(got) != 2 {
+		t.Fatalf("got %d configs, want 2: %+v", len(got), got)
+	}
+	if got[0].ID != "a-builtin-1/b1" || got[0].Name != "Model A" || got[0].Model != "model-a" ||
+		got[0].BaseURL != "https://mine.example/v1" || got[0].APIKey != "sk-mine" || got[0].Provider != "Primary" {
+		t.Fatalf("unexpected first config: %+v", got[0])
+	}
+	if got[1].ID != "a-builtin-2/b1" || got[1].Name != "local-1" || got[1].Model != "local-1" ||
+		got[1].BaseURL != "https://local.example/v1" || got[1].Provider != "" {
+		t.Fatalf("unexpected second config: %+v", got[1])
 	}
 }

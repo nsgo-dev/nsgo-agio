@@ -17,12 +17,12 @@ import (
 )
 
 // modelProvider is a provider the user added: a coding agent such as
-// Claude Code, whose models and state the host keeps, or an
-// OpenAI-compatible model service, of which DeepSeek is a kind with its
-// URL set. Only the services' models name tasks and back the built-in
-// agent. IDs are stable local identities, not display names or remote
-// model IDs. Text keeps its spacing while edited and is trimmed only when
-// used.
+// Claude Code, whose models and state the host keeps, the built-in agent,
+// which configures its own OpenAI-compatible URL, API key and models
+// directly, or an OpenAI-compatible model service, of which DeepSeek is a
+// kind with its URL set. Only the services' models name tasks. IDs are
+// stable local identities, not display names or remote model IDs. Text
+// keeps its spacing while edited and is trimmed only when used.
 type modelProvider struct {
 	ID string `yaml:"id"`
 	// Agent is the coding agent this provider is, empty for a service.
@@ -101,7 +101,7 @@ func (m providerModel) label() string {
 func (s settings) addedAgents() []agent.Tool {
 	var tools []agent.Tool
 	for _, p := range s.Providers {
-		if p.Agent != "" {
+		if p.Agent != "" && !slices.Contains(tools, p.Agent) {
 			tools = append(tools, p.Agent)
 		}
 	}
@@ -171,11 +171,14 @@ const (
 
 func providerCategory(id string) string { return providerCategoryPrefix + id }
 
-// addAgent adds a coding agent, once.
+// addAgent adds a coding agent, once per CLI agent or any number of times
+// for the built-in agent.
 func (s *settings) addAgent(tool agent.Tool) string {
-	for _, p := range s.Providers {
-		if p.Agent == tool {
-			return p.ID
+	if tool != agent.Builtin {
+		for _, p := range s.Providers {
+			if p.Agent == tool {
+				return p.ID
+			}
 		}
 	}
 	id := newID()
@@ -228,7 +231,6 @@ func (s *settings) addProvider(kind, name string) string {
 
 func (s *settings) removeProvider(id string) {
 	s.Providers = slices.DeleteFunc(slices.Clone(s.Providers), func(p modelProvider) bool { return p.ID == id })
-	s.BuiltinModels = slices.DeleteFunc(slices.Clone(s.BuiltinModels), func(m builtinModel) bool { return m.Provider == id })
 	if s.NamingModel.Provider == id {
 		s.NamingModel = modelReference{}
 	}
@@ -276,7 +278,6 @@ func (s *settings) fetchedModels(id string, models []string) {
 // forgetModel turns the choices of a model gone back to none.
 func (s *settings) forgetModel(provider, model string) {
 	ref := modelReference{Provider: provider, Model: model}
-	s.removeBuiltinModel(ref)
 	if s.NamingModel == ref {
 		s.NamingModel = modelReference{}
 	}
@@ -290,11 +291,14 @@ func (s *settings) removeProviderModel(provider, model string) {
 }
 
 func (a *app) providerName(p modelProvider) string {
-	if p.Agent != "" {
+	if p.Agent != "" && p.Agent != agent.Builtin {
 		return p.Agent.Name()
 	}
 	if name := strings.TrimSpace(p.Name); name != "" {
 		return name
+	}
+	if p.Agent == agent.Builtin {
+		return p.Agent.Name()
 	}
 	return a.msgs().ProviderUnnamed()
 }
@@ -354,7 +358,7 @@ func (a *app) providerCategories() []ui.SettingsCategory {
 		}
 		switch {
 		case p.Agent == agent.Builtin:
-			c.Groups = a.builtinGroups()
+			c.Groups = a.providerGroups(p)
 		case p.Agent != "":
 			c.Groups = chatview.AgentGroups(a.cx, a.model, p.Agent)
 			if p.Agent == agent.Pi {
@@ -378,7 +382,7 @@ func (a *app) addProviderButton(cx *core.Scope) core.Node {
 	added := a.get().addedAgents()
 	var items []core.Node
 	for _, tool := range agent.Tools {
-		if slices.Contains(added, tool) {
+		if tool != agent.Builtin && slices.Contains(added, tool) {
 			continue
 		}
 		items = append(items, ui.MenuItem{Text: tool.Name(), Icon: chatview.ToolIcon(cx, tool), OnSelect: func() {
@@ -418,8 +422,8 @@ func (a *app) removeProviderButton() core.Node {
 	}}
 }
 
-// providerGroups are a service's connection and models. One of
-// serviceKinds has its URL set.
+// providerGroups are a service's or the built-in agent's connection and
+// models. One of serviceKinds has its URL set.
 func (a *app) providerGroups(p modelProvider) []ui.SettingsGroup {
 	m := a.msgs()
 	edit := func(fn func(*modelProvider)) {
@@ -495,7 +499,10 @@ func (a *app) providerModels(p modelProvider) ui.SettingsGroup {
 			}},
 			ui.Switch{Label: m.EnableModel(label), TestID: "model-" + pm.ID,
 				Checked: func() bool {
-					for _, q := range a.get().services() {
+					for _, q := range a.get().Providers {
+						if q.ID != p.ID {
+							continue
+						}
 						for _, mo := range q.Models {
 							if mo.ID == pm.ID {
 								return !mo.Disabled
@@ -546,15 +553,15 @@ func enabledModels(p modelProvider) int {
 	return n
 }
 
-// fetchModels asks a service for its models in the background, replacing
+// fetchModels asks a provider for its models in the background, replacing
 // those it listed before, or keeps why it failed for its page to say.
 func (a *app) fetchModels(id string) {
-	services := a.st.get().services()
-	i := slices.IndexFunc(services, func(p modelProvider) bool { return p.ID == id })
+	providers := a.st.get().Providers
+	i := slices.IndexFunc(providers, func(p modelProvider) bool { return p.ID == id })
 	if i < 0 || a.fetching[id] {
 		return
 	}
-	p := services[i]
+	p := providers[i]
 	a.fetching[id] = true
 	delete(a.fetchFailed, id)
 	a.rev.Update(func(n int) int { return n + 1 })
@@ -581,7 +588,7 @@ func (a *app) removeProvider(p modelProvider) {
 	i := slices.IndexFunc(all, func(q modelProvider) bool { return q.ID == p.ID })
 	if p.Agent != "" {
 		a.change(func(s *settings) { s.removeAgent(p.ID) })
-		if a.model != nil {
+		if a.model != nil && !slices.Contains(a.st.get().addedAgents(), p.Agent) {
 			a.model.Do(func(b agio.Backend) error { return b.Enable(p.Agent, false) }, nil)
 		}
 	} else {

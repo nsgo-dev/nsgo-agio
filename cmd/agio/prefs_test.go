@@ -176,7 +176,6 @@ func TestRefetchModels(t *testing.T) {
 	kept, gone := models[0].ID, models[1].ID
 	s.editProviderModel(id, kept, func(m *providerModel) { m.Name, m.Disabled = "GPT-5 mini", true })
 	s.NamingModel = modelReference{Provider: id, Model: gone}
-	s.addBuiltinModel(modelReference{Provider: id, Model: gone})
 	s.fetchedModels(id, []string{"gpt-5-mini", "deepseek-chat"})
 	models = s.Providers[0].Models
 	if len(models) != 3 {
@@ -193,9 +192,6 @@ func TestRefetchModels(t *testing.T) {
 	}
 	if s.NamingModel != (modelReference{}) {
 		t.Fatalf("naming kept a model no longer listed: %+v", s.NamingModel)
-	}
-	if len(s.BuiltinModels) != 0 {
-		t.Fatalf("builtin kept a model no longer listed: %+v", s.BuiltinModels)
 	}
 }
 
