@@ -3,6 +3,7 @@ package chatview
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -641,4 +642,25 @@ func TestNewTaskRemembersTheLastUsedModel(t *testing.T) {
 		id := draftID(h.State())
 		return id != "" && h.State().Conversation(id).Model == "codex:haiku"
 	})
+}
+
+func TestModelsAreGroupedByProvider(t *testing.T) {
+	models := []agent.Model{
+		{Tool: agent.Claude, ID: "opus", Name: "Claude Opus 5.5", Provider: "Anthropic"},
+		{Tool: agent.Claude, ID: "a", Name: "everyapi/gpt-6.2-astra", Provider: "everyapi"},
+		{Tool: agent.Claude, ID: "haiku", Name: "Claude Haiku 5.5", Provider: "Anthropic"},
+		{Tool: agent.Claude, ID: "b", Name: "everyapi/kimi-k3", Provider: "everyapi"},
+		{Tool: agent.Codex, ID: "gpt", Name: "GPT"},
+	}
+	var got []string
+	for _, m := range byGroup(models) {
+		got = append(got, modelGroup(m)+" "+m.ID)
+	}
+	want := []string{"Claude Code opus", "Claude Code haiku", "Claude Code · everyapi a", "Claude Code · everyapi b", "Codex gpt"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("grouped %q, want %q", got, want)
+	}
+	if reflect.ValueOf(modelIcon(agent.Model{Tool: agent.Claude, Provider: "everyapi"})).Pointer() != reflect.ValueOf(everyAPIIcon).Pointer() {
+		t.Fatal("a model served by EveryAPI does not wear its mark")
+	}
 }

@@ -45,8 +45,11 @@ func TestBuiltinAgentInlineConfig(t *testing.T) {
 	})
 	t.Cleanup(func() { h.Close() })
 
+	// Waits read the model the settings follow, which the UI loop refreshes
+	// after the host, so a press never lands on a page about to be rebuilt.
+	var m *chatview.Model
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		m := chatview.Bind(cx, h)
+		m = chatview.Bind(cx, h)
 		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "zh-Hans" }))
 		a.discover = h.Discover
 		return chatview.App{
@@ -56,8 +59,8 @@ func TestBuiltinAgentInlineConfig(t *testing.T) {
 		}
 	}, nsgotest.Size(minWindowWidth, minWindowHeight))
 
-	app.WaitUntil(5*time.Second, func() bool { return !h.State().Discovering })
-	if got := h.State().Models(); len(got) != 0 {
+	app.WaitUntil(5*time.Second, func() bool { return !m.State().Discovering })
+	if got := m.State().Models(); len(got) != 0 {
 		t.Fatalf("expected 0 built-in models initially, got %+v", got)
 	}
 
@@ -84,7 +87,7 @@ func TestBuiltinAgentInlineConfig(t *testing.T) {
 		t.Fatalf("fetch Authorization = %q, want Bearer sk-inline", authHeader)
 	}
 	app.WaitUntil(5*time.Second, func() bool {
-		models := h.State().Models()
+		models := m.State().Models()
 		return len(models) == 2 && models[0].Tool == agent.Builtin && models[0].Provider == "OpenAI" && models[0].Name == "gpt-5-mini" && models[1].Name == "gpt-5.4"
 	})
 
@@ -92,7 +95,7 @@ func TestBuiltinAgentInlineConfig(t *testing.T) {
 	miniID := st.get().Providers[0].Models[0].ID
 	app.Press("id:model-" + miniID)
 	app.WaitUntil(5*time.Second, func() bool {
-		models := h.State().Models()
+		models := m.State().Models()
 		return len(models) == 1 && models[0].Name == "gpt-5.4"
 	})
 	app.WaitFor("text:模型 · 1/2 已启用", 5*time.Second)
@@ -102,7 +105,7 @@ func TestBuiltinAgentInlineConfig(t *testing.T) {
 	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers[0].Models) == 3 })
 	app.Type("role:textbox 模型 ID", "my-local-model")
 	app.WaitUntil(5*time.Second, func() bool {
-		models := h.State().Models()
+		models := m.State().Models()
 		return len(models) == 2 && models[1].Name == "my-local-model"
 	})
 
@@ -115,7 +118,7 @@ func TestBuiltinAgentInlineConfig(t *testing.T) {
 	proID := st.get().Providers[0].Models[1].ID
 	app.Press("id:remove-model-" + proID)
 	app.WaitUntil(5*time.Second, func() bool {
-		models := h.State().Models()
+		models := m.State().Models()
 		return len(models) == 1 && models[0].Name == "my-local-model"
 	})
 
@@ -129,21 +132,21 @@ func TestBuiltinAgentInlineConfig(t *testing.T) {
 	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers[1].Models) == 1 })
 	app.Type("role:textbox 模型 ID", "qwen-coder")
 	app.WaitUntil(5*time.Second, func() bool {
-		models := h.State().Models()
+		models := m.State().Models()
 		return len(models) == 2 && models[0].Provider == "OpenAI" && models[1].Provider == "Local" && models[1].Name == "qwen-coder"
 	})
 
 	// Remove the second built-in provider; the first stays enabled with its model.
 	app.Press("id:remove-provider")
 	app.WaitUntil(5*time.Second, func() bool {
-		models := h.State().Models()
-		return len(st.get().Providers) == 1 && !h.State().Tools[0].Disabled && len(models) == 1 && models[0].Provider == "OpenAI"
+		models := m.State().Models()
+		return len(st.get().Providers) == 1 && !m.State().Tools[0].Disabled && len(models) == 1 && models[0].Provider == "OpenAI"
 	})
 
 	// Remove the last built-in provider; the tool is now disabled.
 	app.Press("id:remove-provider")
 	app.WaitUntil(5*time.Second, func() bool {
-		return len(st.get().Providers) == 0 && h.State().Tools[0].Disabled
+		return len(st.get().Providers) == 0 && m.State().Tools[0].Disabled
 	})
 }
 

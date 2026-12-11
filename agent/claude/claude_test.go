@@ -101,12 +101,12 @@ func TestCatalogFoldsTheDefaultAlias(t *testing.T) {
 		t.Fatalf("unlisted default: %+v", c)
 	}
 	// Through a gateway, its other models keep their names.
-	c = parseCatalog(t, `[{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5"},{"value":"gpt-6.2-astra","displayName":"gpt-6.2-astra"},{"value":"qwen2.5:7b"}]`)
+	c = parseCatalog(t, `[{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5"},{"value":"claude-everyapi-gpt-6.2-astra-f1281652","resolvedModel":"claude-everyapi-gpt-6.2-astra-f1281652","displayName":"gpt-6.2-astra"},{"value":"claude-everyapi-qwen2.5-7b-643816e6","displayName":"qwen2.5:7b"}]`)
 	var names []string
 	for _, m := range c.Models {
 		names = append(names, m.Name)
 	}
-	if !slices.Equal(names, []string{"Claude Sonnet 5.5", "gpt-6.2-astra", "qwen2.5:7b"}) {
+	if !slices.Equal(names, []string{"Claude Sonnet 5.5", "everyapi/gpt-6.2-astra", "everyapi/qwen2.5:7b"}) || c.Models[1].Provider != "everyapi" {
 		t.Fatalf("gateway models: %q", names)
 	}
 }
