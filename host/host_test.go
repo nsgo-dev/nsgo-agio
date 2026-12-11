@@ -405,6 +405,23 @@ func TestQuotasAreReadAndRefreshed(t *testing.T) {
 	waitFor(t, h, func(s agio.State) bool { return len(s.Quotas) == 1 && s.Quotas[0].Usage.Windows[0].Percent == 20 })
 }
 
+// TestQuotasAreReadWithNoToolToLookFor reads accounts, such as a wallet
+// of a model service, while every agent is turned off.
+func TestQuotasAreReadWithNoToolToLookFor(t *testing.T) {
+	read := func(_ context.Context, _ []string, p quota.Provider) (quota.Usage, error) {
+		if p != quota.EveryAPI {
+			return quota.Usage{}, quota.ErrNoCredentials
+		}
+		return quota.Usage{Balances: []quota.Balance{{Currency: "USD", Amount: "1.00"}}}, nil
+	}
+	h := New(Options{Env: []string{}, Tools: []agent.Tool{agent.Claude}, Disabled: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir(), ReadQuota: read})
+	t.Cleanup(func() { h.Close() })
+	waitFor(t, h, func(s agio.State) bool {
+		return len(s.Quotas) == 1 && s.Quotas[0].Provider == quota.EveryAPI && s.Quotas[0].Usage != nil
+	})
+}
+
 // slowDriver is found only once found is closed.
 type slowDriver struct {
 	*fakeagent.Driver

@@ -111,14 +111,23 @@ func (h *Host) EnableModels(keys []string, on bool) error {
 // discover looks for tools in the background, under the lock.
 func (h *Host) discover(tools []agent.Tool) {
 	if len(tools) == 0 {
+		// Accounts are read with the login environment, also when no agent
+		// is turned on.
+		if h.env == nil {
+			go func() {
+				env := h.loginEnv()
+				h.post(func() {
+					if h.env == nil {
+						h.env = env
+					}
+				})
+			}()
+		}
 		return
 	}
 	h.discovering += len(tools)
 	go func() {
-		env := h.opts.Env
-		if env == nil {
-			env = shellenv.Load()
-		}
+		env := h.loginEnv()
 		h.post(func() { h.env = env })
 		for _, tool := range tools {
 			go func() {
@@ -301,4 +310,13 @@ func (h *Host) defaultModel() (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// loginEnv is the environment agents and account reads run with: the
+// options' own, or the login shell's, which takes a few seconds to read.
+func (h *Host) loginEnv() []string {
+	if h.opts.Env != nil {
+		return h.opts.Env
+	}
+	return shellenv.Load()
 }
