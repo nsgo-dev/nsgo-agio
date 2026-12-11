@@ -577,3 +577,34 @@ func TestEditingModelsKeepsThePage(t *testing.T) {
 		t.Fatal("the removed model's row stays")
 	}
 }
+
+// TestGatewayModelsFollowTheEveryAPIProvider offers the models Claude Code lists through EveryAPI while an EveryAPI provider has them turned on.
+func TestGatewayModelsFollowTheEveryAPIProvider(t *testing.T) {
+	gateway := []agent.Model{
+		{Tool: agent.Claude, ID: "claude-everyapi-kimi-k3-1", Name: "everyapi/kimi-k3", Provider: everyAPIKind},
+		{Tool: agent.Claude, ID: "claude-everyapi-glm-5.3-2", Name: "everyapi/glm-5.3", Provider: everyAPIKind},
+	}
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{Models: gateway}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	st := &store[settings]{s: settings{Language: "zh-Hans", AgentsMigrated: true, Providers: []modelProvider{
+		{ID: "a1", Agent: agent.Claude},
+		{ID: "e1", Kind: everyAPIKind, Name: "EveryAPI", Models: []providerModel{{ID: "k", Model: "kimi-k3", Fetched: true}, {ID: "g", Model: "glm-5.3", Fetched: true}}},
+	}}}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := chatview.Bind(cx, h)
+		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "zh-Hans" }))
+		return chatview.App{Model: m, Dir: t.TempDir(), Settings: a.settingsCategories, SettingsKey: a.settingsKey,
+			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category}
+	}, nsgotest.Size(minWindowWidth, minWindowHeight))
+	offered := func(id string) bool { return h.State().Tools[0].Offers(id) }
+	app.WaitUntil(5*time.Second, func() bool { return offered("claude-everyapi-kimi-k3-1") && offered("claude-everyapi-glm-5.3-2") })
+	app.Press("id:open-settings")
+	app.Press("text:EveryAPI")
+	app.Press("id:remove-model-g")
+	app.WaitUntil(5*time.Second, func() bool { return !offered("claude-everyapi-glm-5.3-2") && offered("claude-everyapi-kimi-k3-1") })
+	app.Press("id:model-k")
+	app.WaitUntil(5*time.Second, func() bool { return !offered("claude-everyapi-kimi-k3-1") && offered("opus") })
+	app.Press("id:model-k")
+	app.WaitUntil(5*time.Second, func() bool { return offered("claude-everyapi-kimi-k3-1") })
+}
