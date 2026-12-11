@@ -12,7 +12,7 @@ import (
 func TestEveryOtherToolServesACP(t *testing.T) {
 	for _, tool := range agent.Tools {
 		switch tool {
-		case agent.Pi, agent.Codex, agent.Claude, agent.CodeBuddy:
+		case agent.Builtin, agent.Pi, agent.Codex, agent.Claude, agent.CodeBuddy:
 			continue
 		}
 		if cli, ok := CLIs[tool]; !ok || cli.Spec.Tool != tool || len(cli.Names) == 0 {

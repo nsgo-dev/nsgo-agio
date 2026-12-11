@@ -18,10 +18,11 @@ import (
 // app is the window's side of the settings: their pages and what applies
 // them as they change.
 type app struct {
-	cx    *core.Scope
-	st    *store[settings]
-	aw    *awake
-	namer *namer
+	cx       *core.Scope
+	st       *store[settings]
+	aw       *awake
+	namer    *namer
+	discover func()
 	// rev counts the changes made here, which the controls follow.
 	rev *core.Signal[int]
 	// category is the settings' page shown.
@@ -51,9 +52,14 @@ func newApp(cx *core.Scope, st *store[settings], aw *awake, nm *namer) *app {
 
 // change edits the settings, saving them, and has what shows them follow.
 func (a *app) change(fn func(s *settings)) {
+	before := a.st.get().builtinCatalogSignature()
 	a.st.update(fn)
-	a.aw.follow(a.st.get())
+	after := a.st.get()
+	a.aw.follow(after)
 	a.rev.Update(func(n int) int { return n + 1 })
+	if a.discover != nil && before != after.builtinCatalogSignature() {
+		a.discover()
+	}
 }
 
 // get reads the settings in a binding, which follows their changes.
@@ -100,9 +106,12 @@ const altShortcut = "alt"
 func (a *app) settingsKey() string {
 	s := a.get()
 	var b strings.Builder
-	fmt.Fprint(&b, len(a.installed), len(s.Providers), a.namer.lastFailure(), ";")
+	fmt.Fprint(&b, len(s.Providers), a.namer.lastFailure(), ";")
 	for _, p := range s.Providers {
 		fmt.Fprint(&b, p.ID, len(p.Models), ";")
+	}
+	for _, bm := range s.BuiltinModels {
+		fmt.Fprint(&b, bm.Provider, ":", bm.Model, ";")
 	}
 	return b.String()
 }
@@ -194,11 +203,17 @@ func (a *app) settingsCategories(own []ui.SettingsCategory) []ui.SettingsCategor
 			ID: "launchers", Items: []ui.SettingsItem{{
 				ID: "terminal", Title: m.Terminal(),
 				Keywords: []string{"terminal", "shell", "console", "终端", "命令行"},
-				Control:  a.launcherSetting(func(s *settings) *string { return &s.Terminal }, launchers.Terminal, m.Terminal()),
+				Control: core.Dynamic(func(*core.Scope) core.Node {
+					a.rev.Get()
+					return a.launcherSetting(func(s *settings) *string { return &s.Terminal }, launchers.Terminal, m.Terminal())
+				}),
 			}, {
 				ID: "editor", Title: m.Editor(),
 				Keywords: []string{"editor", "IDE", "code", "development", "编辑器", "开发工具", "代码"},
-				Control:  a.launcherSetting(func(s *settings) *string { return &s.Editor }, launchers.Editor, m.Editor()),
+				Control: core.Dynamic(func(*core.Scope) core.Node {
+					a.rev.Get()
+					return a.launcherSetting(func(s *settings) *string { return &s.Editor }, launchers.Editor, m.Editor())
+				}),
 			}},
 		}},
 	}
@@ -208,14 +223,17 @@ func (a *app) settingsCategories(own []ui.SettingsCategory) []ui.SettingsCategor
 		group.Items = append(group.Items, ui.SettingsItem{
 			ID: "git-tool", Title: m.GitTool(),
 			Keywords: []string{"git", "Fork", "client", "repository", "仓库", "客户端"},
-			Control:  a.launcherSetting(func(s *settings) *string { return &s.GitTool }, launchers.Git, m.GitTool()),
+			Control: core.Dynamic(func(*core.Scope) core.Node {
+				a.rev.Get()
+				return a.launcherSetting(func(s *settings) *string { return &s.GitTool }, launchers.Git, m.GitTool())
+			}),
 		})
 	}
 	// The application's own pages, then those of its tasks: the agents
 	// they run, how they are named, how they alert and the tools they open
 	// in.
 	application := []ui.SettingsCategory{general, power}
-	tasks := []ui.SettingsCategory{own[0], a.namingSettings(), alerts, tools}
+	tasks := []ui.SettingsCategory{own[0], a.builtinSettings(), a.namingSettings(), alerts, tools}
 	for i := range application {
 		application[i].Section = m.Application()
 	}

@@ -44,6 +44,8 @@ var (
 // toolIcon is a tool's mark, or a generic one for tools without one.
 func toolIcon(tool agent.Tool) func() *core.SVG {
 	switch tool {
+	case agent.Builtin:
+		return lucide.Terminal
 	case agent.Pi:
 		return piIcon
 	case agent.Codex:

@@ -146,6 +146,7 @@ checkingAgent: "Checking…"
 checkingAgents: "Checking…"
 refreshAgents: "Check again"
 agentNotFound: "Not found on the login shell PATH"
+agentNoModels: "No models added"
 agentDisabled: "Off for new conversations"
 enableAgent: "Enable {tool} for new conversations"
 modelsEnabled:

@@ -31,6 +31,7 @@ var Client = ClientInfo{Name: "agio", Title: "Agio", Version: "1"}
 type Tool string
 
 const (
+	Builtin     Tool = "builtin"
 	Pi          Tool = "pi"
 	Codex       Tool = "codex"
 	Claude      Tool = "claude"
@@ -43,8 +44,8 @@ const (
 	CodeBuddy   Tool = "codebuddy"
 )
 
-// Tools lists the supported CLIs in presentation order.
-var Tools = []Tool{Pi, Codex, Claude, OpenCode, Grok, Antigravity, Kiro, Muse, Fx, CodeBuddy}
+// Tools lists the supported tools in presentation order.
+var Tools = []Tool{Builtin, Pi, Codex, Claude, OpenCode, Grok, Antigravity, Kiro, Muse, Fx, CodeBuddy}
 
 var names = map[Tool]string{
 	Codex: "Codex", Claude: "Claude Code", OpenCode: "OpenCode", Grok: "Grok Build",
@@ -57,6 +58,12 @@ var retired = map[Tool]string{"cursor": "Cursor"}
 
 // Name is the product name shown in the interface.
 func (t Tool) Name() string {
+	if t == Builtin {
+		if Client.Title != "" {
+			return Client.Title
+		}
+		return "Built-in"
+	}
 	if name, ok := names[t]; ok {
 		return name
 	}

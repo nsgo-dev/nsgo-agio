@@ -9,6 +9,7 @@ func TestKeysKeepPiCompatible(t *testing.T) {
 		id   string
 	}{
 		{"anthropic/claude-opus", Pi, "anthropic/claude-opus"},
+		{"builtin:p/m", Builtin, "p/m"},
 		{"codex:gpt-6-luna", Codex, "gpt-6-luna"},
 		{"claude:opus", Claude, "opus"},
 		{"opencode:ollama/qwen3:8b", "opencode", "ollama/qwen3:8b"},

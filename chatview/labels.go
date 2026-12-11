@@ -232,10 +232,10 @@ func tierLabel(m locales.Messages, t agent.Tier) string {
 	return t.Name
 }
 
-// modelGroup heads a model's tool, with the provider for pi, which routes
-// to several, as in "pi · anthropic".
+// modelGroup heads a model's tool, with the provider for tools that route to
+// several, as in "pi · anthropic".
 func modelGroup(m agent.Model) string {
-	if m.Tool == agent.Pi && m.Provider != "" {
+	if (m.Tool == agent.Pi || m.Tool == agent.Builtin) && m.Provider != "" {
 		return m.Tool.Name() + " · " + m.Provider
 	}
 	return m.Tool.Name()
