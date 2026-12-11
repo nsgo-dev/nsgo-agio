@@ -484,11 +484,11 @@ func (a *app) pageModels() []bool {
 
 // providerOff says whether a provider has models and all are off.
 func (a *app) providerOff(id string) bool {
-	i := slices.IndexFunc(a.get().allProviders(), func(p modelProvider) bool { return p.ID == id })
-	if i < 0 {
+	p, ok := a.provider(id)
+	if !ok {
 		return false
 	}
-	on := a.modelsOn(a.get().allProviders()[i])
+	on := a.modelsOn(p)
 	return len(on) > 0 && !slices.Contains(on, true)
 }
 
@@ -571,68 +571,92 @@ func (a *app) providerModels(p modelProvider) ui.SettingsGroup {
 	if fetching {
 		fetch.Text = m.FetchingModels()
 	}
+	now := func() modelProvider { q, _ := a.provider(p.ID); return q }
+	title := chatview.GroupTitle(func() string { q := now(); return m.ProviderModelsCount(len(q.Models), enabledModels(q)) })
 	group := ui.SettingsGroup{
-		ID: "models", Title: m.ProviderModelsCount(len(p.Models), enabledModels(p)),
-		Actions: []core.Node{fetch, ui.Button{Text: m.AddProviderModel(), Icon: lucide.Plus, Variant: ui.ButtonSecondary, TestID: "add-model", OnPress: func() {
+		ID: "models",
+		Actions: []core.Node{title, fetch, ui.Button{Text: m.AddProviderModel(), Icon: lucide.Plus, Variant: ui.ButtonSecondary, TestID: "add-model", OnPress: func() {
 			a.change(func(s *settings) { s.addProviderModel(p.ID) })
 		}}},
 	}
 	if failure := a.fetchFailed[p.ID]; failure != "" {
 		group.Items = append(group.Items, ui.SettingsItem{ID: "fetch-failed", Title: m.FetchModelsFailed(failure)})
 	}
+	// The models are one item whose rows follow the settings, so adding,
+	// removing or turning one on keeps the page, its scroll and its focus.
+	keywords := []string{a.providerName(p)}
 	for _, pm := range p.Models {
-		set := func(fn func(*providerModel)) {
-			a.change(func(s *settings) { s.editProviderModel(p.ID, pm.ID, fn) })
-		}
-		tag := ui.Badge{Text: m.CustomModel()}
-		if pm.Fetched {
-			tag = ui.Badge{Text: m.FetchedModel(), Variant: ui.BadgeAccent}
-		}
-		item := ui.SettingsItem{ID: pm.ID, Leading: tag, Keywords: []string{pm.label(), pm.Model, tag.Text, a.providerName(p)}}
-		placeholder := m.CustomModelNamePlaceholder()
-		if pm.Fetched {
-			placeholder = pm.Model
-		}
-		row := []core.Node{textInput(pm.Name, m.CustomModelName(), placeholder, false, 144, func(v string) { set(func(pm *providerModel) { pm.Name = v }) })}
-		if pm.Fetched {
-			row = append(row, modelID(pm.Model))
-		} else {
-			row = append(row, textInput(pm.Model, m.CustomModelId(), m.ProviderModelPlaceholder(), false, 176, func(v string) { set(func(pm *providerModel) { pm.Model = v }) }))
-		}
-		label := pm.label()
-		if label == "" {
-			label = m.CustomModel()
-		}
-		row = append(row,
-			ui.IconButton{Icon: lucide.Trash, Size: 28, IconSize: 14, Label: m.RemoveProviderModel(label), TestID: "remove-model-" + pm.ID, OnPress: func() {
-				a.change(func(s *settings) { s.removeProviderModel(p.ID, pm.ID) })
-			}},
-			ui.Switch{Label: m.EnableModel(label), TestID: "model-" + pm.ID,
-				Checked: func() bool {
-					for _, q := range a.get().Providers {
-						if q.ID != p.ID {
-							continue
-						}
-						for _, mo := range q.Models {
-							if mo.ID == pm.ID {
-								return !mo.Disabled
-							}
-						}
-					}
-					return false
-				},
-				OnChange: func(on bool) {
-					a.change(func(s *settings) {
-						s.editProviderModel(p.ID, pm.ID, func(pm *providerModel) { pm.Disabled = !on })
-					})
-				}})
-		item.Control = core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, MinWidth: core.Pt(0)}, Children: row}
-		group.Items = append(group.Items, item)
+		keywords = append(keywords, pm.label(), pm.Model)
 	}
-	if len(p.Models) == 0 {
-		group.Items = append(group.Items, ui.SettingsItem{ID: "empty", Title: m.ProviderModelsEmpty()})
+	type rowKey struct {
+		id      string
+		fetched bool
 	}
+	rows := core.Each(func() []providerModel { return now().Models }, func(pm providerModel) rowKey { return rowKey{pm.ID, pm.Fetched} },
+		func(cx *core.Scope, item func() providerModel, _ func() int) core.Node {
+			return a.providerModelRow(cx, p.ID, core.Untracked(cx, item))
+		})
+	empty := core.Show{When: func() bool { return len(now().Models) == 0 }, Then: func(cx *core.Scope) core.Node {
+		return ui.Text(m.ProviderModelsEmpty(), 13, ui.Regular, ui.ColorsOf(cx).Text)
+	}}
+	group.Items = append(group.Items, ui.SettingsItem{ID: "models", Title: m.ProviderModels(), Keywords: keywords,
+		Content: core.View{Style: core.Style{Gap: 20}, Children: []core.Node{empty, rows}}})
 	return group
+}
+
+// providerModelRow is a service's model: its tag, name, id, a button
+// removing it and a switch turning it on.
+func (a *app) providerModelRow(cx *core.Scope, provider string, pm providerModel) core.Node {
+	m := a.msgs()
+	set := func(fn func(*providerModel)) {
+		a.change(func(s *settings) { s.editProviderModel(provider, pm.ID, fn) })
+	}
+	tag := ui.Badge{Text: m.CustomModel()}
+	placeholder := m.CustomModelNamePlaceholder()
+	if pm.Fetched {
+		tag, placeholder = ui.Badge{Text: m.FetchedModel(), Variant: ui.BadgeAccent}, pm.Model
+	}
+	row := []core.Node{textInput(pm.Name, m.CustomModelName(), placeholder, false, 144, func(v string) { set(func(pm *providerModel) { pm.Name = v }) })}
+	if pm.Fetched {
+		row = append(row, modelID(pm.Model))
+	} else {
+		row = append(row, textInput(pm.Model, m.CustomModelId(), m.ProviderModelPlaceholder(), false, 176, func(v string) { set(func(pm *providerModel) { pm.Model = v }) }))
+	}
+	label := pm.label()
+	if label == "" {
+		label = m.CustomModel()
+	}
+	current := func() (providerModel, bool) {
+		q, _ := a.provider(provider)
+		i := slices.IndexFunc(q.Models, func(mo providerModel) bool { return mo.ID == pm.ID })
+		if i < 0 {
+			return providerModel{}, false
+		}
+		return q.Models[i], true
+	}
+	row = append(row,
+		ui.IconButton{Icon: lucide.Trash, Size: 28, IconSize: 14, Label: m.RemoveProviderModel(label), TestID: "remove-model-" + pm.ID, OnPress: func() {
+			a.change(func(s *settings) { s.removeProviderModel(provider, pm.ID) })
+		}},
+		ui.Switch{Label: m.EnableModel(label), TestID: "model-" + pm.ID,
+			Checked:  func() bool { mo, ok := current(); return ok && !mo.Disabled },
+			OnChange: func(on bool) { set(func(pm *providerModel) { pm.Disabled = !on }) }})
+	return core.View{TestID: "settings-" + providerCategory(provider) + "-" + pm.ID,
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
+		Children: []core.Node{
+			core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Direction: core.Row}, Children: []core.Node{tag}},
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, MinWidth: core.Pt(0)}, Children: row},
+		}}
+}
+
+// provider is the provider of an ID as the settings now have it.
+func (a *app) provider(id string) (modelProvider, bool) {
+	providers := a.get().allProviders()
+	i := slices.IndexFunc(providers, func(p modelProvider) bool { return p.ID == id })
+	if i < 0 {
+		return modelProvider{}, false
+	}
+	return providers[i], true
 }
 
 // modelID shows a fetched model's ID, which the service gave and the user

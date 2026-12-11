@@ -206,6 +206,8 @@ func TestAppPagesShowFromTheSidebar(t *testing.T) {
 			Content: func(cx *core.Scope) core.Node { return core.Text{Content: "board content"} }}}}
 	}, nsgotest.Size(900, 640))
 	app.WaitUntil(5*time.Second, func() bool { return len(h.State().Conversations) == 1 && h.State().Ready() })
+	// The view follows the host once the UI loop has refreshed the model.
+	app.WaitFor("id:composer", 5*time.Second)
 	app.Type("id:composer", "hello")
 	app.Press("role:button Send")
 	app.WaitUntil(5*time.Second, func() bool { return hasText(app, "echo: hello") })

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -529,4 +530,50 @@ func TestProviderSwitchTurnsAllItsModelsOnOrOff(t *testing.T) {
 	app.Press("id:provider-models")
 	app.WaitUntil(5*time.Second, func() bool { return len(claude().DisabledModels) == 0 })
 	app.WaitUntil(5*time.Second, func() bool { return !faded("a1") })
+}
+
+// TestEditingModelsKeepsThePage removes and turns off a service's models
+// without building the settings page again, which kept the page scrolled.
+func TestEditingModelsKeepsThePage(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	var models []providerModel
+	for i := range 12 {
+		models = append(models, providerModel{ID: fmt.Sprint("m", i), Model: fmt.Sprint("model-", i), Fetched: true})
+	}
+	st := &store[settings]{s: settings{Language: "zh-Hans", AgentsMigrated: true, Providers: []modelProvider{{ID: "s1", Name: "Service", Models: models}}}}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := chatview.Bind(cx, h)
+		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "zh-Hans" }))
+		return chatview.App{Model: m, Dir: t.TempDir(), Settings: a.settingsCategories, SettingsKey: a.settingsKey,
+			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category}
+	}, nsgotest.Size(minWindowWidth, minWindowHeight))
+	offset := func() float32 {
+		for v := app.Find("id:remove-model-m5").Parent; v != nil; v = v.Parent {
+			if v.Kind == nsgotest.KindScroll {
+				return float32(v.Offset.Y)
+			}
+		}
+		t.Fatal("the models do not scroll")
+		return 0
+	}
+	app.Press("id:open-settings")
+	app.Press("text:Service")
+	app.WaitFor("id:remove-model-m11", 5*time.Second)
+	app.ScrollIntoView("id:remove-model-m8")
+	before := offset()
+	if before <= 0 {
+		t.Fatalf("the page did not scroll: %v", before)
+	}
+	app.Press("id:remove-model-m10")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers[0].Models) == 11 })
+	app.WaitFor("text:模型 · 11/11 已启用", 5*time.Second)
+	app.Press("id:model-m5")
+	app.WaitFor("text:模型 · 10/11 已启用", 5*time.Second)
+	if got := offset(); got != before {
+		t.Fatalf("the page moved from %v to %v", before, got)
+	}
+	if app.Exists("id:remove-model-m10") {
+		t.Fatal("the removed model's row stays")
+	}
 }

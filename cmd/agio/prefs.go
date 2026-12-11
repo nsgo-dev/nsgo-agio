@@ -107,17 +107,15 @@ func (a *app) settingsKey() string {
 	var b strings.Builder
 	fmt.Fprint(&b, len(providers), a.namer.lastFailure(), a.cx.Dark(), ";")
 	for _, p := range providers {
-		fmt.Fprint(&b, p.ID, p.Agent, len(p.Models), enabledModels(p), a.fetching[p.ID], a.fetchFailed[p.ID], ";")
-		for _, m := range p.Models {
-			fmt.Fprint(&b, m.Fetched, ",")
-		}
+		// Not its models: their rows follow them in place.
+		fmt.Fprint(&b, p.ID, p.Agent, a.fetching[p.ID], a.fetchFailed[p.ID], ";")
 	}
 	for _, p := range s.Pi {
 		fmt.Fprint(&b, "pi", p.ID, len(p.Models), ";")
 	}
 	if a.model != nil {
 		for _, t := range a.model.State().Tools {
-			fmt.Fprint(&b, t.Tool, t.Path, len(t.DisabledModels), ";")
+			fmt.Fprint(&b, t.Tool, t.Path, ";")
 		}
 	}
 	return b.String()
