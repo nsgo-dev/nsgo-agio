@@ -326,19 +326,7 @@ func (a *app) providerName(p modelProvider) string {
 	return a.msgs().ProviderUnnamed()
 }
 
-// providerMark is a provider's mark, in grey while its models are all off.
 func (a *app) providerMark(cx *core.Scope, p modelProvider) func() *core.SVG {
-	if p.ID != "" && a.providerOff(p) {
-		switch {
-		case p.Agent != "":
-			return chatview.ToolIconOff(p.Agent)
-		case p.Kind == deepseekKind:
-			return chatview.DeepSeekIconOff()
-		case p.Kind == everyAPIKind:
-			return chatview.EveryAPIIconOff()
-		}
-		return chatview.ServiceIconOff()
-	}
 	switch {
 	case p.Agent != "":
 		return chatview.ToolIcon(cx, p.Agent)
@@ -392,6 +380,7 @@ func (a *app) providerCategories() []ui.SettingsCategory {
 	for _, p := range providers {
 		c := ui.SettingsCategory{
 			ID: providerCategory(p.ID), Title: a.providerName(p), Section: section, Icon: a.providerMark(a.cx, p),
+			Dimmed: func() bool { return a.providerOff(p.ID) },
 		}
 		switch {
 		case p.Agent == agent.Builtin:
@@ -494,8 +483,12 @@ func (a *app) pageModels() []bool {
 }
 
 // providerOff says whether a provider has models and all are off.
-func (a *app) providerOff(p modelProvider) bool {
-	on := a.modelsOn(p)
+func (a *app) providerOff(id string) bool {
+	i := slices.IndexFunc(a.get().allProviders(), func(p modelProvider) bool { return p.ID == id })
+	if i < 0 {
+		return false
+	}
+	on := a.modelsOn(a.get().allProviders()[i])
 	return len(on) > 0 && !slices.Contains(on, true)
 }
 

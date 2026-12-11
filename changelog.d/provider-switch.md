@@ -1,6 +1,6 @@
 ### Added
 
-- Each provider's page turns all of its models on or off at once, and a provider whose models are all off shows its mark in grey. (#23 by @houko)
+- Each provider's page turns all of its models on or off at once, and a provider whose models are all off is dimmed in the settings sidebar. (#23 by @houko)
 
 ### Fixed
 
