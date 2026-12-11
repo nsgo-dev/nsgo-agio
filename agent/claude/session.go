@@ -94,6 +94,10 @@ type streamState struct {
 	model  string
 	// retrying is set while a failed API request is being retried.
 	retrying bool
+	// called is when the API call in progress began; input, output and generating add up what the run's calls reported so far, which its result settles.
+	called        time.Time
+	input, output int64
+	generating    time.Duration
 }
 
 func (s *session) args() []string {
@@ -368,9 +372,11 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			Type    string `json:"type"`
 			Index   int    `json:"index"`
 			Message struct {
-				ID string `json:"id"`
+				ID    string          `json:"id"`
+				Usage json.RawMessage `json:"usage"`
 			} `json:"message"`
-			ContentBlock block `json:"content_block"`
+			Usage        json.RawMessage `json:"usage"`
+			ContentBlock block           `json:"content_block"`
 			Delta        struct {
 				Type     string `json:"type"`
 				Text     string `json:"text"`
@@ -384,12 +390,28 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		switch e.Type {
 		case "message_start":
 			st.message = e.Message.ID
+			st.called = time.Now()
+			if in, _ := runTokens(e.Message.Usage); in > 0 {
+				st.input += in
+				emit(agent.Event{Type: agent.Usage, Input: in})
+			}
 			s.mu.Lock()
 			s.waiting = false
 			s.mu.Unlock()
 			if st.retrying {
 				st.retrying = false
 				emit(agent.Event{Type: agent.Error})
+			}
+		case "message_delta":
+			// A call's output is reported as it ends, so the turn shows it live instead of after the run.
+			if _, out := runTokens(e.Usage); out > 0 {
+				var took time.Duration
+				if !st.called.IsZero() {
+					took = time.Since(st.called)
+				}
+				st.output += out
+				st.generating += took
+				emit(agent.Event{Type: agent.Usage, Output: out, Generating: took})
 			}
 		case "content_block_start":
 			if e.ContentBlock.Type == "tool_use" {
@@ -469,9 +491,18 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			}
 			window = max(window, u.ContextWindow)
 		}
+		// The result's totals are authoritative; the turn already has what each call reported.
 		in, out := runTokens(r.Usage)
-		if window > 0 || in > 0 || out > 0 {
-			emit(agent.Event{Type: agent.Usage, Window: window, Input: in, Output: out, Generating: time.Duration(r.DurationAPIMs) * time.Millisecond})
+		var generating time.Duration
+		if r.DurationAPIMs > 0 {
+			generating = time.Duration(r.DurationAPIMs)*time.Millisecond - st.generating
+		}
+		if in > 0 || out > 0 {
+			in, out = in-st.input, out-st.output
+		}
+		st.input, st.output, st.generating = 0, 0, 0
+		if window > 0 || in != 0 || out != 0 || generating != 0 {
+			emit(agent.Event{Type: agent.Usage, Window: window, Input: in, Output: out, Generating: generating})
 		}
 		if waiting {
 			return

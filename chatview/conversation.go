@@ -256,9 +256,9 @@ func (v Conversation) turn(cx *core.Scope, state *chat.ConversationState, id str
 					return row(8, ui.Icon(lucide.CircleAlert, 14, colors.Danger), wrapped(t.Err, 13, colors.Danger))
 				case t.Status == transcript.Cancelled && !t.Started.IsZero():
 					return ui.Text(msgs.StoppedAfter(duration(msgs, t.Ended.Sub(t.Started))), 13, ui.Regular, colors.Muted)
-				case t.Status == transcript.Completed:
-					// What the turn's model calls read and wrote, and how fast.
-					if stats := turnStats(msgs, t); len(stats) > 0 {
+				case t.Status == transcript.Completed || t.Status == transcript.Running:
+					// What the turn's model calls read and wrote, and how fast, live while it runs.
+					if stats := turnStats(msgs, t, m.now()); len(stats) > 0 {
 						return ui.Text(strings.Join(stats, " · "), 11.5, ui.Regular, colors.Muted)
 					}
 				}

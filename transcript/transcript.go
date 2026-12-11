@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/oneo-me/nsgo-agio/agent"
 )
@@ -58,6 +59,8 @@ type Turn struct {
 	Input      int64         `json:"input,omitempty"`
 	Output     int64         `json:"output,omitempty"`
 	Generating time.Duration `json:"generating,omitempty"`
+	// Stream is what the model call in progress has written so far, until the agent reports it.
+	Stream Stream `json:"stream,omitzero"`
 	// Replacing is set while the prompt waits for the agent to start it
 	// after interrupting a run; events until then belong to that run.
 	Replacing bool `json:"-"`
@@ -107,6 +110,7 @@ func (t *Turn) Finish(status Status, now time.Time) {
 	if t.Ended.IsZero() {
 		t.Ended = now
 	}
+	t.endStream()
 }
 
 // Worked is how long a settled turn ran, or zero when unknown.
@@ -123,6 +127,7 @@ func (t *Turn) Apply(e agent.Event) {
 	case agent.TextDelta:
 		s := t.Segment(e.Segment, Text)
 		s.Text += e.Text
+		t.stream(e)
 	case agent.TextDone:
 		s := t.Segment(e.Segment, Text)
 		s.Text = e.Text
@@ -130,6 +135,7 @@ func (t *Turn) Apply(e agent.Event) {
 	case agent.ThinkingDelta:
 		s := t.Segment(e.Segment, Thinking)
 		s.Text += e.Text
+		t.stream(e)
 	case agent.ThinkingDone:
 		s := t.Segment(e.Segment, Thinking)
 		s.Text = e.Text
@@ -164,8 +170,37 @@ func (t *Turn) Apply(e agent.Event) {
 		t.Input += e.Input
 		t.Output += e.Output
 		t.Generating += e.Generating
+		if e.Output != 0 {
+			t.endStream()
+		}
 	}
 }
+
+// Stream counts a model call's streamed text, ASCII bytes and other characters apart, from when it began; it clears when the agent reports the call's output and when the turn settles.
+type Stream struct {
+	Bytes int64     `json:"bytes,omitempty"`
+	Runes int64     `json:"runes,omitempty"`
+	Since time.Time `json:"since,omitzero"`
+}
+
+// Tokens estimates the stream's tokens: about four ASCII bytes to a token, and a token for each other character, as in Chinese.
+func (s Stream) Tokens() int64 { return s.Runes + s.Bytes/4 }
+
+// stream adds a delta's text to what the model call in progress has written.
+func (t *Turn) stream(e agent.Event) {
+	if t.Stream.Since.IsZero() {
+		t.Stream.Since = e.Time
+	}
+	for _, r := range e.Text {
+		if r < utf8.RuneSelf {
+			t.Stream.Bytes++
+		} else {
+			t.Stream.Runes++
+		}
+	}
+}
+
+func (t *Turn) endStream() { t.Stream = Stream{} }
 
 // FromHistory rebuilds settled turns from a saved conversation.
 func FromHistory(events []agent.Event) []*Turn {

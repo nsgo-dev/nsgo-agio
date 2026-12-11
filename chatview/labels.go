@@ -243,19 +243,26 @@ func modelGroup(m agent.Model) string {
 	return m.Tool.Name()
 }
 
-// turnStats are a turn's tokens, read and written, and how fast its model wrote, over the time its calls took or else the turn's; none while the agent reports none.
-func turnStats(m locales.Messages, t *transcript.Turn) []string {
-	total := t.Input + t.Output
+// turnStats are a turn's tokens, read and written, and how fast its model writes: while a call streams, that call's pace from the estimate of what it wrote; otherwise over the time its calls took, or once settled the turn's. None while the agent reports and streams none.
+func turnStats(m locales.Messages, t *transcript.Turn, now time.Time) []string {
+	total := t.Input + t.Output + t.Stream.Tokens()
 	if total <= 0 {
 		return nil
 	}
 	stats := []string{m.TurnTokens(formatTokens(total))}
-	took := t.Generating
-	if took <= 0 && !t.Started.IsZero() && t.Ended.After(t.Started) {
-		took = t.Ended.Sub(t.Started)
+	var speed float64
+	switch {
+	case t.Status == transcript.Running && !t.Stream.Since.IsZero():
+		// Under half a second is too little text to tell a pace.
+		if took := now.Sub(t.Stream.Since); took >= time.Second/2 {
+			speed = float64(t.Stream.Tokens()) / took.Seconds()
+		}
+	case t.Generating > 0:
+		speed = float64(t.Output) / t.Generating.Seconds()
+	case t.Status != transcript.Running && !t.Started.IsZero() && t.Ended.After(t.Started):
+		speed = float64(t.Output) / t.Ended.Sub(t.Started).Seconds()
 	}
-	if t.Output > 0 && took > 0 {
-		speed := float64(t.Output) / took.Seconds()
+	if speed > 0 {
 		format := "%.0f"
 		if speed < 10 {
 			format = "%.1f"
