@@ -200,8 +200,7 @@ type windowKeeper struct {
 	width *core.Signal[core.Points]
 }
 
-// keepWindow puts the window back as it was, the frame being
-// nsgo.WindowFrame's, and follows it and the sidebar from then on.
+// keepWindow puts the window back in full screen if it was left so, the frame being nsgo.WindowFrame's, and follows it and the sidebar from then on.
 func keepWindow(cx *core.Scope, st *store[state]) *windowKeeper {
 	s := st.get()
 	width := core.Points(s.SidebarWidth)
@@ -209,11 +208,9 @@ func keepWindow(cx *core.Scope, st *store[state]) *windowKeeper {
 		width = 220
 	}
 	k := &windowKeeper{st: st, open: core.NewSignal(cx, !s.SidebarHidden), width: core.NewSignal(cx, width)}
-	switch {
-	case s.Window.FullScreen:
+	// nsgo.WindowMaximized opens it maximized otherwise.
+	if s.Window.FullScreen {
 		desktop.ToggleFullScreen(cx)
-	case s.Window.Maximized:
-		desktop.ToggleMaximize(cx)
 	}
 	cx.Effect(func() {
 		shown := shownWindow{desktop.Frame(cx), desktop.Maximized(cx), desktop.FullScreen(cx), k.open.Get(), k.width.Get()}
