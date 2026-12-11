@@ -304,7 +304,10 @@ type Event struct {
 	Aborted bool
 	Tokens  int64
 	Window  int64
-	Time    time.Time
+	// Input and Output are the tokens the model calls a Usage event reports read, cached input included, and wrote, and Generating how long they took; they add up over a turn.
+	Input, Output int64
+	Generating    time.Duration
+	Time          time.Time
 }
 
 // LookPath finds an executable on env's PATH, honoring PATHEXT on Windows.

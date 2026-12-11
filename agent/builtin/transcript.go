@@ -332,7 +332,11 @@ type journalEntry struct {
 	Aborted bool            `json:"aborted,omitempty"`
 	Tokens  int64           `json:"tokens,omitempty"`
 	Window  int64           `json:"window,omitempty"`
-	Time    time.Time       `json:"time,omitzero"`
+	// Input, Output and Generating are a model call's tokens and time.
+	Input      int64         `json:"input,omitempty"`
+	Output     int64         `json:"output,omitempty"`
+	Generating time.Duration `json:"generating,omitempty"`
+	Time       time.Time     `json:"time,omitzero"`
 }
 
 func (s *session) recordJournal(ev agent.Event) {
@@ -342,7 +346,7 @@ func (s *session) recordJournal(ev agent.Event) {
 	raw, err := json.Marshal(journalEntry{
 		Type: ev.Type, Segment: ev.Segment, Text: ev.Text, Tool: ev.Tool,
 		Preview: ev.Preview, Failed: ev.Failed, Aborted: ev.Aborted,
-		Tokens: ev.Tokens, Window: ev.Window, Time: ev.Time,
+		Tokens: ev.Tokens, Window: ev.Window, Input: ev.Input, Output: ev.Output, Generating: ev.Generating, Time: ev.Time,
 	})
 	if err != nil {
 		return
@@ -372,7 +376,7 @@ func readJournal(path string) ([]agent.Event, error) {
 				events = append(events, agent.Event{
 					Type: e.Type, Segment: e.Segment, Text: e.Text, Tool: e.Tool,
 					Preview: e.Preview, Failed: e.Failed, Aborted: e.Aborted,
-					Tokens: e.Tokens, Window: e.Window, Time: e.Time,
+					Tokens: e.Tokens, Window: e.Window, Input: e.Input, Output: e.Output, Generating: e.Generating, Time: e.Time,
 				})
 			}
 		}

@@ -409,3 +409,13 @@ func TestRunsLastUntilBackgroundTasksEnd(t *testing.T) {
 	}
 	r.settled(t, 3)
 }
+
+func TestRunTokensCountCachedInput(t *testing.T) {
+	in, out := runTokens([]byte(`{"input_tokens":12,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200,"output_tokens":80}`))
+	if in != 1212 || out != 80 {
+		t.Fatalf("run read %d and wrote %d", in, out)
+	}
+	if in, out := runTokens(nil); in != 0 || out != 0 {
+		t.Fatal("a result without usage reported tokens")
+	}
+}

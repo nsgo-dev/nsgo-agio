@@ -248,6 +248,21 @@ func usageTokens(raw json.RawMessage) int64 {
 	return call.InputTokens + call.CacheReadInputTokens + call.CacheCreationInputTokens + call.OutputTokens
 }
 
+// runTokens are the tokens a run's result reports its model calls read,
+// cached input included, and wrote.
+func runTokens(raw json.RawMessage) (in, out int64) {
+	var u struct {
+		InputTokens              int64 `json:"input_tokens"`
+		CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+		CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+		OutputTokens             int64 `json:"output_tokens"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &u) != nil {
+		return 0, 0
+	}
+	return u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens, u.OutputTokens
+}
+
 // resultText joins a tool result's text content, a string or blocks.
 func resultText(raw json.RawMessage) string {
 	var text string

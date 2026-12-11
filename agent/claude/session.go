@@ -299,7 +299,10 @@ type record struct {
 	Message         *apiMessage     `json:"message"`
 	IsError         bool            `json:"is_error"`
 	Result          string          `json:"result"`
-	ModelUsage      map[string]struct {
+	// Usage and DurationAPIMs are a result's: the run's tokens and the time its model calls took.
+	Usage         json.RawMessage `json:"usage"`
+	DurationAPIMs int64           `json:"duration_api_ms"`
+	ModelUsage    map[string]struct {
 		ContextWindow  int64  `json:"contextWindow"`
 		CanonicalModel string `json:"canonicalModel"`
 	} `json:"modelUsage"`
@@ -466,8 +469,9 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			}
 			window = max(window, u.ContextWindow)
 		}
-		if window > 0 {
-			emit(agent.Event{Type: agent.Usage, Window: window})
+		in, out := runTokens(r.Usage)
+		if window > 0 || in > 0 || out > 0 {
+			emit(agent.Event{Type: agent.Usage, Window: window, Input: in, Output: out, Generating: time.Duration(r.DurationAPIMs) * time.Millisecond})
 		}
 		if waiting {
 			return

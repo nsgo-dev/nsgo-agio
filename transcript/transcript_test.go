@@ -105,3 +105,22 @@ func TestDiffStreamsAppendedTextAndRebuildsTheSender(t *testing.T) {
 }
 
 const readyMarker = "AGIO_READY"
+
+func TestTurnsAddUpTheirTokens(t *testing.T) {
+	turn := New("t", "go", nil, time.Unix(0, 0))
+	turn.Apply(agent.Event{Type: agent.Usage, Input: 100, Output: 10, Generating: time.Second})
+	turn.Apply(agent.Event{Type: agent.Usage, Tokens: 500})
+	turn.Apply(agent.Event{Type: agent.Usage, Input: 200, Output: 30, Generating: 2 * time.Second})
+	if turn.Input != 300 || turn.Output != 40 || turn.Generating != 3*time.Second {
+		t.Fatalf("turn adds up to %d in, %d out, %v", turn.Input, turn.Output, turn.Generating)
+	}
+	old := Clone([]*Turn{turn})
+	turn.Apply(agent.Event{Type: agent.Usage, Output: 5})
+	p, ok := Diff(old, []*Turn{turn})
+	if !ok {
+		t.Fatal("new tokens made no patch")
+	}
+	if got := Apply(old, p)[0]; got.Input != 300 || got.Output != 45 || got.Generating != 3*time.Second {
+		t.Fatalf("the patch carries %d in, %d out, %v", got.Input, got.Output, got.Generating)
+	}
+}

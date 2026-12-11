@@ -229,7 +229,9 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 			}
 		}
 
+		called := time.Now()
 		resp, ok := s.callModel(ctx, mc, st.Effort, tools)
+		generating := time.Since(called)
 		if ctx.Err() != nil {
 			aborted = true
 			return
@@ -255,7 +257,10 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 			if resp.Usage.PromptTokens > 0 {
 				s.meta.LastContextTokens = resp.Usage.PromptTokens
 			}
-			s.emitUsage(s.meta.LastContextTokens, mc.ContextWindow)
+			ev := agent.Event{Type: agent.Usage, Tokens: s.meta.LastContextTokens, Window: mc.ContextWindow,
+				Input: resp.Usage.PromptTokens, Output: resp.Usage.CompletionTokens, Generating: generating, Time: time.Now()}
+			s.recordJournal(ev)
+			s.emit.Emit(ev)
 		}
 
 		// Handle occasional empty replies (no text and no tool calls).

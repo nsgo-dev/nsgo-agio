@@ -554,6 +554,10 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 		if e.Window > 0 {
 			c.contextWindow = e.Window
 		}
+		// Tokens add to the turn, not to one waiting for an aborted run to end.
+		if t != nil && !t.Replacing {
+			t.Apply(e)
+		}
 	case agent.Title:
 		if e.Text != "" {
 			c.title = e.Text

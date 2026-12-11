@@ -54,6 +54,10 @@ type Turn struct {
 	Started  time.Time  `json:"started,omitzero"`
 	Ended    time.Time  `json:"ended,omitzero"`
 	Err      string     `json:"err,omitempty"`
+	// Input and Output are the tokens its model calls read and wrote, and Generating how long they took, as far as the agent reports them.
+	Input      int64         `json:"input,omitempty"`
+	Output     int64         `json:"output,omitempty"`
+	Generating time.Duration `json:"generating,omitempty"`
 	// Replacing is set while the prompt waits for the agent to start it
 	// after interrupting a run; events until then belong to that run.
 	Replacing bool `json:"-"`
@@ -156,6 +160,10 @@ func (t *Turn) Apply(e agent.Event) {
 		t.Err = agent.FirstLine(e.Text)
 	case agent.Cancelled:
 		t.Status = Cancelled
+	case agent.Usage:
+		t.Input += e.Input
+		t.Output += e.Output
+		t.Generating += e.Generating
 	}
 }
 
