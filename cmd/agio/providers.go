@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -56,7 +57,8 @@ type modelReference struct {
 
 const (
 	deepseekKind = "deepseek"
-	everyapiKind = "everyapi"
+	// everyAPIKind is the EveryAPI gateway, reached as the everyapi CLI signed in to it, which also lends its key when none is written.
+	everyAPIKind = "everyapi"
 )
 
 // serviceKind is a kind of service at a URL of its own, starting with
@@ -70,7 +72,7 @@ type serviceKind struct {
 // before any OpenAI-compatible one.
 var serviceKinds = []serviceKind{
 	{kind: deepseekKind, name: "DeepSeek", baseURL: "https://api.deepseek.com", models: []string{"deepseek-chat", "deepseek-reasoner"}},
-	{kind: everyapiKind, name: "EveryAPI", baseURL: "https://api.everyapi.ai/v1", models: []string{"gpt-image-2"}},
+	{kind: everyAPIKind, name: "EveryAPI", baseURL: "https://api.everyapi.ai/v1", models: []string{"gpt-image-2"}},
 }
 
 func kindOf(kind string) (serviceKind, bool) {
@@ -91,6 +93,22 @@ func (p modelProvider) url() string {
 		return u
 	}
 	return naming.DefaultBaseURL
+}
+
+// endpoint is the base URL and API key requests use. EveryAPI's are those
+// of the gateway the everyapi CLI signed in to and the relay key it keeps,
+// read from disk, so call it off the UI thread.
+func (p modelProvider) endpoint() (baseURL, apiKey string) {
+	baseURL, apiKey = p.url(), strings.TrimSpace(p.APIKey)
+	if p.Kind == everyAPIKind {
+		home, _ := os.UserHomeDir()
+		cliBase, cliKey := quota.Source{Home: home, Env: os.Environ()}.EveryAPIRelay()
+		baseURL = cliBase
+		if apiKey == "" {
+			apiKey = cliKey
+		}
+	}
+	return baseURL, apiKey
 }
 
 // label is what the model shows as.
@@ -314,8 +332,8 @@ func (a *app) providerMark(cx *core.Scope, p modelProvider) func() *core.SVG {
 		return chatview.ToolIcon(cx, p.Agent)
 	case p.Kind == deepseekKind:
 		return chatview.DeepSeekIcon()
-	case p.Kind == everyapiKind:
-		return lucide.Image
+	case p.Kind == everyAPIKind:
+		return chatview.EveryAPIIcon()
 	}
 	return lucide.Cloud
 }
@@ -439,7 +457,7 @@ func (a *app) providerGroups(p modelProvider) []ui.SettingsGroup {
 	field := func(id, label, initial, placeholder string, secret bool, set func(*modelProvider, string)) ui.SettingsItem {
 		return ui.SettingsItem{
 			ID: id, Title: label,
-			Keywords: []string{a.providerName(p), "OpenAI", "provider", "提供商"},
+			Keywords: []string{a.providerName(p), "OpenAI", "EveryAPI", "provider", "提供商"},
 			Control: textInput(initial, label, placeholder, secret, 256, func(value string) {
 				edit(func(p *modelProvider) { set(p, value) })
 			}),
@@ -452,8 +470,12 @@ func (a *app) providerGroups(p modelProvider) []ui.SettingsGroup {
 		connection.Items = append(connection.Items,
 			field("url", m.ProviderBaseUrl(), p.BaseURL, naming.DefaultBaseURL, false, func(p *modelProvider, v string) { p.BaseURL = v }))
 	}
+	keyPlaceholder := "sk-…"
+	if p.Kind == everyAPIKind {
+		keyPlaceholder = m.ProviderApiKeyEveryapi()
+	}
 	connection.Items = append(connection.Items,
-		field("key", m.ProviderApiKey(), p.APIKey, "sk-…", true, func(p *modelProvider, v string) { p.APIKey = v }))
+		field("key", m.ProviderApiKey(), p.APIKey, keyPlaceholder, true, func(p *modelProvider, v string) { p.APIKey = v }))
 	return []ui.SettingsGroup{connection, a.providerModels(p)}
 }
 
@@ -575,7 +597,8 @@ func (a *app) fetchModels(id string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		models, err := naming.Provider{BaseURL: p.url(), APIKey: p.APIKey}.Models(ctx)
+		baseURL, apiKey := p.endpoint()
+		models, err := naming.Provider{BaseURL: baseURL, APIKey: apiKey}.Models(ctx)
 		a.cx.Post(func() {
 			delete(a.fetching, id)
 			if err != nil {

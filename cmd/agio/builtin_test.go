@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -180,4 +182,30 @@ func TestBuiltinModelConfigsIgnoresOtherServices(t *testing.T) {
 		got[1].BaseURL != "https://local.example/v1" || got[1].Provider != "" {
 		t.Fatalf("unexpected second config: %+v", got[1])
 	}
+}
+
+func TestEveryAPIServicesUseTheCLISignIn(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	every := modelProvider{ID: "e", Kind: everyAPIKind, Name: "EveryAPI"}
+	other := modelProvider{ID: "o", Name: "OpenAI"}
+	check := func(p modelProvider, wantURL, wantKey string) {
+		t.Helper()
+		if url, key := p.endpoint(); url != wantURL || key != wantKey {
+			t.Fatalf("%s: %q, %q, want %q, %q", p.Name, url, key, wantURL, wantKey)
+		}
+	}
+	check(every, "https://api.everyapi.ai/v1", "")
+	check(other, "https://api.openai.com/v1", "")
+	creds := filepath.Join(home, ".config", "everyapi", "credentials.json")
+	os.MkdirAll(filepath.Dir(creds), 0o700)
+	if err := os.WriteFile(creds, []byte(`{"api_base":"https://api-cn.everyapi.ai","relay_key":"sk-everyapi-relay"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(every, "https://api-cn.everyapi.ai/v1", "sk-everyapi-relay")
+	check(other, "https://api.openai.com/v1", "")
+	// A key written wins over the CLI's.
+	every.APIKey = " sk-own "
+	check(every, "https://api-cn.everyapi.ai/v1", "sk-own")
 }

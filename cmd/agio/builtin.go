@@ -23,12 +23,13 @@ func (s settings) builtinModelConfigs() []builtin.ModelConfig {
 			if modelName == "" {
 				continue
 			}
+			baseURL, apiKey := p.endpoint()
 			out = append(out, builtin.ModelConfig{
 				ID:       p.ID + "/" + pm.ID,
 				Name:     pm.label(),
 				Provider: provider,
-				BaseURL:  p.url(),
-				APIKey:   p.APIKey,
+				BaseURL:  baseURL,
+				APIKey:   apiKey,
 				Model:    modelName,
 				Images:   true,
 			})
