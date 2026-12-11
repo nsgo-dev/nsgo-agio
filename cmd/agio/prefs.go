@@ -275,7 +275,10 @@ func (a *app) sectionActions(cx *core.Scope, section string) core.Node {
 func (a *app) headerActions(*core.Scope) core.Node {
 	return core.Show{
 		When: func() bool { _, ok := a.providerPage(); return ok },
-		Then: func(*core.Scope) core.Node { return a.removeProviderButton() },
+		Then: func(*core.Scope) core.Node {
+			return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
+				Children: []core.Node{a.providerModelsSwitch(), a.removeProviderButton()}}
+		},
 	}
 }
 

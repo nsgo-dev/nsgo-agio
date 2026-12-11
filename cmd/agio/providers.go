@@ -326,7 +326,19 @@ func (a *app) providerName(p modelProvider) string {
 	return a.msgs().ProviderUnnamed()
 }
 
+// providerMark is a provider's mark, in grey while its models are all off.
 func (a *app) providerMark(cx *core.Scope, p modelProvider) func() *core.SVG {
+	if p.ID != "" && a.providerOff(p) {
+		switch {
+		case p.Agent != "":
+			return chatview.ToolIconOff(p.Agent)
+		case p.Kind == deepseekKind:
+			return chatview.DeepSeekIconOff()
+		case p.Kind == everyAPIKind:
+			return chatview.EveryAPIIconOff()
+		}
+		return chatview.ServiceIconOff()
+	}
 	switch {
 	case p.Agent != "":
 		return chatview.ToolIcon(cx, p.Agent)
@@ -431,6 +443,82 @@ func (a *app) addProviderButton(cx *core.Scope) core.Node {
 		Label:    label,
 		Children: items,
 	}
+}
+
+// providerModelsSwitch turns every model of the provider shown on or off
+// at once, and is on while any is: a service's or the built-in agent's in
+// the settings, an agent's in the host.
+func (a *app) providerModelsSwitch() core.Node {
+	anyOn := func() bool { return slices.Contains(a.pageModels(), true) }
+	return ui.Switch{TestID: "provider-models",
+		LabelFunc: func() string { p, _ := a.providerPage(); return a.msgs().EnableProviderModels(a.providerName(p)) },
+		Disabled:  func() bool { return len(a.pageModels()) == 0 },
+		Checked:   anyOn,
+		OnChange: func(on bool) {
+			p, ok := a.providerPage()
+			if !ok {
+				return
+			}
+			if p.Agent == "" || p.Agent == agent.Builtin {
+				a.change(func(s *settings) {
+					s.editProvider(p.ID, func(p *modelProvider) {
+						for i := range p.Models {
+							p.Models[i].Disabled = !on
+						}
+					})
+				})
+				return
+			}
+			if a.model == nil {
+				return
+			}
+			var keys []string
+			for _, t := range a.model.State().Tools {
+				if t.Tool == p.Agent {
+					for _, mo := range t.Catalog.Models {
+						keys = append(keys, mo.Key())
+					}
+				}
+			}
+			a.model.Do(func(b agio.Backend) error { return b.EnableModels(keys, on) }, nil)
+		}}
+}
+
+// pageModels says of each model of the provider shown whether it is on.
+func (a *app) pageModels() []bool {
+	p, ok := a.providerPage()
+	if !ok {
+		return nil
+	}
+	return a.modelsOn(p)
+}
+
+// providerOff says whether a provider has models and all are off.
+func (a *app) providerOff(p modelProvider) bool {
+	on := a.modelsOn(p)
+	return len(on) > 0 && !slices.Contains(on, true)
+}
+
+// modelsOn says of each model of a provider whether it is on.
+func (a *app) modelsOn(p modelProvider) []bool {
+	var on []bool
+	if p.Agent == "" || p.Agent == agent.Builtin {
+		for _, m := range p.Models {
+			on = append(on, !m.Disabled)
+		}
+		return on
+	}
+	if a.model == nil {
+		return nil
+	}
+	for _, t := range a.model.State().Tools {
+		if t.Tool == p.Agent {
+			for _, mo := range t.Catalog.Models {
+				on = append(on, !slices.Contains(t.DisabledModels, mo.ID))
+			}
+		}
+	}
+	return on
 }
 
 // removeProviderButton ends a provider's page's title, removing the one

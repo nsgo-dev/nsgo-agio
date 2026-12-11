@@ -48,15 +48,16 @@ func For(cx *core.Scope) Messages {
 // its method, for code that calls the messages by name, such as a
 // binding that declares them to another language.
 var Parameters = map[string][]string{
-	"TaskSoundPreview":    {"sound"},
-	"AutomaticLauncher":   {"app"},
-	"LauncherMissing":     {"app"},
-	"OpenIn":              {"app"},
-	"RemoveProviderModel": {"model"},
-	"EnableModel":         {"model"},
-	"FetchModelsFailed":   {"reason"},
-	"ProviderModelsCount": {"count", "enabled"},
-	"NamingFailed":        {"reason"},
+	"TaskSoundPreview":     {"sound"},
+	"AutomaticLauncher":    {"app"},
+	"LauncherMissing":      {"app"},
+	"OpenIn":               {"app"},
+	"RemoveProviderModel":  {"model"},
+	"EnableModel":          {"model"},
+	"EnableProviderModels": {"provider"},
+	"FetchModelsFailed":    {"reason"},
+	"ProviderModelsCount":  {"count", "enabled"},
+	"NamingFailed":         {"reason"},
 }
 
 // Translation is a language's messages another package supplies:
@@ -64,16 +65,17 @@ var Parameters = map[string][]string{
 // of the others; a key or a field left out leaves the message to the
 // catalog.
 type Translation struct {
-	Texts               map[string]string
-	TaskSoundPreview    func(sound string) string
-	AutomaticLauncher   func(app string) string
-	LauncherMissing     func(app string) string
-	OpenIn              func(app string) string
-	RemoveProviderModel func(model string) string
-	EnableModel         func(model string) string
-	FetchModelsFailed   func(reason string) string
-	ProviderModelsCount func(count int, enabled int) string
-	NamingFailed        func(reason string) string
+	Texts                map[string]string
+	TaskSoundPreview     func(sound string) string
+	AutomaticLauncher    func(app string) string
+	LauncherMissing      func(app string) string
+	OpenIn               func(app string) string
+	RemoveProviderModel  func(model string) string
+	EnableModel          func(model string) string
+	EnableProviderModels func(provider string) string
+	FetchModelsFailed    func(reason string) string
+	ProviderModelsCount  func(count int, enabled int) string
+	NamingFailed         func(reason string) string
 }
 
 var supplyMu sync.Mutex
@@ -445,6 +447,9 @@ func Supply(lang string, t Translation) {
 	}
 	if t.EnableModel != nil {
 		s.EnableModel = t.EnableModel
+	}
+	if t.EnableProviderModels != nil {
+		s.EnableProviderModels = t.EnableProviderModels
 	}
 	if t.FetchModelsFailed != nil {
 		s.FetchModelsFailed = t.FetchModelsFailed
@@ -1184,6 +1189,33 @@ func (msgs Messages) EnableModel(model string) string {
 			return "Enable " + msgs.arg(model)
 		case "zh-Hans":
 			return "启用" + model
+		}
+	}
+}
+
+// EnableProviderModels says "Enable all models of {provider}"
+// in the language the app shows under cx.
+func EnableProviderModels(cx *core.Scope, provider string) string {
+	return For(cx).EnableProviderModels(provider)
+}
+
+// EnableProviderModels is the package's EnableProviderModels in the language of msgs.
+func (msgs Messages) EnableProviderModels(provider string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.EnableProviderModels(provider))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if s != nil {
+			if f := (*s)[lang].EnableProviderModels; f != nil {
+				return f(provider)
+			}
+		}
+		switch lang {
+		case "", "en":
+			return "Enable all models of " + msgs.arg(provider)
+		case "zh-Hans":
+			return "启用" + provider + "的全部模型"
 		}
 	}
 }
