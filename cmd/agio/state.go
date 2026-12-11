@@ -22,6 +22,9 @@ type state struct {
 	// Projects are the folders tasks worked in, the one last used first,
 	// where New task starts.
 	Projects []string `yaml:"projects,omitempty"`
+	// LastModel is the model key (agent.Key) last chosen or sent with,
+	// which New task starts on while it is offered.
+	LastModel string `yaml:"last_model,omitempty"`
 	// Tasks are the tasks resumed at start, newest first.
 	Tasks []savedTask `yaml:"tasks,omitempty"`
 }
@@ -100,10 +103,36 @@ func restoreTasks(h agio.Backend, tasks []savedTask) []savedTask {
 	return kept
 }
 
+// lastModel is the remembered model key, or the most recently active saved
+// task's before last_model was recorded.
+func (s state) lastModel() string {
+	if s.LastModel != "" {
+		return s.LastModel
+	}
+	var best savedTask
+	var bestTime time.Time
+	for _, t := range s.Tasks {
+		if t.Model == "" {
+			continue
+		}
+		at := t.Updated
+		if at.IsZero() {
+			at = t.Created
+		}
+		if best.Model == "" || at.After(bestTime) {
+			best, bestTime = t, at
+		}
+	}
+	return best.Model
+}
+
 // noteTasks keeps the tasks whose agents started a session, then kept, and
 // the folders they work in. The folder of the task not started yet, New
 // task's, is the one last used.
 func noteTasks(s *state, b agio.State, kept []savedTask) {
+	if b.LastModel != "" {
+		s.LastModel = b.LastModel
+	}
 	s.Tasks = nil
 	for _, c := range b.Conversations {
 		if (c.Cursor != "" || len(c.Earlier) > 0) && c.Model != "" {

@@ -22,12 +22,13 @@ const shownFirst = ""
 // with the signed-in accounts' limits, recording them in Agio's directory so
 // a crash's agents end at the next launch; a demo build shows a scripted one
 // instead (demo.go).
-func openBackend(dir, home string, st *store[settings]) (agio.Backend, func(before, after settings)) {
+func openBackend(dir, home, lastModel string, st *store[settings]) (agio.Backend, func(before, after settings)) {
 	s := st.get()
 	o := host.Options{
 		Dir:            dir,
 		Disabled:       s.disabledAgents(),
 		DisabledModels: s.DisabledModels,
+		LastModel:      lastModel,
 		ReadQuota:      quotaReader(func() []modelProvider { return st.get().allProviders() }, quota.Reader(home)),
 	}
 	var sessionsDir, piDir, userPi string

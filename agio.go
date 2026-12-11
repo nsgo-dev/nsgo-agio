@@ -67,6 +67,9 @@ type State struct {
 	// Quotas are the limits of the accounts signed in, in quota.Providers'
 	// order, once read.
 	Quotas []Quota `json:"quotas,omitempty"`
+	// LastModel is the model key (agent.Key) last chosen or sent with,
+	// which new conversations start on while it is offered.
+	LastModel string `json:"lastModel,omitempty"`
 	// Conversations are newest first.
 	Conversations []*Conversation `json:"conversations,omitempty"`
 	// Err is why a remote backend cannot be reached, empty while it can.

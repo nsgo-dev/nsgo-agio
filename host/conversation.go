@@ -209,6 +209,9 @@ func (h *Host) Send(id string, m agio.Message) error {
 			}
 			c.model, c.effort, c.tier, c.bound = model, effort, tier, true
 		}
+		if h.offered(c.model) {
+			h.lastModel = c.model
+		}
 		now := h.opts.Now()
 		if c.title == "" {
 			c.title = titleFromPrompt(text)
@@ -610,6 +613,7 @@ func (h *Host) Choose(id string, ch agio.Choice) error {
 			}
 			c.model = key
 			c.contextWindow = 0
+			h.lastModel = key
 		}
 		if ch.Effort != nil {
 			c.effort = *ch.Effort

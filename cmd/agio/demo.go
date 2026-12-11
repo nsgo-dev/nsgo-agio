@@ -76,7 +76,7 @@ var demoChinese = demoText{
 	FollowAnswer:   "已添加 `TestSendAfterConnectionLoss`：它断开套接字、发送一条消息，并检查一次拨号就能取回轮次。`go test ./wire` 通过。",
 }
 
-func openBackend(string, string, *store[settings]) (agio.Backend, func(before, after settings)) {
+func openBackend(string, string, string, *store[settings]) (agio.Backend, func(before, after settings)) {
 	now := time.Now()
 	w := demoWords
 	turns := []*transcript.Turn{demoTurn(w, now.Add(-8*time.Minute), 6*time.Second), demoFollowUp(w, now.Add(-2*time.Minute), 4*time.Second)}

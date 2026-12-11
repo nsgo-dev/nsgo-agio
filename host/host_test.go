@@ -459,3 +459,78 @@ func TestConversationsOfARetiredToolSayItIsNoLongerSupported(t *testing.T) {
 		return strings.Contains(lastErr(s.Conversation(id)), "Cursor is no longer supported")
 	})
 }
+
+func TestLastUsedModelIsRememberedAcrossProjects(t *testing.T) {
+	h := newHost(t, &fakeagent.Driver{})
+	first, err := h.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	haiku := "claude:haiku"
+	if err := h.Choose(first, agio.Choice{Model: &haiku}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.State().LastModel; got != haiku {
+		t.Fatalf("LastModel = %q, want %q", got, haiku)
+	}
+	// A new conversation in another directory starts on the last model.
+	second, err := h.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.State().Conversation(second).Model; got != haiku {
+		t.Fatalf("new conversation model = %q, want %q", got, haiku)
+	}
+	// Turning the remembered model off falls back without losing the choice.
+	if err := h.EnableModels([]string{haiku}, false); err != nil {
+		t.Fatal(err)
+	}
+	if s := h.State(); s.LastModel != haiku || s.Conversation(second).Model != "claude:opus" {
+		t.Fatalf("with remembered model off: last=%q model=%q", s.LastModel, s.Conversation(second).Model)
+	}
+	if err := h.EnableModels([]string{haiku}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.State().Conversation(second).Model; got != haiku {
+		t.Fatalf("remembered model did not return: %q", got)
+	}
+	// Sending in an existing conversation updates the last used model.
+	resumed, err := h.Create(agio.Create{Dir: t.TempDir(), Model: "claude:opus", Cursor: "saved"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Resuming alone does not change it.
+	if got := h.State().LastModel; got != haiku {
+		t.Fatalf("resuming changed LastModel to %q", got)
+	}
+	if err := h.Send(resumed, agio.Message{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if s := h.State(); s.LastModel != "claude:opus" || s.Conversation(second).Model != "claude:opus" {
+		t.Fatalf("after send: last=%q draft=%q", s.LastModel, s.Conversation(second).Model)
+	}
+}
+
+func TestRememberedModelAppliesOnceItsToolIsFound(t *testing.T) {
+	slow := slowDriver{Driver: &fakeagent.Driver{As: agent.Codex}, found: make(chan struct{})}
+	h := New(Options{
+		Env:       []string{},
+		Tools:     []agent.Tool{agent.Claude, agent.Codex},
+		Drivers:   map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}, agent.Codex: slow},
+		LastModel: "codex:haiku",
+		Home:      t.TempDir(),
+	})
+	t.Cleanup(func() { h.Close() })
+	id, err := h.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// While Codex is still discovering, Claude serves as a fallback without
+	// overwriting LastModel.
+	s := waitFor(t, h, func(s agio.State) bool { return s.Conversation(id).Model == "claude:opus" })
+	if s.LastModel != "codex:haiku" {
+		t.Fatalf("LastModel = %q while discovering", s.LastModel)
+	}
+	close(slow.found)
+	waitFor(t, h, func(s agio.State) bool { return !s.Discovering && s.Conversation(id).Model == "codex:haiku" })
+}
