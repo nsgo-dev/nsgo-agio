@@ -44,6 +44,7 @@ func For(cx *core.Scope) Messages {
 // its method, for code that calls the messages by name, such as a
 // binding that declares them to another language.
 var Parameters = map[string][]string{
+	"RemoveAttachment":        {"name"},
 	"ContextUsed":             {"percent"},
 	"DurationSeconds":         {"count"},
 	"DurationMinutes":         {"count", "seconds"},
@@ -91,6 +92,7 @@ var Parameters = map[string][]string{
 // catalog.
 type Translation struct {
 	Texts                   map[string]string
+	RemoveAttachment        func(name string) string
 	ContextUsed             func(percent int) string
 	DurationSeconds         func(count int) string
 	DurationMinutes         func(count int, seconds int) string
@@ -418,6 +420,9 @@ func Supply(lang string, t Translation) {
 		maps.Copy(next, *old)
 	}
 	s := next[lang]
+	if t.RemoveAttachment != nil {
+		s.RemoveAttachment = t.RemoveAttachment
+	}
 	if t.ContextUsed != nil {
 		s.ContextUsed = t.ContextUsed
 	}
@@ -578,6 +583,31 @@ func JumpLatest(cx *core.Scope) string { return textFor(cx, textJumpLatest) }
 
 // JumpLatest is the package's JumpLatest in the language of msgs.
 func (msgs Messages) JumpLatest() string { return msgs.text(textJumpLatest) }
+
+// RemoveAttachment says "Remove {name}"
+// in the language the app shows under cx.
+func RemoveAttachment(cx *core.Scope, name string) string { return For(cx).RemoveAttachment(name) }
+
+// RemoveAttachment is the package's RemoveAttachment in the language of msgs.
+func (msgs Messages) RemoveAttachment(name string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.RemoveAttachment(name))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if s != nil {
+			if f := (*s)[lang].RemoveAttachment; f != nil {
+				return f(name)
+			}
+		}
+		switch lang {
+		case "", "en":
+			return "Remove " + msgs.arg(name)
+		case "zh-Hans":
+			return "移除 " + name
+		}
+	}
+}
 
 // ReplyPlaceholder says "Reply…"
 // in the language the app shows under cx.

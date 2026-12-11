@@ -3,6 +3,8 @@ package chatview
 import (
 	"fmt"
 	"math"
+	"mime"
+	"path"
 	"slices"
 	"strings"
 
@@ -103,6 +105,7 @@ func (v Conversation) Render(cx *core.Scope) core.Node {
 		v.Ref.scroll, v.Ref.inset, v.Ref.items = state.Scroll(), v.TopInset, map[string]*core.Ref{}
 	}
 	draft := core.NewSignal(cx, "")
+	files := newFiles(cx)
 	return chat.FloatingConversation{State: state, JumpLabel: locales.For(cx).JumpLatest(), TopInset: v.TopInset, TestID: v.TestID, ContentWidth: ContentWidth,
 		Children: []core.Node{
 			core.Show{When: live(m, func() bool { return conv().Loading }), Then: func(*core.Scope) core.Node {
@@ -110,18 +113,18 @@ func (v Conversation) Render(cx *core.Scope) core.Node {
 			}},
 			v.turns(cx, state),
 		},
-		Composer: []core.Node{v.bottom(cx, state, draft)}}
+		Composer: []core.Node{v.bottom(cx, state, draft, files)}}
 }
 
 // bottom is the composer under its banner, or what shows instead.
-func (v Conversation) bottom(cx *core.Scope, state *chat.ConversationState, draft *core.Signal[string]) core.Node {
+func (v Conversation) bottom(cx *core.Scope, state *chat.ConversationState, draft *core.Signal[string], files *core.Signal[[]attachment]) core.Node {
 	if v.Composing == nil {
-		return column(6, v.banner(cx), v.composer(cx, state, draft))
+		return column(6, v.banner(cx), v.composer(cx, state, draft, files))
 	}
 	composing := core.NewMemo(cx, v.Composing)
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		if composing.Get() {
-			return column(6, v.banner(cx), v.composer(cx, state, draft))
+			return column(6, v.banner(cx), v.composer(cx, state, draft, files))
 		}
 		if v.Instead == nil {
 			return core.Group(nil)
@@ -306,17 +309,44 @@ func (v Conversation) banner(cx *core.Scope) core.Node {
 	})
 }
 
-// composer is the conversation's editor with its choices.
-func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, draft *core.Signal[string]) core.Node {
+// composer is the conversation's editor with its choices and the files it sends with a message.
+func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, draft *core.Signal[string], files *core.Signal[[]attachment]) core.Node {
 	m := v.Model
 	msgs := locales.For(cx)
 	conv := func() *agio.Conversation { return m.Conversation(v.ID) }
+	// keeping counts the files on their way to the backend, which hold Send.
+	keeping := core.NewSignal(cx, 0)
+	attach := func(load func() (core.File, error), preview core.ImageSource) {
+		keeping.Set(keeping.GetUntracked() + 1)
+		var a attachment
+		m.Do(func(agio.Backend) error {
+			f, err := load()
+			if err != nil {
+				return err
+			}
+			a.name, a.preview = f.Name, preview
+			a.path, err = m.Keep(f)
+			return err
+		}, func(err error) {
+			keeping.Set(keeping.GetUntracked() - 1)
+			if err == nil {
+				files.Set(append(slices.Clone(files.GetUntracked()), a))
+			}
+		})
+	}
 	send := func() {
+		// NSGo's composer sends only a draft with text, so files go with a message (https://github.com/nsgo-dev/nsgo/issues/4194).
 		text := strings.TrimSpace(draft.Get())
-		if text == "" {
+		sent := files.Get()
+		if text == "" && len(sent) == 0 {
 			return
 		}
+		paths := make([]string, len(sent))
+		for i, a := range sent {
+			paths[i] = a.path
+		}
 		draft.Set("")
+		files.Set(nil)
 		state.JumpToLatest()
 		if v.OnSend != nil {
 			v.OnSend()
@@ -324,14 +354,15 @@ func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, dr
 		if v.onSend != nil {
 			v.onSend()
 		}
-		m.Do(func(b agio.Backend) error { return b.Send(v.ID, agio.Message{Text: text}) }, func(err error) {
+		m.Do(func(b agio.Backend) error { return b.Send(v.ID, agio.Message{Text: text, Files: paths}) }, func(err error) {
 			// A message that was not sent returns to an empty composer.
-			if err != nil && draft.GetUntracked() == "" {
+			if err != nil && draft.GetUntracked() == "" && len(files.GetUntracked()) == 0 {
 				draft.Set(text)
+				files.Set(sent)
 			}
 		})
 	}
-	return chat.Composer{Label: msgs.MessageInput(), SendLabel: msgs.Send(), StopLabel: msgs.Stop(), Glass: true, State: state, TestID: "composer",
+	composer := chat.Composer{Label: msgs.MessageInput(), SendLabel: msgs.Send(), StopLabel: msgs.Stop(), Glass: true, State: state, TestID: "composer",
 		PlaceholderFunc: live(m, func() string {
 			if v.placeholder != nil {
 				return v.placeholder()
@@ -351,13 +382,49 @@ func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, dr
 		Draft:         draft.Get,
 		OnDraftChange: draft.Set,
 		Running:       live(m, func() bool { c := conv(); return c.Running || c.Starting }),
-		SendDisabled:  live(m, func() bool { s := m.State(); return s.Err != "" || !s.Ready() && !conv().Bound }),
+		SendDisabled:  live(m, func() bool { s := m.State(); return s.Err != "" || !s.Ready() && !conv().Bound || keeping.Get() > 0 }),
 		OnSend:        send,
 		OnStop:        func() { m.Do(func(b agio.Backend) error { return b.Stop(v.ID) }, nil) },
 		Accessory:     func(cx *core.Scope) core.Node { return v.choices(cx) },
 		Footer: func(cx *core.Scope) core.Node {
 			return core.Group{v.project(cx), core.View{Style: core.Style{FlexGrow: 1}}, v.contextMeter(cx)}
 		}}
+	if m.Keep == nil {
+		return composer
+	}
+	composer.OnPaste = func(e core.PasteEvent) {
+		for _, p := range e.Files {
+			var preview core.ImageSource
+			if isImage(p.MIME) {
+				preview = core.ImageSource{Data: p.Data}
+			}
+			f := pastedFile(p)
+			attach(func() (core.File, error) { return f, nil }, preview)
+		}
+	}
+	composer.OnDropFiles = func(uris []string) {
+		for _, uri := range uris {
+			var preview core.ImageSource
+			if isImage(mime.TypeByExtension(path.Ext(uri))) {
+				preview = core.ImageSource{URI: uri}
+			}
+			attach(func() (core.File, error) { return core.FileFromURL(uri) }, preview)
+		}
+	}
+	composer.HasAttachments = func() bool { return len(files.Get()) > 0 }
+	composer.Attachments = func(cx *core.Scope) core.Node {
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			list := files.Get()
+			chips := make([]core.Node, len(list))
+			for i, a := range list {
+				chips[i] = chat.Attachment{Label: a.name, Image: a.preview, RemoveLabel: msgs.RemoveAttachment(a.name), OnRemove: func() {
+					files.Set(slices.DeleteFunc(slices.Clone(files.GetUntracked()), func(o attachment) bool { return o.path == a.path }))
+				}}
+			}
+			return core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6}, Children: chips}
+		})
+	}
+	return composer
 }
 
 // project shows where the agent works; New task chooses it.

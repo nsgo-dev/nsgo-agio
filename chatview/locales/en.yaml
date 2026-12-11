@@ -4,6 +4,7 @@ messageInput:
 send: "Send"
 stop: "Stop"
 jumpLatest: "Jump to latest"
+removeAttachment: "Remove {name}"
 replyPlaceholder: "Reply…"
 newPlaceholder: "Ask the agent to do something…"
 interruptPlaceholder: "Interrupt and redirect…"

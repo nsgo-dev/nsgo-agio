@@ -209,6 +209,9 @@ func main() {
 	nsgo.Run(func(cx *core.Scope) core.Node {
 		reportUsage(cx, h, st)
 		model := chatview.Bind(cx, h)
+		if config, err := os.UserConfigDir(); err == nil {
+			model.Keep = keepFiles(filepath.Join(config, "Agio", "attachments"))
+		}
 		a := newApp(cx, model, st, aw, nm)
 		a.discover = h.Discover
 		a.piSync = piSync

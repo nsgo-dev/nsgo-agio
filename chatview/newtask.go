@@ -25,7 +25,7 @@ func (a App) newTaskPane(cx *core.Scope, draft func() string, open func(id strin
 			return core.View{Style: core.Style{AlignSelf: core.AlignCenter}, Children: []core.Node{ui.Spinner{Size: 20}}}
 		}
 		v := Conversation{Model: m, ID: id, onSend: func() { open(id) }}
-		return column(6, v.banner(cx), v.composer(cx, chat.NewConversationState(cx), core.NewSignal(cx, "")))
+		return column(6, v.banner(cx), v.composer(cx, chat.NewConversationState(cx), core.NewSignal(cx, ""), newFiles(cx)))
 	})
 	// The halves above and below grow alike, which keeps the composer in
 	// the middle; the hero sits at the bottom of the upper one.
@@ -60,7 +60,7 @@ type Composer struct {
 // Render implements core.Node.
 func (c Composer) Render(cx *core.Scope) core.Node {
 	v := Conversation{Model: c.Model, ID: c.ID, OnSend: c.OnSend, placeholder: c.Placeholder}
-	return column(6, v.banner(cx), v.composer(cx, chat.NewConversationState(cx), core.NewSignal(cx, "")))
+	return column(6, v.banner(cx), v.composer(cx, chat.NewConversationState(cx), core.NewSignal(cx, ""), newFiles(cx)))
 }
 
 // hero greets New task: the app's icon and a question naming the project
