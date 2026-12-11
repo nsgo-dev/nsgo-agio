@@ -93,21 +93,6 @@ func appearance(value string) core.Appearance {
 	return core.AppearanceSystem
 }
 
-func appearanceValue(a core.Appearance) string {
-	switch a {
-	case core.AppearanceLight:
-		return "light"
-	case core.AppearanceDark:
-		return "dark"
-	}
-	return ""
-}
-
-// setAppearance keeps the appearance the window's menu chose.
-func (a *app) setAppearance(ap core.Appearance) {
-	a.change(func(s *settings) { s.Appearance = appearanceValue(ap) })
-}
-
 func (a *app) altShortcuts() bool { return a.get().ShortcutModifier == altShortcut }
 
 // altShortcut is the ShortcutModifier preference that moves the shortcuts

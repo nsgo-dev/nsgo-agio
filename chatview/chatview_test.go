@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -162,24 +163,6 @@ func TestSettingsShowTheAppsCategories(t *testing.T) {
 	app.WaitFor("text:Own item", 5*time.Second)
 }
 
-func TestAppearanceMenuShowsAndReportsTheChoice(t *testing.T) {
-	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
-		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
-	t.Cleanup(func() { h.Close() })
-	var chosen []core.Appearance
-	var env *core.Env
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		env = cx.Env()
-		return App{Model: Bind(cx, h), OnAppearanceChange: func(a core.Appearance) { chosen = append(chosen, a) }}
-	}, nsgotest.Size(900, 640))
-	app.Press("id:appearance")
-	app.Press("text:Dark")
-	app.WaitUntil(5*time.Second, func() bool { return len(chosen) == 1 && chosen[0] == core.AppearanceDark })
-	if env.Appearance() != core.AppearanceDark {
-		t.Fatalf("the window shows %v, want dark", env.Appearance())
-	}
-}
-
 func TestNewTaskWorksWhereTheShownTaskDid(t *testing.T) {
 	app, h := startApp(t)
 	app.WaitUntil(5*time.Second, func() bool { return len(h.State().Conversations) == 1 && h.State().Ready() })
@@ -288,36 +271,175 @@ func TestSidebarShowsTheAccountsLimits(t *testing.T) {
 	dir := t.TempDir()
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return App{Model: Bind(cx, h), Dir: dir} }, nsgotest.Size(900, 640))
 	app.WaitFor("id:quota-claude", 5*time.Second)
-	// The five-hour window limits every model, so the scoped one waits.
-	if !hasText(app, "75% left") {
-		t.Fatalf("what is left of the five-hour window is missing: %q", app.Texts())
+	app.WaitFor("id:quota-deepseek", 5*time.Second)
+	// The sidebar footer no longer shows an appearance menu.
+	if app.Exists("id:appearance") {
+		t.Fatal("appearance menu still shows in sidebar footer")
+	}
+	// Expired sign-ins do not show a ring in the footer.
+	if app.Exists("id:quota-pi-xai") {
+		t.Fatal("signed-out account should not show a quota ring")
 	}
 	app.Press("id:quota-claude")
 	app.WaitUntil(5*time.Second, func() bool {
-		return hasText(app, "Claude · Max") && hasText(app, "Weekly limit") && (hasText(app, "Resets in 1h 59m") || hasText(app, "Resets in 2h"))
+		return hasText(app, "Claude · Max") && hasText(app, "75% left") && hasText(app, "Weekly limit") &&
+			(hasText(app, "Resets in 1h 59m") || hasText(app, "Resets in 2h"))
 	})
 	app.Press("id:quota-claude")
-	// An account whose limits cannot be read says why.
-	app.WaitFor("id:quota-pi-xai", 5*time.Second)
-	if !hasText(app, "Refreshes on next use") {
-		t.Fatalf("the stale sign-in is missing: %q", app.Texts())
-	}
-	// It goes after the accounts read, though xAI's precedes DeepSeek's.
-	app.WaitFor("id:quota-deepseek", 5*time.Second)
-	if app.Find("id:quota-pi-xai").Frame.Origin.Y < app.Find("id:quota-deepseek").Frame.Origin.Y {
-		t.Fatal("the expired sign-in is listed before an account read")
-	}
 	// The composer and the model picker leave the limits to the sidebar.
 	app.Press("id:model-picker")
 	app.WaitFor("id:model-claude:opus", 5*time.Second)
-	n := 0
 	for _, text := range app.Texts() {
 		if strings.HasSuffix(text, "% left") {
-			n++
+			t.Fatalf("limits showed outside the quota popover: %q", app.Texts())
 		}
 	}
-	if n != 1 {
-		t.Fatalf("the limits show %d times, not once in the sidebar: %q", n, app.Texts())
+}
+
+func TestQuotasListOrdersFailedAccountsLast(t *testing.T) {
+	read := func(_ context.Context, _ []string, p quota.Provider) (quota.Usage, error) {
+		switch p {
+		case quota.PiXAI:
+			return quota.Usage{}, quota.ErrExpired
+		case quota.DeepSeek:
+			return quota.Usage{Balances: []quota.Balance{{Currency: "CNY", Amount: "12.00"}}}, nil
+		default:
+			return quota.Usage{}, quota.ErrNoCredentials
+		}
+	}
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir(), ReadQuota: read})
+	t.Cleanup(func() { h.Close() })
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return Quotas{Model: Bind(cx, h)} }, nsgotest.Size(360, 480))
+	app.WaitFor("id:quota-pi-xai", 5*time.Second)
+	app.WaitFor("id:quota-deepseek", 5*time.Second)
+	if !hasText(app, "Refreshes on next use") {
+		t.Fatalf("the stale sign-in is missing: %q", app.Texts())
+	}
+	if app.Find("id:quota-pi-xai").Frame.Origin.Y < app.Find("id:quota-deepseek").Frame.Origin.Y {
+		t.Fatal("the expired sign-in is listed before an account read")
+	}
+}
+
+func TestRingsShowSignedInAccountsAndBalancesUpTo500(t *testing.T) {
+	m := locales.In("en")
+	now := time.Now()
+	window := &agio.Quota{Provider: quota.Claude, Usage: &quota.Usage{Windows: []quota.Window{{Minutes: 300, Percent: 18}, {Minutes: 7 * 24 * 60, Percent: 60}}}}
+	if f, _ := ringFraction(m, window, now); f < 0.81 || f > 0.83 {
+		t.Fatalf("window ring = %v, want the 5-hour window's 82%% left", f)
+	}
+	for amount, want := range map[string]float64{"320": 0.64, "1,250.50": 1, "0": 0} {
+		q := &agio.Quota{Provider: quota.PiXAI, Usage: &quota.Usage{Balances: []quota.Balance{{Currency: "USD", Amount: amount}}}}
+		if f, pace := ringFraction(m, q, now); f != want || pace != 0 {
+			t.Fatalf("balance %s ring = %v paced at %v, want %v unpaced", amount, f, pace, want)
+		}
+	}
+	if f, _ := ringFraction(m, &agio.Quota{Provider: quota.Codex}, now); f != -1 {
+		t.Fatalf("unread ring = %v, want none drawn", f)
+	}
+	for _, q := range []agio.Quota{{Expired: true}, {Status: 401, Err: "unauthorized"}, {Status: 403, Err: "forbidden"}} {
+		if !signedOut(&q) {
+			t.Fatalf("%+v shows a ring", q)
+		}
+	}
+	if signedOut(&agio.Quota{Err: "timeout"}) || signedOut(window) {
+		t.Fatal("a signed-in account shows no ring")
+	}
+}
+
+func TestQuotaPace(t *testing.T) {
+	m := locales.In("en")
+	now := time.Now()
+	q := &agio.Quota{Provider: quota.Claude, Usage: &quota.Usage{Windows: []quota.Window{
+		{Minutes: 300, Percent: 60, ResetsAt: now.Add(3 * time.Hour)},
+		{Minutes: 7 * 24 * 60, Percent: 10},
+		{Percent: 10, ResetsAt: now.Add(time.Hour)},
+		{Minutes: 300, Percent: 10, ResetsAt: now.Add(-time.Minute)},
+	}}}
+	rows := quotaRows(m, q, now)
+	for i, want := range []float64{0.6, 0, 0, 0} {
+		if got := rows[i].Pace; got < want-1e-9 || got > want+1e-9 {
+			t.Errorf("window %d paced at %v, want %v", i, got, want)
+		}
+	}
+	q.Usage.Windows = q.Usage.Windows[:2]
+	if _, pace := ringFraction(m, q, now); pace < 0.6-1e-9 || pace > 0.6+1e-9 {
+		t.Errorf("ring paced at %v, want the 5-hour window's 0.6", pace)
+	}
+}
+
+type stubQuotaBackend struct {
+	agio.Backend
+	mu    sync.Mutex
+	state agio.State
+	watch func()
+}
+
+func (b *stubQuotaBackend) State() agio.State {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.state
+}
+
+func (b *stubQuotaBackend) Watch(fn func()) func() {
+	b.mu.Lock()
+	b.watch = fn
+	b.mu.Unlock()
+	return func() {
+		b.mu.Lock()
+		b.watch = nil
+		b.mu.Unlock()
+	}
+}
+
+func (b *stubQuotaBackend) set(s agio.State) {
+	b.mu.Lock()
+	b.state = s
+	w := b.watch
+	b.mu.Unlock()
+	if w != nil {
+		w()
+	}
+}
+
+func TestQuotaPanelClearsErrorAfterSuccess(t *testing.T) {
+	b := &stubQuotaBackend{state: agio.State{Quotas: []agio.Quota{
+		{Provider: quota.Antigravity, Err: "EOF"},
+	}}}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return quotaPanel(Bind(cx, b), locales.In("en"), quota.Antigravity)
+	})
+	app.WaitFor("text:Couldn't read limits: EOF", 5*time.Second)
+
+	b.set(agio.State{Quotas: []agio.Quota{
+		{Provider: quota.Antigravity, Usage: &quota.Usage{Plan: "Pro", Windows: []quota.Window{{Minutes: 300, Percent: 10}}}},
+	}})
+	app.WaitFor("text:Antigravity · Pro", 5*time.Second)
+	app.WaitFor("text:90% left", 5*time.Second)
+	if app.Exists("text:Couldn't read limits: EOF") {
+		t.Fatal("error note remained visible after a successful quota read")
+	}
+}
+
+func TestQuotaRingsFilterEnabledAccounts(t *testing.T) {
+	b := &stubQuotaBackend{state: agio.State{Quotas: []agio.Quota{
+		{Provider: quota.Claude, Usage: &quota.Usage{Windows: []quota.Window{{Minutes: 300, Percent: 20}}}},
+		{Provider: quota.Antigravity, Usage: &quota.Usage{Windows: []quota.Window{{Minutes: 300, Percent: 30}}}},
+	}}}
+	var allowed *core.Signal[quota.Provider]
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		allowed = core.NewSignal(cx, quota.Claude)
+		return QuotaRings{Model: Bind(cx, b), Enabled: func(p quota.Provider) bool { return allowed.Get() == p }}
+	})
+	app.WaitFor("id:quota-claude", 5*time.Second)
+	if app.Exists("id:quota-antigravity") {
+		t.Fatal("disabled Antigravity quota ring should not show")
+	}
+
+	app.Post(func() { allowed.Set(quota.Antigravity) })
+	app.WaitFor("id:quota-antigravity", 5*time.Second)
+	if app.Exists("id:quota-claude") {
+		t.Fatal("removed Claude quota ring should hide")
 	}
 }
 

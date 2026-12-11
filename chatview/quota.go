@@ -3,6 +3,7 @@ package chatview
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,7 +20,7 @@ import (
 )
 
 // quotaRows are an account's limits as rows: a bar of what is left for
-// each window and an amount for each balance.
+// each window, marked with its pace, and an amount for each balance.
 func quotaRows(msgs locales.Messages, q *agio.Quota, now time.Time) []chat.QuotaRow {
 	if q.Usage == nil {
 		return nil
@@ -27,7 +28,7 @@ func quotaRows(msgs locales.Messages, q *agio.Quota, now time.Time) []chat.Quota
 	var rows []chat.QuotaRow
 	for _, w := range q.Usage.Windows {
 		left := min(max(100-w.Percent, 0), 100)
-		row := chat.QuotaRow{Label: quotaWindowLabel(msgs, w), Value: msgs.QuotaLeft(fmt.Sprintf("%.0f", left)), Fraction: left / 100}
+		row := chat.QuotaRow{Label: quotaWindowLabel(msgs, w), Value: msgs.QuotaLeft(fmt.Sprintf("%.0f", left)), Fraction: left / 100, Pace: quotaPace(w, now)}
 		if !w.ResetsAt.IsZero() {
 			row.Detail = quotaReset(msgs, w.ResetsAt, now)
 		}
@@ -40,25 +41,36 @@ func quotaRows(msgs locales.Messages, q *agio.Quota, now time.Time) []chat.Quota
 }
 
 // quotaPanel is an account's limits with the time to its next read, a
-// refresh and a link to its usage page.
-func quotaPanel(m *Model, msgs locales.Messages, p quota.Provider) chat.Quota {
+// refresh and a link to its usage page. It rebuilds when the note or
+// plan changes so a cleared error disappears without closing its popover.
+func quotaPanel(m *Model, msgs locales.Messages, p quota.Provider) core.Node {
 	find := func() *agio.Quota { return providerQuota(m.State(), p) }
-	q := find()
-	o := chat.Quota{ID: string(p), Title: p.Name(), Leading: leading(quotaIcon(p)), Note: quotaNote(msgs, q),
-		RefreshLabel: msgs.QuotaRefresh(p.Name()),
-		Loading:      live(m, func() bool { q := find(); return q.Usage == nil && q.Err == "" }),
-		Refreshing:   live(m, func() bool { return find().Checking }),
-		Rows:         live(m, func() []chat.QuotaRow { return quotaRows(msgs, find(), m.now()) }),
-		Countdown:    live(m, func() string { return quotaCountdown(msgs, find(), m.now()) }),
-		OnRefresh:    func() { m.Do(func(b agio.Backend) error { b.RefreshQuota(p); return nil }, nil) }}
-	if q.Usage != nil && q.Usage.Plan != "" {
-		o.Title += " · " + q.Usage.Plan
+	key := func() string {
+		q := find()
+		plan := ""
+		if q.Usage != nil {
+			plan = q.Usage.Plan
+		}
+		return plan + "\x00" + quotaNote(msgs, q)
 	}
-	if page := p.UsagePage(); page != "" {
-		o.OpenLabel = msgs.QuotaOpenPage(p.Name())
-		o.OnOpen = func() { m.cx.OpenURL(page, nil) }
-	}
-	return o
+	return region(m, key, func(*core.Scope) core.Node {
+		q := find()
+		o := chat.Quota{ID: string(p), Title: p.Name(), Leading: leading(quotaIcon(p)), Note: quotaNote(msgs, q),
+			RefreshLabel: msgs.QuotaRefresh(p.Name()),
+			Loading:      live(m, func() bool { q := find(); return q.Usage == nil && q.Err == "" }),
+			Refreshing:   live(m, func() bool { return find().Checking }),
+			Rows:         live(m, func() []chat.QuotaRow { return quotaRows(msgs, find(), m.now()) }),
+			Countdown:    live(m, func() string { return quotaCountdown(msgs, find(), m.now()) }),
+			OnRefresh:    func() { m.Do(func(b agio.Backend) error { b.RefreshQuota(p); return nil }, nil) }}
+		if q.Usage != nil && q.Usage.Plan != "" {
+			o.Title += " · " + q.Usage.Plan
+		}
+		if page := p.UsagePage(); page != "" {
+			o.OpenLabel = msgs.QuotaOpenPage(p.Name())
+			o.OnOpen = func() { m.cx.OpenURL(page, nil) }
+		}
+		return o
+	})
 }
 
 // providerQuota is an account's limits, empty before they are read.
@@ -109,6 +121,16 @@ func quotaNote(msgs locales.Messages, q *agio.Quota) string {
 		return msgs.QuotaSignin()
 	}
 	return msgs.QuotaFailed(q.Err)
+}
+
+// quotaPace is the share of a window that would be left had it been used
+// evenly: the time to its reset as a share of its length, zero when either
+// is unknown or the reset is past.
+func quotaPace(w quota.Window, now time.Time) float64 {
+	if w.Minutes <= 0 || w.ResetsAt.IsZero() {
+		return 0
+	}
+	return min(max(float64(w.ResetsAt.Sub(now))/float64(time.Duration(w.Minutes)*time.Minute), 0), 1)
 }
 
 func quotaWindowLabel(msgs locales.Messages, w quota.Window) string {
@@ -232,8 +254,8 @@ func quotaResetsLater(a, b quota.Window) bool {
 // Quotas list each account signed in on two lines: its mark, name and
 // what is left of its limit, then a bar of it, opening all of its limits.
 // A balance has no bar, nor an account whose limits could not be read,
-// which says why instead. App ends its sidebar with them; an app with a
-// window of its own places them itself.
+// which says why instead. An app with a window of its own places them
+// itself; App shows QuotaRings in its sidebar's footer instead.
 type Quotas struct{ Model *Model }
 
 // Render implements core.Node.
@@ -315,6 +337,133 @@ func quotaLine(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider
 		},
 		Trigger:    column(6, children...),
 		PopupStyle: core.Style{Width: core.Pt(340), MaxWidth: core.Pct(100), Padding: core.All(14), Gap: 14},
+		PopupStyleFunc: func() core.Style {
+			return ui.FinOf(cx).Menu().Over(core.Style{CornerRadius: ui.RadiusCard, BorderWidth: 1, Color: colors.Text()})
+		},
+		Children: []core.Node{quotaPanel(m, msgs, p)}}
+}
+
+// fullBalance is the balance a ring draws full: balances are amounts, not
+// shares, so a ring shows them against it, a full one above it.
+const fullBalance = 500
+
+// signedOut reports whether an account shows no ring: its limits could not
+// be read for want of a sign-in.
+func signedOut(q *agio.Quota) bool {
+	return q.Usage == nil && (q.Expired || q.Status == http.StatusUnauthorized || q.Status == http.StatusForbidden)
+}
+
+// ringFraction is the share of an account's ring drawn: what is left of
+// its tightest window, or its balance against fullBalance; -1 while
+// nothing is read. pace is the tightest window's, zero for a balance.
+func ringFraction(msgs locales.Messages, q *agio.Quota, now time.Time) (fraction, pace float64) {
+	r, ok := quotaSummary(msgs, q, now)
+	if !ok {
+		return -1, 0
+	}
+	if r.Fraction >= 0 {
+		return r.Fraction, r.Pace
+	}
+	for _, b := range q.Usage.Balances {
+		var amount float64
+		if _, err := fmt.Sscan(strings.ReplaceAll(b.Amount, ",", ""), &amount); err == nil {
+			return min(max(amount/fullBalance, 0), 1), 0
+		}
+	}
+	return -1, 0
+}
+
+// QuotaRings end the sidebar's footer with a ring for each signed-in
+// account: what is left of its limit around its mark, opening all of its
+// limits. Enabled, when set, filters the accounts shown.
+type QuotaRings struct {
+	Model   *Model
+	Enabled func(quota.Provider) bool
+}
+
+// Render implements core.Node.
+func (q QuotaRings) Render(cx *core.Scope) core.Node { return quotaRings(cx, q.Model, q.Enabled) }
+
+func quotaRings(cx *core.Scope, m *Model, enabled func(quota.Provider) bool) core.Node {
+	visible := func(item *agio.Quota) bool {
+		if signedOut(item) {
+			return false
+		}
+		return enabled == nil || enabled(item.Provider)
+	}
+	// The rings follow which accounts show; each draws its own share.
+	key := func() string {
+		var b strings.Builder
+		fmt.Fprint(&b, i18n.Language(cx))
+		for _, item := range m.State().Quotas {
+			if visible(&item) {
+				fmt.Fprint(&b, "\x00", item.Provider)
+			}
+		}
+		return b.String()
+	}
+	return region(m, key, func(cx *core.Scope) core.Node {
+		msgs := locales.For(cx)
+		var rings []core.Node
+		for _, item := range m.State().Quotas {
+			if visible(&item) {
+				rings = append(rings, quotaRing(cx, m, msgs, item.Provider))
+			}
+		}
+		if len(rings) == 0 {
+			return core.Group(nil)
+		}
+		return core.View{TestID: "quotas", Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2, FlexShrink: core.NoShrink}, Children: rings}
+	})
+}
+
+// quotaRing is an account's ring, warning from 20% left and alerting from
+// 5%, and marked across at its pace, as its limits' panel does.
+func quotaRing(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider) core.Node {
+	colors := ui.ColorsOf(cx)
+	type share struct{ fraction, pace float64 }
+	ringShare := live(m, func() share {
+		f, pace := ringFraction(msgs, providerQuota(m.State(), p), m.now())
+		return share{f, pace}
+	})
+	ring := core.Canvas{Style: core.Style{Position: core.Absolute, Top: core.Pt(4), Left: core.Pt(4), Width: core.Pt(24), Height: core.Pt(24)},
+		Draw: func(d *core.Drawing, s core.Size) {
+			const stroke = 2.5
+			r := (float32(s.Width) - stroke) / 2
+			x, y := float32(s.Width)/2, float32(s.Height)/2
+			d.SetLineWidth(stroke)
+			d.BeginPath().Arc(x, y, r, 0, 2*math.Pi, false).SetStrokeColor(colors.Track()).Stroke()
+			ring := ringShare()
+			if f := ring.fraction; f > 0 {
+				fill := colors.Accent()
+				switch {
+				case f <= 0.05:
+					fill = colors.Danger()
+				case f <= 0.2:
+					fill = colors.Warn()
+				}
+				d.BeginPath().Arc(x, y, r, -math.Pi/2, -math.Pi/2+float32(min(f, 1))*2*math.Pi, false).SetStrokeColor(fill).Stroke()
+			}
+			if ring.pace > 0 {
+				a := -math.Pi/2 + ring.pace*2*math.Pi
+				cos, sin := float32(math.Cos(a)), float32(math.Sin(a))
+				inner, outer := r-stroke/2-1, r+stroke/2
+				d.SetLineWidth(1.5).BeginPath().MoveTo(x+inner*cos, y+inner*sin).LineTo(x+outer*cos, y+outer*sin).SetStrokeColor(colors.Text()).Stroke()
+			}
+		}}
+	open := core.NewSignal(cx, false)
+	return base.Popover{Open: open.Get, OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) }, Placement: core.PlaceTop, Align: core.AlignEnd, Offset: 4, Margin: 8,
+		Label: msgs.QuotaDetails(p.Name()), TestID: "quota-" + string(p),
+		Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), CornerRadius: 8, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
+		StyleFunc: func() core.Style {
+			s := core.Style{Hover: &core.Style{Background: ui.Alpha(colors.Text(), .05)}, Focus: ui.FocusRing(cx, -2)}
+			if open.Get() {
+				s.Background = ui.Alpha(colors.Text(), .05)
+			}
+			return s
+		},
+		Trigger:    core.View{Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, Children: []core.Node{ring, mark(cx, quotaIcon(p), 10)}},
+		PopupStyle: core.Style{Width: core.Pt(320), MaxWidth: core.Pct(100), Padding: core.All(14), Gap: 14},
 		PopupStyleFunc: func() core.Style {
 			return ui.FinOf(cx).Menu().Over(core.Style{CornerRadius: ui.RadiusCard, BorderWidth: 1, Color: colors.Text()})
 		},

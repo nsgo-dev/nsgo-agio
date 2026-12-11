@@ -76,6 +76,9 @@ var demoChinese = demoText{
 	FollowAnswer:   "已添加 `TestSendAfterConnectionLoss`：它断开套接字、发送一条消息，并检查一次拨号就能取回轮次。`go test ./wire` 通过。",
 }
 
+// quotaFilter shows every scripted account in the demo build.
+func quotaFilter(*app) func(quota.Provider) bool { return nil }
+
 func openBackend(string, string, string, *store[settings]) (agio.Backend, func(before, after settings)) {
 	now := time.Now()
 	w := demoWords
