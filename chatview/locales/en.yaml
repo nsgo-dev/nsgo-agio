@@ -154,6 +154,12 @@ modelsEnabled:
   placeholders:
     count: {type: int}
     enabled: {type: int}
+providerModelsCount:
+  message: "Models · {enabled}/{count} enabled"
+  placeholders:
+    count: {type: int}
+    enabled: {type: int}
+enableModel: "Enable {model}"
 toolModels: "{tool} models"
 selectAllModels: "Select all"
 selectNoModels: "Select none"

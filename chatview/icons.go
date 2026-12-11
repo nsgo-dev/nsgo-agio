@@ -1,6 +1,7 @@
 package chatview
 
 import (
+	"bytes"
 	_ "embed"
 	"sync"
 
@@ -30,6 +31,8 @@ var (
 	antigravitySVG []byte
 	//go:embed icons/kiro.svg
 	kiroSVG []byte
+	//go:embed icons/deepseek.svg
+	deepseekSVG []byte
 
 	piIcon          = lazySVG(piSVG)
 	codexIcon       = lazySVG(codexSVG)
@@ -39,7 +42,31 @@ var (
 	openCodeIcon    = lazySVG(openCodeSVG)
 	antigravityIcon = lazySVG(antigravitySVG)
 	kiroIcon        = lazySVG(kiroSVG)
+	deepseekIcon    = lazySVG(deepseekSVG)
+
+	piMonoIcon       = monoSVG(piSVG)
+	xaiMonoIcon      = monoSVG(xaiSVG)
+	openCodeMonoIcon = monoSVG(openCodeSVG)
 )
+
+// ToolIcon is a tool's mark for sidebar items and menus, where monochrome
+// marks stay black or white in dark appearance rather than taking the
+// surrounding muted tint.
+func ToolIcon(cx *core.Scope, tool agent.Tool) func() *core.SVG {
+	dark := cx.Dark
+	switch tool {
+	case agent.Pi:
+		return func() *core.SVG { return piMonoIcon(dark()) }
+	case agent.OpenCode:
+		return func() *core.SVG { return openCodeMonoIcon(dark()) }
+	case agent.Grok:
+		return func() *core.SVG { return xaiMonoIcon(dark()) }
+	}
+	return toolIcon(tool)
+}
+
+// DeepSeekIcon is DeepSeek's brand mark.
+func DeepSeekIcon() func() *core.SVG { return deepseekIcon }
 
 // toolIcon is a tool's mark, or a generic one for tools without one.
 func toolIcon(tool agent.Tool) func() *core.SVG {
@@ -100,6 +127,8 @@ func quotaIcon(p quota.Provider) func() *core.SVG {
 		return xaiIcon
 	case quota.Antigravity:
 		return antigravityIcon
+	case quota.DeepSeek:
+		return deepseekIcon
 	}
 	return lucide.Wallet
 }
@@ -113,6 +142,19 @@ func mark(cx *core.Scope, icon func() *core.SVG, size core.Points) core.Node {
 // leading is a mark as a chip's or option's leading content.
 func leading(icon func() *core.SVG) func(cx *core.Scope, size core.Points) core.Node {
 	return func(cx *core.Scope, size core.Points) core.Node { return mark(cx, icon, size-1) }
+}
+
+// monoSVG parses monochrome variants of a currentColor SVG: black for
+// light appearance and white for dark.
+func monoSVG(data []byte) func(dark bool) *core.SVG {
+	black := lazySVG(bytes.ReplaceAll(data, []byte("currentColor"), []byte("#000000")))
+	white := lazySVG(bytes.ReplaceAll(data, []byte("currentColor"), []byte("#FFFFFF")))
+	return func(dark bool) *core.SVG {
+		if dark {
+			return white()
+		}
+		return black()
+	}
 }
 
 // lazySVG parses once on first use, outside package initialization.

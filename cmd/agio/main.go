@@ -28,8 +28,7 @@ import (
 // settings are what the application keeps between runs. Empty choices
 // follow the system or pick automatically.
 type settings struct {
-	Disabled       []agent.Tool `yaml:"disabled,omitempty"`
-	DisabledModels []string     `yaml:"disabled_models,omitempty"`
+	DisabledModels []string `yaml:"disabled_models,omitempty"`
 	// Language is a language tag and Appearance "light" or "dark";
 	// ShortcutModifier "alt" moves the shortcuts outside macOS to Alt.
 	Language   string `yaml:"language,omitempty"`
@@ -53,6 +52,7 @@ type settings struct {
 	Editor        string          `yaml:"editor,omitempty"`
 	GitTool       string          `yaml:"git_tool,omitempty"`
 	Providers     []modelProvider `yaml:"providers,omitempty"`
+	Pi            []piProvider    `yaml:"pi,omitempty"`
 	BuiltinModels []builtinModel  `yaml:"builtin_models,omitempty"`
 	// NamingModel is the providers' model titling new tasks, none to keep
 	// their first message, NamingEffort its reasoning effort, empty for the
@@ -156,7 +156,7 @@ func main() {
 	st := openStore[settings]("settings")
 	ws := openStore[state]("state")
 	ws.update((*state).normalize)
-	h := openBackend(dir, home, st)
+	h, piSync := openBackend(dir, home, st)
 	// Tasks resume before their list is followed, which would drop those
 	// not resumed yet.
 	kept := restoreTasks(h, ws.get().Tasks)
@@ -164,23 +164,19 @@ func main() {
 	lang.Store("en")
 	al, aw := &alerts{}, &awake{}
 	nm := newNamer(h, st, func() string { return lang.Load().(string) })
-	// The agents and models turned on or off in the settings, the tasks and
-	// their projects are kept for next time; an agent stopping alerts, and
-	// one working keeps the computer awake as the settings ask, and new
-	// tasks are named.
+	// The models turned on or off in the settings, the tasks and their
+	// projects are kept for next time; an agent stopping alerts, and one
+	// working keeps the computer awake as the settings ask, and new tasks
+	// are named.
 	stop := h.Watch(func() {
 		s := h.State()
-		var disabled []agent.Tool
 		var models []string
 		for _, t := range s.Tools {
-			if t.Disabled {
-				disabled = append(disabled, t.Tool)
-			}
 			for _, id := range t.DisabledModels {
 				models = append(models, agent.Key(t.Tool, id))
 			}
 		}
-		st.update(func(s *settings) { s.Disabled, s.DisabledModels = disabled, models })
+		st.update(func(s *settings) { s.DisabledModels = models })
 		ws.update(func(w *state) { noteTasks(w, s, kept) })
 		working := false
 		for _, c := range s.Conversations {
@@ -198,17 +194,19 @@ func main() {
 	var window *windowKeeper
 	nsgo.Run(func(cx *core.Scope) core.Node {
 		reportUsage(cx, h, st)
-		a := newApp(cx, st, aw, nm)
+		model := chatview.Bind(cx, h)
+		a := newApp(cx, model, st, aw, nm)
 		a.discover = h.Discover
+		a.piSync = piSync
 		window = keepWindow(cx, ws)
 		cx.Effect(func() { lang.Store(i18n.Language(cx)) })
 		// Pressing an agent's notification shows its conversation.
 		selected := core.NewSignal(cx, shownFirst)
 		al.attach(cx, selected, func(id string) bool { return h.State().Conversation(id) != nil })
-		return chatview.App{Model: chatview.Bind(cx, h), Dir: dir, Name: agent.Client.Title, Updates: true, Icon: logo{},
+		return chatview.App{Model: model, Dir: dir, Name: agent.Client.Title, Updates: true, Icon: logo{},
 			Projects: func() []string { return ws.get().Projects }, SidebarOpen: window.open, SidebarWidth: window.width, Selected: selected,
 			Header: a.launchButtons, Settings: a.settingsCategories, SettingsKey: a.settingsKey,
-			SettingsSectionActions: a.sectionActions, SettingsCategory: a.category,
+			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category,
 			OnAppearanceChange: a.setAppearance, AltShortcuts: a.altShortcuts, ChromeStyle: a.chrome, Backdrop: a.grain()}
 	}, options...)
 	// The window closed: its place is kept, and its agents end with it.

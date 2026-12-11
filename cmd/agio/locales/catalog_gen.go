@@ -52,8 +52,10 @@ var Parameters = map[string][]string{
 	"AutomaticLauncher":   {"app"},
 	"LauncherMissing":     {"app"},
 	"OpenIn":              {"app"},
-	"ProviderModelLabel":  {"index"},
-	"RemoveProviderModel": {"index"},
+	"RemoveProviderModel": {"model"},
+	"EnableModel":         {"model"},
+	"FetchModelsFailed":   {"reason"},
+	"ProviderModelsCount": {"count", "enabled"},
 	"NamingFailed":        {"reason"},
 	"RemoveBuiltinModel":  {"model"},
 }
@@ -68,8 +70,10 @@ type Translation struct {
 	AutomaticLauncher   func(app string) string
 	LauncherMissing     func(app string) string
 	OpenIn              func(app string) string
-	ProviderModelLabel  func(index int) string
-	RemoveProviderModel func(index int) string
+	RemoveProviderModel func(model string) string
+	EnableModel         func(model string) string
+	FetchModelsFailed   func(reason string) string
+	ProviderModelsCount func(count int, enabled int) string
 	NamingFailed        func(reason string) string
 	RemoveBuiltinModel  func(model string) string
 }
@@ -85,6 +89,7 @@ const (
 	textLanguage
 	textLanguagePreference
 	textTheme
+	textAppearance
 	textThemePreference
 	textSystem
 	textLight
@@ -143,7 +148,7 @@ const (
 	textGitTool
 	textAutomatic
 	textHideLauncher
-	textModelServices
+	textProviders
 	textAbout
 	textProviderType
 	textProviderEmpty
@@ -153,12 +158,26 @@ const (
 	textProviderNamePlaceholder
 	textProviderBaseUrl
 	textProviderApiKey
-	textProviderModels
 	textAddProviderModel
 	textProviderModelsEmpty
 	textProviderModelPlaceholder
 	textRemoveProvider
-	textRemoveProviderDescription
+	textFetchModels
+	textFetchingModels
+	textCustomModel
+	textFetchedModel
+	textCustomModelName
+	textCustomModelNamePlaceholder
+	textCustomModelId
+	textPiProviders
+	textPiModelsFile
+	textPiModelsFileDetail
+	textPiProviderId
+	textPiProviderIdPlaceholder
+	textPiApi
+	textPiModel
+	textPiModelPlaceholder
+	textAddPiModel
 	textSettingsPrivacy
 	textSettingsStats
 	textSettingsStatsSend
@@ -180,7 +199,6 @@ const (
 	textTitleLanguage
 	textTitleLanguageDescription
 	textTitleLanguageInterface
-	textBuiltinAgent
 	textBuiltinModels
 	textAddBuiltinModel
 	textBuiltinModelsEmpty
@@ -197,6 +215,7 @@ var keyOfText = [numTexts]string{
 	"language",
 	"languagePreference",
 	"theme",
+	"appearance",
 	"themePreference",
 	"system",
 	"light",
@@ -255,7 +274,7 @@ var keyOfText = [numTexts]string{
 	"gitTool",
 	"automatic",
 	"hideLauncher",
-	"modelServices",
+	"providers",
 	"about",
 	"providerType",
 	"providerEmpty",
@@ -265,12 +284,26 @@ var keyOfText = [numTexts]string{
 	"providerNamePlaceholder",
 	"providerBaseUrl",
 	"providerApiKey",
-	"providerModels",
 	"addProviderModel",
 	"providerModelsEmpty",
 	"providerModelPlaceholder",
 	"removeProvider",
-	"removeProviderDescription",
+	"fetchModels",
+	"fetchingModels",
+	"customModel",
+	"fetchedModel",
+	"customModelName",
+	"customModelNamePlaceholder",
+	"customModelId",
+	"piProviders",
+	"piModelsFile",
+	"piModelsFileDetail",
+	"piProviderId",
+	"piProviderIdPlaceholder",
+	"piApi",
+	"piModel",
+	"piModelPlaceholder",
+	"addPiModel",
 	"settingsPrivacy",
 	"settingsStats",
 	"settingsStatsSend",
@@ -292,7 +325,6 @@ var keyOfText = [numTexts]string{
 	"titleLanguage",
 	"titleLanguageDescription",
 	"titleLanguageInterface",
-	"builtinAgent",
 	"builtinModels",
 	"addBuiltinModel",
 	"builtinModelsEmpty",
@@ -301,27 +333,29 @@ var keyOfText = [numTexts]string{
 }
 
 // textsEn are the messages without arguments in en.
-var textsEn = i18n.NewTexts("ApplicationGeneralLanguageLanguage preferenceThemeTheme preferenceFollow systemLightDarkLight colorsShown while the appearance is light.Dark colorsShown while the appearance is dark.Background grainScatters a fine film grain over the window behind the content.Grain strengthMistBlossomLagoonMeadowSunsetGraphiteAuroraDuskEmberCitrusOceanLilacNebulaMossCrimsonInkEnglish简体中文KeyboardShortcut modifierUse Alt for Agio shortcuts; text editing keeps Ctrl.CtrlAlt (like Command on macOS)PowerPrevent sleep while agents workKeeps the computer awake while agents work. The display can still turn off.Prevent screen lock while agents workKeeps the display on and the screen unlocked while agents work.AlertsSound when an agent stopsRises when it completes, falls when it fails.NoneChimeGlassMarimbaPopDigitalNotify when an agent stopsThe agent completedThe agent failedUntitled taskToolsTerminalDevelopment toolGit toolAutomaticDon't showModel servicesAboutOpenAI-compatibleNo model servicesAdd providerNew providerProvider namee.g. OpenAI or LocalBase URLAPI keyModelsAdd modelNo models yete.g. gpt-5-miniRemove providerRemoves this provider and its models.PrivacyStatisticsSend usage statisticsSend when Agio is open and used, and which agents messages go to, with no prompts, folders or personal data, to help improve Agio.TasksNamingTask naming modelChoose task naming modelTitles each task from its first message.Use first messageReasoning effortHow long the naming model thinks before titling; less is faster.Model defaultOffLowMediumHighMaxTitle languageTitles the naming model gives use this language.Same as interfaceBuilt-in agentModelsAdd modelNo models added. Add an OpenAI-compatible provider and model under Model services first.Context windowContext, e.g. 128k",
+var textsEn = i18n.NewTexts("ApplicationGeneralLanguageLanguage preferenceThemeAppearanceAppearanceFollow systemLightDarkLight colorsShown while the appearance is light.Dark colorsShown while the appearance is dark.Background grainScatters a fine film grain over the window behind the content.Grain strengthMistBlossomLagoonMeadowSunsetGraphiteAuroraDuskEmberCitrusOceanLilacNebulaMossCrimsonInkEnglish简体中文KeyboardShortcut modifierUse Alt for Agio shortcuts; text editing keeps Ctrl.CtrlAlt (like Command on macOS)PowerPrevent sleep while agents workKeeps the computer awake while agents work. The display can still turn off.Prevent screen lock while agents workKeeps the display on and the screen unlocked while agents work.AlertsSound when an agent stopsRises when it completes, falls when it fails.NoneChimeGlassMarimbaPopDigitalNotify when an agent stopsThe agent completedThe agent failedUntitled taskToolsTerminalDevelopment toolGit toolAutomaticDon't showProvidersAboutOpenAI-compatibleNo providersAdd providerNew providerProvider namee.g. OpenAI or LocalBase URLAPI keyCustom modelNo models yet; fetch theme.g. gpt-5-miniRemoveFetch modelsFetching…CustomFetchedModel nameDisplay nameModel IDPi's modelspi's models.jsonKept in Agio's configuration folder, where pi uses these providers in place of this computer's own models.json. pi's login and conversations stay as they are.Provider IDe.g. ollamaAPIModele.g. qwen2.5-coder:7bAdd modelPrivacyStatisticsSend usage statisticsSend when Agio is open and used, and which agents messages go to, with no prompts, folders or personal data, to help improve Agio.TasksNamingTask naming modelChoose task naming modelTitles each task from its first message.Use first messageReasoning effortHow long the naming model thinks before titling; less is faster.Model defaultOffLowMediumHighMaxTitle languageTitles the naming model gives use this language.Same as interfaceModelsAdd modelNo models added. Add a model service and model under Providers first.Context windowContext, e.g. 128k",
 	[]uint16{
-		11, 7, 8, 19, 5, 16, 13, 5, 4, 12, 36, 11, 35, 16, 62, 14,
-		4, 7, 6, 6, 6, 8, 6, 4, 5, 6, 5, 5, 6, 4, 7, 3,
-		7, 12, 8, 17, 52, 4, 27, 5, 31, 75, 37, 63, 6, 25, 45, 4,
-		5, 5, 7, 3, 7, 26, 19, 16, 13, 5, 8, 16, 8, 9, 10, 14,
-		5, 17, 17, 12, 12, 13, 20, 8, 7, 6, 9, 13, 15, 15, 37, 7,
-		10, 21, 130, 5, 6, 17, 24, 40, 17, 16, 64, 13, 3, 3, 6, 4,
-		3, 14, 48, 17, 14, 6, 9, 88, 14, 18,
+		11, 7, 8, 19, 5, 10, 10, 13, 5, 4, 12, 36, 11, 35, 16, 62,
+		14, 4, 7, 6, 6, 6, 8, 6, 4, 5, 6, 5, 5, 6, 4, 7,
+		3, 7, 12, 8, 17, 52, 4, 27, 5, 31, 75, 37, 63, 6, 25, 45,
+		4, 5, 5, 7, 3, 7, 26, 19, 16, 13, 5, 8, 16, 8, 9, 10,
+		9, 5, 17, 12, 12, 12, 13, 20, 8, 7, 12, 25, 15, 6, 12, 11,
+		6, 7, 10, 12, 8, 11, 16, 158, 11, 11, 3, 5, 21, 9, 7, 10,
+		21, 130, 5, 6, 17, 24, 40, 17, 16, 64, 13, 3, 3, 6, 4, 3,
+		14, 48, 17, 6, 9, 69, 14, 18,
 	})
 
 // textsZhHans are the messages without arguments in zh-Hans.
-var textsZhHans = i18n.NewTexts("应用通用语言语言偏好主题主题偏好跟随系统浅色深色浅色主题色外观为浅色时使用。深色主题色外观为深色时使用。背景噪点在内容后方的窗口背景上叠加细腻的噪点颗粒。噪点强度晨雾花朝澄湖青野晚霞石墨极光暮紫余烬柠夏海风丁香星云苔原绯夜墨蓝English简体中文键盘快捷键修饰键Agio 快捷键使用 Alt；文本编辑仍使用 Ctrl。CtrlAlt（如 macOS 的 Command）电源智能体工作时阻止休眠智能体工作时保持电脑不休眠。显示器仍可关闭。智能体工作时阻止锁屏智能体工作时保持显示器常亮、屏幕不锁定。提醒智能体停止时的音效完成时上扬，失败时下降。无叮咚玻璃木琴气泡电子智能体停止时发送通知智能体已完成智能体失败未命名任务工具终端开发工具Git 工具自动不显示模型服务关于OpenAI 兼容未添加模型服务添加提供商新提供商提供商名称例如 OpenAI 或本地服务Base URLAPI 密钥模型添加模型尚无模型例如 gpt-5-mini删除提供商删除此提供商及其模型。隐私统计发送使用统计发送 Agio 何时打开和使用，以及消息发给了哪些智能体，不含提示词、文件夹或个人信息，帮助改进 Agio。任务命名任务命名模型选择任务命名模型根据每条任务的首条消息生成标题。使用首条消息推理强度命名模型生成标题前的思考程度，越低越快。模型默认关闭低中高最高标题语言命名模型生成的标题使用此语言。跟随界面语言内置智能体模型添加模型尚未添加模型。请先在「模型服务」中添加 OpenAI 兼容服务和模型。上下文窗口上下文，如 128k",
+var textsZhHans = i18n.NewTexts("应用通用语言语言偏好主题外观外观跟随系统浅色深色浅色主题色外观为浅色时使用。深色主题色外观为深色时使用。背景噪点在内容后方的窗口背景上叠加细腻的噪点颗粒。噪点强度晨雾花朝澄湖青野晚霞石墨极光暮紫余烬柠夏海风丁香星云苔原绯夜墨蓝English简体中文键盘快捷键修饰键Agio 快捷键使用 Alt；文本编辑仍使用 Ctrl。CtrlAlt（如 macOS 的 Command）电源智能体工作时阻止休眠智能体工作时保持电脑不休眠。显示器仍可关闭。智能体工作时阻止锁屏智能体工作时保持显示器常亮、屏幕不锁定。提醒智能体停止时的音效完成时上扬，失败时下降。无叮咚玻璃木琴气泡电子智能体停止时发送通知智能体已完成智能体失败未命名任务工具终端开发工具Git 工具自动不显示提供商关于OpenAI 兼容未添加提供商添加提供商新提供商提供商名称例如 OpenAI 或本地服务Base URLAPI 密钥自定义模型尚无模型，点获取模型例如 gpt-5-mini删除获取模型正在获取…自定义自动获取模型名称显示的名称模型 IDpi 的模型设置pi 的 models.json保存在 Agio 的配置目录中，pi 用这些提供商代替本机自己的 models.json；pi 的登录和对话照旧。提供商 ID如 ollamaAPI 类型模型如 qwen2.5-coder:7b添加模型隐私统计发送使用统计发送 Agio 何时打开和使用，以及消息发给了哪些智能体，不含提示词、文件夹或个人信息，帮助改进 Agio。任务命名任务命名模型选择任务命名模型根据每条任务的首条消息生成标题。使用首条消息推理强度命名模型生成标题前的思考程度，越低越快。模型默认关闭低中高最高标题语言命名模型生成的标题使用此语言。跟随界面语言模型添加模型尚未添加模型。请先在「提供商」中添加模型服务和模型。上下文窗口上下文，如 128k",
 	[]uint16{
-		6, 6, 6, 12, 6, 12, 12, 6, 6, 15, 27, 15, 27, 12, 63, 12,
-		6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
-		7, 12, 6, 18, 56, 4, 30, 6, 30, 66, 30, 60, 6, 27, 36, 3,
-		6, 6, 6, 6, 6, 30, 18, 15, 15, 6, 6, 12, 10, 6, 9, 12,
-		6, 13, 21, 15, 12, 15, 29, 8, 10, 6, 12, 12, 17, 15, 33, 6,
-		6, 18, 140, 6, 6, 18, 24, 48, 18, 12, 60, 12, 6, 3, 3, 3,
-		6, 12, 45, 18, 15, 6, 12, 89, 15, 20,
+		6, 6, 6, 12, 6, 6, 6, 12, 6, 6, 15, 27, 15, 27, 12, 63,
+		12, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+		6, 7, 12, 6, 18, 56, 4, 30, 6, 30, 66, 30, 60, 6, 27, 36,
+		3, 6, 6, 6, 6, 6, 30, 18, 15, 15, 6, 6, 12, 10, 6, 9,
+		9, 6, 13, 18, 15, 12, 15, 29, 8, 10, 15, 30, 17, 6, 12, 15,
+		9, 12, 12, 15, 9, 18, 18, 123, 12, 10, 10, 6, 20, 12, 6, 6,
+		18, 140, 6, 6, 18, 24, 48, 18, 12, 60, 12, 6, 3, 3, 3, 6,
+		12, 45, 18, 6, 12, 78, 15, 20,
 	})
 
 // texts returns the messages without arguments in lang, nil for a
@@ -416,11 +450,17 @@ func Supply(lang string, t Translation) {
 	if t.OpenIn != nil {
 		s.OpenIn = t.OpenIn
 	}
-	if t.ProviderModelLabel != nil {
-		s.ProviderModelLabel = t.ProviderModelLabel
-	}
 	if t.RemoveProviderModel != nil {
 		s.RemoveProviderModel = t.RemoveProviderModel
+	}
+	if t.EnableModel != nil {
+		s.EnableModel = t.EnableModel
+	}
+	if t.FetchModelsFailed != nil {
+		s.FetchModelsFailed = t.FetchModelsFailed
+	}
+	if t.ProviderModelsCount != nil {
+		s.ProviderModelsCount = t.ProviderModelsCount
 	}
 	if t.NamingFailed != nil {
 		s.NamingFailed = t.NamingFailed
@@ -477,7 +517,14 @@ func Theme(cx *core.Scope) string { return textFor(cx, textTheme) }
 // Theme is the package's Theme in the language of msgs.
 func (msgs Messages) Theme() string { return msgs.text(textTheme) }
 
-// ThemePreference says "Theme preference"
+// Appearance says "Appearance"
+// in the language the app shows under cx.
+func Appearance(cx *core.Scope) string { return textFor(cx, textAppearance) }
+
+// Appearance is the package's Appearance in the language of msgs.
+func (msgs Messages) Appearance() string { return msgs.text(textAppearance) }
+
+// ThemePreference says "Appearance"
 // in the language the app shows under cx.
 func ThemePreference(cx *core.Scope) string { return textFor(cx, textThemePreference) }
 
@@ -993,12 +1040,12 @@ func (msgs Messages) OpenIn(app string) string {
 	}
 }
 
-// ModelServices says "Model services"
+// Providers says "Providers"
 // in the language the app shows under cx.
-func ModelServices(cx *core.Scope) string { return textFor(cx, textModelServices) }
+func Providers(cx *core.Scope) string { return textFor(cx, textProviders) }
 
-// ModelServices is the package's ModelServices in the language of msgs.
-func (msgs Messages) ModelServices() string { return msgs.text(textModelServices) }
+// Providers is the package's Providers in the language of msgs.
+func (msgs Messages) Providers() string { return msgs.text(textProviders) }
 
 // About says "About"
 // in the language the app shows under cx.
@@ -1014,7 +1061,7 @@ func ProviderType(cx *core.Scope) string { return textFor(cx, textProviderType) 
 // ProviderType is the package's ProviderType in the language of msgs.
 func (msgs Messages) ProviderType() string { return msgs.text(textProviderType) }
 
-// ProviderEmpty says "No model services"
+// ProviderEmpty says "No providers"
 // in the language the app shows under cx.
 func ProviderEmpty(cx *core.Scope) string { return textFor(cx, textProviderEmpty) }
 
@@ -1063,51 +1110,19 @@ func ProviderApiKey(cx *core.Scope) string { return textFor(cx, textProviderApiK
 // ProviderApiKey is the package's ProviderApiKey in the language of msgs.
 func (msgs Messages) ProviderApiKey() string { return msgs.text(textProviderApiKey) }
 
-// ProviderModels says "Models"
-// in the language the app shows under cx.
-func ProviderModels(cx *core.Scope) string { return textFor(cx, textProviderModels) }
-
-// ProviderModels is the package's ProviderModels in the language of msgs.
-func (msgs Messages) ProviderModels() string { return msgs.text(textProviderModels) }
-
-// AddProviderModel says "Add model"
+// AddProviderModel says "Custom model"
 // in the language the app shows under cx.
 func AddProviderModel(cx *core.Scope) string { return textFor(cx, textAddProviderModel) }
 
 // AddProviderModel is the package's AddProviderModel in the language of msgs.
 func (msgs Messages) AddProviderModel() string { return msgs.text(textAddProviderModel) }
 
-// ProviderModelsEmpty says "No models yet"
+// ProviderModelsEmpty says "No models yet; fetch them"
 // in the language the app shows under cx.
 func ProviderModelsEmpty(cx *core.Scope) string { return textFor(cx, textProviderModelsEmpty) }
 
 // ProviderModelsEmpty is the package's ProviderModelsEmpty in the language of msgs.
 func (msgs Messages) ProviderModelsEmpty() string { return msgs.text(textProviderModelsEmpty) }
-
-// ProviderModelLabel says "Model ID {index}"
-// in the language the app shows under cx.
-func ProviderModelLabel(cx *core.Scope, index int) string { return For(cx).ProviderModelLabel(index) }
-
-// ProviderModelLabel is the package's ProviderModelLabel in the language of msgs.
-func (msgs Messages) ProviderModelLabel(index int) string {
-	if i18n.IsPseudo(msgs.lang) {
-		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.ProviderModelLabel(index))
-	}
-	s := supplied.Load()
-	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if s != nil {
-			if f := (*s)[lang].ProviderModelLabel; f != nil {
-				return f(index)
-			}
-		}
-		switch lang {
-		case "", "en":
-			return "Model ID " + msgs.arg(i18n.FormatNumber("en", float64(index)))
-		case "zh-Hans":
-			return "模型 ID " + i18n.FormatNumber("zh-Hans", float64(index))
-		}
-	}
-}
 
 // ProviderModelPlaceholder says "e.g. gpt-5-mini"
 // in the language the app shows under cx.
@@ -1120,48 +1135,234 @@ func (msgs Messages) ProviderModelPlaceholder() string {
 	return msgs.text(textProviderModelPlaceholder)
 }
 
-// RemoveProviderModel says "Remove model {index}"
+// RemoveProviderModel says "Remove {model}"
 // in the language the app shows under cx.
-func RemoveProviderModel(cx *core.Scope, index int) string { return For(cx).RemoveProviderModel(index) }
+func RemoveProviderModel(cx *core.Scope, model string) string {
+	return For(cx).RemoveProviderModel(model)
+}
 
 // RemoveProviderModel is the package's RemoveProviderModel in the language of msgs.
-func (msgs Messages) RemoveProviderModel(index int) string {
+func (msgs Messages) RemoveProviderModel(model string) string {
 	if i18n.IsPseudo(msgs.lang) {
-		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.RemoveProviderModel(index))
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.RemoveProviderModel(model))
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
 		if s != nil {
 			if f := (*s)[lang].RemoveProviderModel; f != nil {
-				return f(index)
+				return f(model)
 			}
 		}
 		switch lang {
 		case "", "en":
-			return "Remove model " + msgs.arg(i18n.FormatNumber("en", float64(index)))
+			return "Remove " + msgs.arg(model)
 		case "zh-Hans":
-			return "删除模型 " + i18n.FormatNumber("zh-Hans", float64(index))
+			return "删除" + model
 		}
 	}
 }
 
-// RemoveProvider says "Remove provider"
+// RemoveProvider says "Remove"
 // in the language the app shows under cx.
 func RemoveProvider(cx *core.Scope) string { return textFor(cx, textRemoveProvider) }
 
 // RemoveProvider is the package's RemoveProvider in the language of msgs.
 func (msgs Messages) RemoveProvider() string { return msgs.text(textRemoveProvider) }
 
-// RemoveProviderDescription says "Removes this provider and its models."
+// EnableModel says "Enable {model}"
 // in the language the app shows under cx.
-func RemoveProviderDescription(cx *core.Scope) string {
-	return textFor(cx, textRemoveProviderDescription)
+func EnableModel(cx *core.Scope, model string) string { return For(cx).EnableModel(model) }
+
+// EnableModel is the package's EnableModel in the language of msgs.
+func (msgs Messages) EnableModel(model string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.EnableModel(model))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if s != nil {
+			if f := (*s)[lang].EnableModel; f != nil {
+				return f(model)
+			}
+		}
+		switch lang {
+		case "", "en":
+			return "Enable " + msgs.arg(model)
+		case "zh-Hans":
+			return "启用" + model
+		}
+	}
 }
 
-// RemoveProviderDescription is the package's RemoveProviderDescription in the language of msgs.
-func (msgs Messages) RemoveProviderDescription() string {
-	return msgs.text(textRemoveProviderDescription)
+// FetchModels says "Fetch models"
+// in the language the app shows under cx.
+func FetchModels(cx *core.Scope) string { return textFor(cx, textFetchModels) }
+
+// FetchModels is the package's FetchModels in the language of msgs.
+func (msgs Messages) FetchModels() string { return msgs.text(textFetchModels) }
+
+// FetchingModels says "Fetching…"
+// in the language the app shows under cx.
+func FetchingModels(cx *core.Scope) string { return textFor(cx, textFetchingModels) }
+
+// FetchingModels is the package's FetchingModels in the language of msgs.
+func (msgs Messages) FetchingModels() string { return msgs.text(textFetchingModels) }
+
+// FetchModelsFailed says "Failed to fetch models: {reason}"
+// in the language the app shows under cx.
+func FetchModelsFailed(cx *core.Scope, reason string) string {
+	return For(cx).FetchModelsFailed(reason)
 }
+
+// FetchModelsFailed is the package's FetchModelsFailed in the language of msgs.
+func (msgs Messages) FetchModelsFailed(reason string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.FetchModelsFailed(reason))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if s != nil {
+			if f := (*s)[lang].FetchModelsFailed; f != nil {
+				return f(reason)
+			}
+		}
+		switch lang {
+		case "", "en":
+			return "Failed to fetch models: " + msgs.arg(reason)
+		case "zh-Hans":
+			return "获取模型失败：" + reason
+		}
+	}
+}
+
+// CustomModel says "Custom"
+// in the language the app shows under cx.
+func CustomModel(cx *core.Scope) string { return textFor(cx, textCustomModel) }
+
+// CustomModel is the package's CustomModel in the language of msgs.
+func (msgs Messages) CustomModel() string { return msgs.text(textCustomModel) }
+
+// FetchedModel says "Fetched"
+// in the language the app shows under cx.
+func FetchedModel(cx *core.Scope) string { return textFor(cx, textFetchedModel) }
+
+// FetchedModel is the package's FetchedModel in the language of msgs.
+func (msgs Messages) FetchedModel() string { return msgs.text(textFetchedModel) }
+
+// CustomModelName says "Model name"
+// in the language the app shows under cx.
+func CustomModelName(cx *core.Scope) string { return textFor(cx, textCustomModelName) }
+
+// CustomModelName is the package's CustomModelName in the language of msgs.
+func (msgs Messages) CustomModelName() string { return msgs.text(textCustomModelName) }
+
+// CustomModelNamePlaceholder says "Display name"
+// in the language the app shows under cx.
+func CustomModelNamePlaceholder(cx *core.Scope) string {
+	return textFor(cx, textCustomModelNamePlaceholder)
+}
+
+// CustomModelNamePlaceholder is the package's CustomModelNamePlaceholder in the language of msgs.
+func (msgs Messages) CustomModelNamePlaceholder() string {
+	return msgs.text(textCustomModelNamePlaceholder)
+}
+
+// CustomModelId says "Model ID"
+// in the language the app shows under cx.
+func CustomModelId(cx *core.Scope) string { return textFor(cx, textCustomModelId) }
+
+// CustomModelId is the package's CustomModelId in the language of msgs.
+func (msgs Messages) CustomModelId() string { return msgs.text(textCustomModelId) }
+
+// ProviderModelsCount says "Models · {enabled}/{count} enabled"
+// in the language the app shows under cx.
+func ProviderModelsCount(cx *core.Scope, count int, enabled int) string {
+	return For(cx).ProviderModelsCount(count, enabled)
+}
+
+// ProviderModelsCount is the package's ProviderModelsCount in the language of msgs.
+func (msgs Messages) ProviderModelsCount(count int, enabled int) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.ProviderModelsCount(count, enabled))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if s != nil {
+			if f := (*s)[lang].ProviderModelsCount; f != nil {
+				return f(count, enabled)
+			}
+		}
+		switch lang {
+		case "", "en":
+			return "Models · " + msgs.arg(i18n.FormatNumber("en", float64(enabled))) + "/" + msgs.arg(i18n.FormatNumber("en", float64(count))) + " enabled"
+		case "zh-Hans":
+			return "模型 · " + i18n.FormatNumber("zh-Hans", float64(enabled)) + "/" + i18n.FormatNumber("zh-Hans", float64(count)) + " 已启用"
+		}
+	}
+}
+
+// PiProviders says "Pi's models"
+// in the language the app shows under cx.
+func PiProviders(cx *core.Scope) string { return textFor(cx, textPiProviders) }
+
+// PiProviders is the package's PiProviders in the language of msgs.
+func (msgs Messages) PiProviders() string { return msgs.text(textPiProviders) }
+
+// PiModelsFile says "pi's models.json"
+// in the language the app shows under cx.
+func PiModelsFile(cx *core.Scope) string { return textFor(cx, textPiModelsFile) }
+
+// PiModelsFile is the package's PiModelsFile in the language of msgs.
+func (msgs Messages) PiModelsFile() string { return msgs.text(textPiModelsFile) }
+
+// PiModelsFileDetail says "Kept in Agio's configuration folder, where pi uses these providers in place of this computer's own models.json. pi's login and conversations stay as they are."
+// in the language the app shows under cx.
+func PiModelsFileDetail(cx *core.Scope) string { return textFor(cx, textPiModelsFileDetail) }
+
+// PiModelsFileDetail is the package's PiModelsFileDetail in the language of msgs.
+func (msgs Messages) PiModelsFileDetail() string { return msgs.text(textPiModelsFileDetail) }
+
+// PiProviderId says "Provider ID"
+// in the language the app shows under cx.
+func PiProviderId(cx *core.Scope) string { return textFor(cx, textPiProviderId) }
+
+// PiProviderId is the package's PiProviderId in the language of msgs.
+func (msgs Messages) PiProviderId() string { return msgs.text(textPiProviderId) }
+
+// PiProviderIdPlaceholder says "e.g. ollama"
+// in the language the app shows under cx.
+func PiProviderIdPlaceholder(cx *core.Scope) string { return textFor(cx, textPiProviderIdPlaceholder) }
+
+// PiProviderIdPlaceholder is the package's PiProviderIdPlaceholder in the language of msgs.
+func (msgs Messages) PiProviderIdPlaceholder() string { return msgs.text(textPiProviderIdPlaceholder) }
+
+// PiApi says "API"
+// in the language the app shows under cx.
+func PiApi(cx *core.Scope) string { return textFor(cx, textPiApi) }
+
+// PiApi is the package's PiApi in the language of msgs.
+func (msgs Messages) PiApi() string { return msgs.text(textPiApi) }
+
+// PiModel says "Model"
+// in the language the app shows under cx.
+func PiModel(cx *core.Scope) string { return textFor(cx, textPiModel) }
+
+// PiModel is the package's PiModel in the language of msgs.
+func (msgs Messages) PiModel() string { return msgs.text(textPiModel) }
+
+// PiModelPlaceholder says "e.g. qwen2.5-coder:7b"
+// in the language the app shows under cx.
+func PiModelPlaceholder(cx *core.Scope) string { return textFor(cx, textPiModelPlaceholder) }
+
+// PiModelPlaceholder is the package's PiModelPlaceholder in the language of msgs.
+func (msgs Messages) PiModelPlaceholder() string { return msgs.text(textPiModelPlaceholder) }
+
+// AddPiModel says "Add model"
+// in the language the app shows under cx.
+func AddPiModel(cx *core.Scope) string { return textFor(cx, textAddPiModel) }
+
+// AddPiModel is the package's AddPiModel in the language of msgs.
+func (msgs Messages) AddPiModel() string { return msgs.text(textAddPiModel) }
 
 // SettingsPrivacy says "Privacy"
 // in the language the app shows under cx.
@@ -1339,13 +1540,6 @@ func TitleLanguageInterface(cx *core.Scope) string { return textFor(cx, textTitl
 // TitleLanguageInterface is the package's TitleLanguageInterface in the language of msgs.
 func (msgs Messages) TitleLanguageInterface() string { return msgs.text(textTitleLanguageInterface) }
 
-// BuiltinAgent says "Built-in agent"
-// in the language the app shows under cx.
-func BuiltinAgent(cx *core.Scope) string { return textFor(cx, textBuiltinAgent) }
-
-// BuiltinAgent is the package's BuiltinAgent in the language of msgs.
-func (msgs Messages) BuiltinAgent() string { return msgs.text(textBuiltinAgent) }
-
 // BuiltinModels says "Models"
 // in the language the app shows under cx.
 func BuiltinModels(cx *core.Scope) string { return textFor(cx, textBuiltinModels) }
@@ -1360,7 +1554,7 @@ func AddBuiltinModel(cx *core.Scope) string { return textFor(cx, textAddBuiltinM
 // AddBuiltinModel is the package's AddBuiltinModel in the language of msgs.
 func (msgs Messages) AddBuiltinModel() string { return msgs.text(textAddBuiltinModel) }
 
-// BuiltinModelsEmpty says "No models added. Add an OpenAI-compatible provider and model under Model services first."
+// BuiltinModelsEmpty says "No models added. Add a model service and model under Providers first."
 // in the language the app shows under cx.
 func BuiltinModelsEmpty(cx *core.Scope) string { return textFor(cx, textBuiltinModelsEmpty) }
 

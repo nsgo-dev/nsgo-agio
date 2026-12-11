@@ -53,6 +53,7 @@ type App struct {
 	Settings               func(own []ui.SettingsCategory) []ui.SettingsCategory
 	SettingsKey            func() string
 	SettingsSectionActions func(cx *core.Scope, section string) core.Node
+	SettingsHeaderActions  func(cx *core.Scope) core.Node
 	SettingsCategory       *core.Signal[string]
 	// ChromeStyle, when set, paints the window's chrome around the sidebar
 	// and the content's card, such as with a gradient; it is a StyleFunc.
@@ -264,7 +265,7 @@ func (a App) Render(cx *core.Scope) core.Node {
 		return node
 	})
 	return core.Group([]core.Node{shell, SettingsDialog{Model: m, Open: settingsOpen, Updates: a.Updates, Settings: a.Settings, Key: a.SettingsKey,
-		SectionActions: a.SettingsSectionActions, Category: a.SettingsCategory}})
+		SectionActions: a.SettingsSectionActions, HeaderActions: a.SettingsHeaderActions, Category: a.SettingsCategory}})
 }
 
 // page is the app's page of id, nil for none.

@@ -1,11 +1,15 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
+	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/oneo-me/nsgo-agio/agent"
 	"github.com/oneo-me/nsgo-agio/chatview"
 	"github.com/oneo-me/nsgo-agio/host"
@@ -13,26 +17,52 @@ import (
 )
 
 func TestSettingsApplyTheLanguageAndKeepProviders(t *testing.T) {
-	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude}, Disabled: []agent.Tool{agent.Claude},
 		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
 	t.Cleanup(func() { h.Close() })
 	st := &store[settings]{s: settings{Language: "zh-Hans"}}
+	var m *chatview.Model
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		a := newApp(cx, st, &awake{}, newNamer(h, st, func() string { return "en" }))
-		return chatview.App{Model: chatview.Bind(cx, h), Dir: t.TempDir(),
+		m = chatview.Bind(cx, h)
+		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "en" }))
+		return chatview.App{Model: m, Dir: t.TempDir(),
 			Header: a.launchButtons, Settings: a.settingsCategories, SettingsKey: a.settingsKey,
-			SettingsSectionActions: a.sectionActions, SettingsCategory: a.category,
+			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category,
 			OnAppearanceChange: a.setAppearance, AltShortcuts: a.altShortcuts}
 	}, nsgotest.Size(minWindowWidth, minWindowHeight))
+	settled := func(disabled bool) bool {
+		s, hs := m.State(), h.State()
+		return !hs.Discovering && hs.Tools[0].Disabled == disabled &&
+			!s.Discovering && s.Tools[0].Disabled == disabled && s.Tools[0].Ready() == hs.Tools[0].Ready()
+	}
 	app.Press("id:open-settings")
 	app.WaitFor("text:语言", 5*time.Second)
-	// Privacy ends the list under a section of its own.
+	// Privacy ends the list under a section of its own, and no provider
+	// shows until one is added.
 	app.WaitFor("text:关于", 5*time.Second)
+	app.WaitFor("text:未添加提供商", 5*time.Second)
+	// An agent added is looked for and offered; its page's title removes
+	// it beside the close button.
+	app.Press("role:button 添加提供商")
+	for _, name := range []string{"Claude Code", "DeepSeek", "OpenAI 兼容"} {
+		if !drawsIcon(app.Find("role:menuitem " + name)) {
+			t.Fatalf("the add menu's %s has no mark", name)
+		}
+	}
+	app.Press("text:Claude Code")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers) == 1 && st.get().Providers[0].Agent == agent.Claude })
+	app.WaitUntil(5*time.Second, func() bool { return settled(false) })
+	app.WaitFor("id:remove-provider", 5*time.Second)
+	app.WaitFor("id:settings-close", 5*time.Second)
+	app.Press("id:remove-provider")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers) == 0 && settled(true) })
 	app.Press("role:button 添加提供商")
 	app.Press("text:OpenAI 兼容")
 	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers) == 1 })
 	app.WaitFor("text:Base URL", 5*time.Second)
-	app.Press("role:button 删除提供商")
+	app.Press("id:add-model")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers[0].Models) == 1 })
+	app.Press("id:remove-provider")
 	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers) == 0 })
 	app.Press("text:通用")
 	app.Press("role:combobox 语言偏好")
@@ -43,21 +73,234 @@ func TestSettingsApplyTheLanguageAndKeepProviders(t *testing.T) {
 	}
 }
 
+// TestRemoveProviderRemovesThePageShown removes the provider whose page
+// is shown, though the title holding the button is built on another page.
+func TestRemoveProviderRemovesThePageShown(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude}, Disabled: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	st := &store[settings]{s: settings{
+		Language: "en",
+		Providers: []modelProvider{
+			{ID: "a", Name: "First"},
+			{ID: "b", Name: "Second"},
+			{ID: "c", Name: "Third"},
+		},
+	}}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := chatview.Bind(cx, h)
+		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "en" }))
+		return chatview.App{Model: m, Dir: t.TempDir(),
+			Settings: a.settingsCategories, SettingsKey: a.settingsKey,
+			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category}
+	}, nsgotest.Size(minWindowWidth, minWindowHeight))
+	app.Press("id:open-settings")
+	app.WaitFor("text:Second", 5*time.Second)
+	app.Press("text:Second")
+	app.WaitFor("id:remove-provider", 5*time.Second)
+	app.Press("id:remove-provider")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers) == 2 })
+	if ids := []string{st.get().Providers[0].ID, st.get().Providers[1].ID}; !slices.Equal(ids, []string{"a", "c"}) {
+		t.Fatalf("kept providers %v, want a and c", ids)
+	}
+	// The page goes on to the one listed in its place; going to another
+	// removes that one.
+	app.Press("text:First")
+	app.Press("id:remove-provider")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers) == 1 })
+	if id := st.get().Providers[0].ID; id != "c" {
+		t.Fatalf("kept provider %s, want c", id)
+	}
+}
+
+// TestOnlyAgentsAddedRun turns off the agents not added as providers.
+func TestOnlyAgentsAddedRun(t *testing.T) {
+	var s settings
+	if len(s.disabledAgents()) != len(agent.Tools) {
+		t.Fatalf("%d agents off with no providers, want all", len(s.disabledAgents()))
+	}
+	s.addAgent(agent.Claude)
+	if slices.Contains(s.disabledAgents(), agent.Claude) || len(s.disabledAgents()) != len(agent.Tools)-1 {
+		t.Fatalf("agents off %q after adding Claude Code", s.disabledAgents())
+	}
+}
+
+// TestServicesModels keeps the models a service lists once each, and names
+// tasks only with services' models turned on.
+func TestServicesModels(t *testing.T) {
+	var s settings
+	id := s.addProvider(deepseekKind, "DeepSeek")
+	p := s.Providers[0]
+	if p.url() != "https://api.deepseek.com" || len(p.Models) != 2 || !p.Models[0].Fetched {
+		t.Fatalf("DeepSeek starts as %+v", p)
+	}
+	s.fetchedModels(id, []string{"deepseek-chat", "deepseek-v4"})
+	if got := len(s.Providers[0].Models); got != 2 {
+		t.Fatalf("%d models after fetching, want 2", got)
+	}
+	model := s.Providers[0].Models[1].ID
+	s.NamingModel = modelReference{Provider: id, Model: model}
+	if _, _, ok := s.providerModel(s.NamingModel); !ok {
+		t.Fatal("a service's model turned on does not name tasks")
+	}
+	s.editProviderModel(id, model, func(m *providerModel) { m.Disabled = true })
+	if _, _, ok := s.providerModel(s.NamingModel); ok {
+		t.Fatal("a model turned off names tasks")
+	}
+	agentID := s.addAgent(agent.Claude)
+	if s.addAgent(agent.Claude) != agentID || len(s.addedAgents()) != 1 {
+		t.Fatal("an agent was added twice")
+	}
+	if _, _, ok := s.providerModel(modelReference{Provider: agentID}); ok {
+		t.Fatal("an agent names tasks")
+	}
+	s.removeProviderModel(id, model)
+	if s.NamingModel != (modelReference{}) {
+		t.Fatalf("naming kept the model removed: %+v", s.NamingModel)
+	}
+}
+
+// TestRefetchModels replaces the models fetched before with those listed
+// now, keeping the names and switches of those still listed and the
+// user's own models, and forgets the settings using one gone.
+func TestRefetchModels(t *testing.T) {
+	var s settings
+	id := s.addProvider("", "OpenRouter")
+	custom := s.addProviderModel(id)
+	s.editProviderModel(id, custom, func(m *providerModel) { m.Model = "kimi-k2" })
+	s.fetchedModels(id, []string{"gpt-5-mini", "qwen3-coder"})
+	models := s.Providers[0].Models
+	if len(models) != 3 || !models[0].Fetched || !models[1].Fetched || models[2].ID != custom {
+		t.Fatalf("models after fetching: %+v", models)
+	}
+	kept, gone := models[0].ID, models[1].ID
+	s.editProviderModel(id, kept, func(m *providerModel) { m.Name, m.Disabled = "GPT-5 mini", true })
+	s.NamingModel = modelReference{Provider: id, Model: gone}
+	s.addBuiltinModel(modelReference{Provider: id, Model: gone})
+	s.fetchedModels(id, []string{"gpt-5-mini", "deepseek-chat"})
+	models = s.Providers[0].Models
+	if len(models) != 3 {
+		t.Fatalf("models after fetching again: %+v", models)
+	}
+	if m := models[0]; m.ID != kept || m.Name != "GPT-5 mini" || !m.Disabled {
+		t.Fatalf("a model still listed lost its name or switch: %+v", m)
+	}
+	if m := models[1]; !m.Fetched || m.Model != "deepseek-chat" || m.Disabled {
+		t.Fatalf("a new model is %+v", m)
+	}
+	if models[2].ID != custom {
+		t.Fatalf("the custom model moved or went: %+v", models)
+	}
+	if s.NamingModel != (modelReference{}) {
+		t.Fatalf("naming kept a model no longer listed: %+v", s.NamingModel)
+	}
+	if len(s.BuiltinModels) != 0 {
+		t.Fatalf("builtin kept a model no longer listed: %+v", s.BuiltinModels)
+	}
+}
+
+// TestFetchModelsUI fetches models from a service endpoint and shows
+// fetched badges and toggle switches in the provider page.
+func TestFetchModelsUI(t *testing.T) {
+	fail := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail {
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error":{"message":"invalid key"}}`))
+			return
+		}
+		w.Write([]byte(`{"data":[{"id":"gpt-5-mini"},{"id":"gpt-5.4"}]}`))
+	}))
+	defer server.Close()
+
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude}, Disabled: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	st := &store[settings]{s: settings{
+		Language:  "en",
+		Providers: []modelProvider{{ID: "p1", Name: "OpenRouter", BaseURL: server.URL + "/v1", APIKey: "sk-test"}},
+	}}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := chatview.Bind(cx, h)
+		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "en" }))
+		return chatview.App{Model: m, Dir: t.TempDir(),
+			Settings: a.settingsCategories, SettingsKey: a.settingsKey,
+			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category}
+	}, nsgotest.Size(minWindowWidth, minWindowHeight))
+	app.Press("id:open-settings")
+	app.Press("text:OpenRouter")
+	app.WaitFor("id:fetch-models", 5*time.Second)
+	app.Press("id:fetch-models")
+	app.WaitFor("text:Failed to fetch models: 401 Unauthorized: invalid key", 5*time.Second)
+
+	fail = false
+	app.Press("id:fetch-models")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers[0].Models) == 2 })
+	app.WaitFor("text:Models · 2/2 enabled", 5*time.Second)
+	id := st.get().Providers[0].Models[0].ID
+	app.Press("id:model-" + id)
+	app.WaitUntil(5*time.Second, func() bool { return st.get().Providers[0].Models[0].Disabled })
+	app.WaitFor("text:Models · 1/2 enabled", 5*time.Second)
+}
+
+// TestPiModelsOnPisPage edits the Pi models settings on pi's page.
+func TestPiModelsOnPisPage(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Pi}, Disabled: []agent.Tool{agent.Pi},
+		Drivers: map[agent.Tool]agent.Driver{agent.Pi: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	s := settings{Language: "en"}
+	s.addAgent(agent.Pi)
+	st := &store[settings]{s: s}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := chatview.Bind(cx, h)
+		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "en" }))
+		return chatview.App{Model: m, Dir: t.TempDir(),
+			Settings: a.settingsCategories, SettingsKey: a.settingsKey,
+			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category}
+	}, nsgotest.Size(minWindowWidth, minWindowHeight))
+	app.Press("id:open-settings")
+	app.Press("text:" + agent.Pi.Name())
+	app.WaitFor("text:pi's models.json", 5*time.Second)
+	app.Press("id:add-pi-provider")
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Pi) == 1 })
+	p := st.get().Pi[0]
+	if p.API != piAPIs[0] {
+		t.Fatalf("a new provider speaks %q", p.API)
+	}
+	app.WaitFor("id:add-pi-model-"+p.ID, 5*time.Second)
+	app.Type("role:textbox Provider ID", "ollama")
+	app.Press("id:add-pi-model-" + p.ID)
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Pi[0].Models) == 1 })
+	app.Type("role:textbox Model ID", "qwen")
+	app.Press("role:combobox API")
+	app.Press("text:Anthropic Messages")
+	app.WaitUntil(5*time.Second, func() bool {
+		p := st.get().Pi[0]
+		return p.Name == "ollama" && p.API == "anthropic-messages" && p.Models[0].Model == "qwen"
+	})
+	app.Press("id:remove-pi-model-" + st.get().Pi[0].Models[0].ID)
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Pi[0].Models) == 0 })
+	app.Press("id:remove-pi-provider-" + p.ID)
+	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Pi) == 0 })
+}
+
 // TestColorSchemes keeps a scheme chosen for each appearance, which shows
 // only in its own.
 func TestColorSchemes(t *testing.T) {
-	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude}, Disabled: []agent.Tool{agent.Claude},
 		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
 	t.Cleanup(func() { h.Close() })
 	st := &store[settings]{s: settings{Appearance: "light"}}
 	var accent func() core.Color
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		a := newApp(cx, st, &awake{}, newNamer(h, st, func() string { return "en" }))
+		m := chatview.Bind(cx, h)
+		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "en" }))
 		accent = func() core.Color { return core.Untracked(cx, cx.Palette).Accent }
-		return chatview.App{Model: chatview.Bind(cx, h), Dir: t.TempDir(),
+		return chatview.App{Model: m, Dir: t.TempDir(),
 			Settings: a.settingsCategories, SettingsKey: a.settingsKey, SettingsCategory: a.category}
 	}, nsgotest.Size(minWindowWidth, minWindowHeight))
 	app.Press("id:open-settings")
+	app.Press("text:Theme")
 	app.WaitFor("text:Light colors", 5*time.Second)
 	if len(lightSchemes) != 8 || len(darkSchemes) != 8 {
 		t.Fatalf("%d light and %d dark schemes, want 8 of each", len(lightSchemes), len(darkSchemes))
@@ -103,13 +346,14 @@ func TestLogoFollowsTheAccent(t *testing.T) {
 // TestGrain scatters the grain behind the window once the settings turn it
 // on, as strong as they say.
 func TestGrain(t *testing.T) {
-	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude}, Disabled: []agent.Tool{agent.Claude},
 		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
 	t.Cleanup(func() { h.Close() })
 	st := &store[settings]{}
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		a := newApp(cx, st, &awake{}, newNamer(h, st, func() string { return "en" }))
-		return chatview.App{Model: chatview.Bind(cx, h), Dir: t.TempDir(), Backdrop: a.grain(),
+		m := chatview.Bind(cx, h)
+		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "en" }))
+		return chatview.App{Model: m, Dir: t.TempDir(), Backdrop: a.grain(),
 			Settings: a.settingsCategories, SettingsKey: a.settingsKey, SettingsCategory: a.category}
 	}, nsgotest.Size(minWindowWidth, minWindowHeight))
 	if app.Exists("grain") {
@@ -119,9 +363,49 @@ func TestGrain(t *testing.T) {
 		t.Fatalf("grain strength = %d, want the default", st.get().grainAmount())
 	}
 	app.Press("id:open-settings")
+	app.Press("text:Theme")
 	app.Press("role:switch Background grain")
 	if !st.get().Grain {
 		t.Fatal("the switch left the grain off")
 	}
 	app.WaitFor("backdrop >> grain", 5*time.Second)
+}
+
+func TestSettingsSections(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude}, Disabled: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	st := &store[settings]{}
+	var categories []ui.SettingsCategory
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := chatview.Bind(cx, h)
+		a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "en" }))
+		categories = a.settingsCategories([]ui.SettingsCategory{{ID: "agents"}, {ID: "updates"}})
+		return core.Group(nil)
+	})
+	sections := map[string]string{}
+	for _, c := range categories {
+		sections[c.ID] = c.Section
+	}
+	for id, want := range map[string]string{
+		"general": "Application", "theme": "Application",
+		"naming": "Tasks", "alerts": "Tasks", "power": "Tasks", "tools": "Tasks",
+		noProvidersCategory: "Providers",
+		"privacy":           "About", "updates": "About",
+	} {
+		if sections[id] != want {
+			t.Errorf("%s is under %q, want %q", id, sections[id], want)
+		}
+	}
+	if _, ok := sections["agents"]; ok {
+		t.Error("agents still has a separate page under Tasks")
+	}
+}
+
+// drawsIcon reports whether v or a view in it draws an icon.
+func drawsIcon(v *nsgotest.View) bool {
+	if v.Kind.String() == "canvas" {
+		return true
+	}
+	return slices.ContainsFunc(v.Children, drawsIcon)
 }

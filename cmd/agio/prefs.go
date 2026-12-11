@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/oneo-me/nsgo-agio/chatview"
 	"github.com/oneo-me/nsgo-agio/cmd/agio/locales"
 	"github.com/oneo-me/nsgo-agio/internal/launchers"
 )
@@ -19,22 +20,30 @@ import (
 // them as they change.
 type app struct {
 	cx       *core.Scope
+	model    *chatview.Model
 	st       *store[settings]
 	aw       *awake
 	namer    *namer
 	discover func()
+	piSync   func(before, after settings)
 	// rev counts the changes made here, which the controls follow.
 	rev *core.Signal[int]
 	// category is the settings' page shown.
 	category *core.Signal[string]
+	// fetching are the services whose models are being fetched, and
+	// fetchFailed why fetching failed, by provider ID, until they fetch
+	// again.
+	fetching    map[string]bool
+	fetchFailed map[string]string
 	// installed are this computer's launchers, once found.
 	installed []launchers.Installed
 }
 
 // newApp applies the saved language and appearance, looks for the
 // launchers off the engine and follows why naming fails.
-func newApp(cx *core.Scope, st *store[settings], aw *awake, nm *namer) *app {
-	a := &app{cx: cx, st: st, aw: aw, namer: nm, rev: core.NewSignal(cx, 0), category: core.NewSignal(cx, "")}
+func newApp(cx *core.Scope, model *chatview.Model, st *store[settings], aw *awake, nm *namer) *app {
+	a := &app{cx: cx, model: model, st: st, aw: aw, namer: nm, rev: core.NewSignal(cx, 0), category: core.NewSignal(cx, ""),
+		fetching: map[string]bool{}, fetchFailed: map[string]string{}}
 	nm.onChange(func() { cx.Post(func() { a.rev.Update(func(n int) int { return n + 1 }) }) })
 	s := st.get()
 	cx.SetLocale(s.Language)
@@ -52,14 +61,18 @@ func newApp(cx *core.Scope, st *store[settings], aw *awake, nm *namer) *app {
 
 // change edits the settings, saving them, and has what shows them follow.
 func (a *app) change(fn func(s *settings)) {
-	before := a.st.get().builtinCatalogSignature()
+	before := a.st.get()
 	a.st.update(fn)
 	after := a.st.get()
 	a.aw.follow(after)
 	a.rev.Update(func(n int) int { return n + 1 })
-	if a.discover != nil && before != after.builtinCatalogSignature() {
+	if a.piSync != nil && piChanged(before, after) {
+		a.piSync(before, after)
+	}
+	if a.discover != nil && before.builtinCatalogSignature() != after.builtinCatalogSignature() {
 		a.discover()
 	}
+	a.refreshQuotas(changedQuotas(before.allProviders(), after.allProviders()))
 }
 
 // get reads the settings in a binding, which follows their changes.
@@ -105,20 +118,32 @@ const altShortcut = "alt"
 // values they show, so typing keeps its place.
 func (a *app) settingsKey() string {
 	s := a.get()
+	providers := s.allProviders()
 	var b strings.Builder
-	fmt.Fprint(&b, len(s.Providers), a.namer.lastFailure(), ";")
-	for _, p := range s.Providers {
-		fmt.Fprint(&b, p.ID, len(p.Models), ";")
+	fmt.Fprint(&b, len(providers), a.namer.lastFailure(), a.cx.Dark(), ";")
+	for _, p := range providers {
+		fmt.Fprint(&b, p.ID, p.Agent, len(p.Models), enabledModels(p), a.fetching[p.ID], a.fetchFailed[p.ID], ";")
+		for _, m := range p.Models {
+			fmt.Fprint(&b, m.Fetched, ",")
+		}
+	}
+	for _, p := range s.Pi {
+		fmt.Fprint(&b, "pi", p.ID, len(p.Models), ";")
 	}
 	for _, bm := range s.BuiltinModels {
 		fmt.Fprint(&b, bm.Provider, ":", bm.Model, ";")
+	}
+	if a.model != nil {
+		for _, t := range a.model.State().Tools {
+			fmt.Fprint(&b, t.Tool, t.Path, len(t.DisabledModels), ";")
+		}
 	}
 	return b.String()
 }
 
 // settingsCategories group the pages under the application, its tasks and
-// the model services, with privacy and updates last; own are chatview's
-// agents and updates.
+// the providers, with privacy and updates last; own are chatview's agents
+// and updates.
 func (a *app) settingsCategories(own []ui.SettingsCategory) []ui.SettingsCategory {
 	m := a.msgs()
 	general := ui.SettingsCategory{
@@ -128,8 +153,28 @@ func (a *app) settingsCategories(own []ui.SettingsCategory) []ui.SettingsCategor
 				ID: "language", Title: m.Language(),
 				Keywords: []string{"language", "English", "中文", "语言", m.System()},
 				Control:  a.selectChoice(func(s *settings) *string { return &s.Language }, m.LanguagePreference(), []string{"", "en", "zh-Hans"}, a.choiceName),
-			}, {
-				ID: "theme", Title: m.Theme(),
+			}},
+		}},
+	}
+	if runtime.GOOS != "darwin" {
+		general.Groups = append(general.Groups, ui.SettingsGroup{
+			ID: "keyboard", Title: m.Keyboard(), Items: []ui.SettingsItem{{
+				ID: "shortcut", Title: m.ShortcutModifier(), Description: m.ShortcutModifierDescription(),
+				Keywords: []string{"keyboard", "shortcut", "Ctrl", "Alt", "Command", "键盘", "快捷键"},
+				Control: a.selectChoice(func(s *settings) *string { return &s.ShortcutModifier }, m.ShortcutModifier(), []string{"", altShortcut}, func(v string) string {
+					if v == altShortcut {
+						return m.ShortcutAlt()
+					}
+					return m.ShortcutCtrl()
+				}),
+			}},
+		})
+	}
+	theme := ui.SettingsCategory{
+		ID: "theme", Title: m.Theme(), Icon: lucide.Palette,
+		Groups: []ui.SettingsGroup{{
+			ID: "theme", Items: []ui.SettingsItem{{
+				ID: "appearance", Title: m.Appearance(),
 				Keywords: []string{"appearance", "theme", "system", "light", "dark", "外观", "主题", "浅色", "深色", m.System()},
 				Control:  a.selectChoice(func(s *settings) *string { return &s.Appearance }, m.ThemePreference(), []string{"", "light", "dark"}, a.choiceName),
 			}, {
@@ -154,20 +199,6 @@ func (a *app) settingsCategories(own []ui.SettingsCategory) []ui.SettingsCategor
 					OnChange: func(v float64) { a.change(func(s *settings) { s.GrainAmount = int(v) }) }},
 			}},
 		}},
-	}
-	if runtime.GOOS != "darwin" {
-		general.Groups = append(general.Groups, ui.SettingsGroup{
-			ID: "keyboard", Title: m.Keyboard(), Items: []ui.SettingsItem{{
-				ID: "shortcut", Title: m.ShortcutModifier(), Description: m.ShortcutModifierDescription(),
-				Keywords: []string{"keyboard", "shortcut", "Ctrl", "Alt", "Command", "键盘", "快捷键"},
-				Control: a.selectChoice(func(s *settings) *string { return &s.ShortcutModifier }, m.ShortcutModifier(), []string{"", altShortcut}, func(v string) string {
-					if v == altShortcut {
-						return m.ShortcutAlt()
-					}
-					return m.ShortcutCtrl()
-				}),
-			}},
-		})
 	}
 	power := ui.SettingsCategory{
 		ID: "power", Title: m.Power(), Icon: lucide.Zap,
@@ -229,11 +260,10 @@ func (a *app) settingsCategories(own []ui.SettingsCategory) []ui.SettingsCategor
 			}),
 		})
 	}
-	// The application's own pages, then those of its tasks: the agents
-	// they run, how they are named, how they alert and the tools they open
-	// in.
-	application := []ui.SettingsCategory{general, power}
-	tasks := []ui.SettingsCategory{own[0], a.builtinSettings(), a.namingSettings(), alerts, tools}
+	// The application's own pages, then those of its tasks: how they are
+	// named, how they alert, power and the tools they open in.
+	application := []ui.SettingsCategory{general, theme}
+	tasks := []ui.SettingsCategory{a.namingSettings(), alerts, power, tools}
 	for i := range application {
 		application[i].Section = m.Application()
 	}
@@ -250,12 +280,21 @@ func (a *app) settingsCategories(own []ui.SettingsCategory) []ui.SettingsCategor
 	return append(categories, about...)
 }
 
-// sectionActions add a model service from its section's heading.
+// sectionActions add a provider from its section's heading.
 func (a *app) sectionActions(cx *core.Scope, section string) core.Node {
-	if section == a.msgs().ModelServices() {
+	if section == a.msgs().Providers() {
 		return a.addProviderButton(cx)
 	}
 	return nil
+}
+
+// headerActions end a provider's page's title with its removal. The title
+// is not built again as the page changes, so it follows the page shown.
+func (a *app) headerActions(*core.Scope) core.Node {
+	return core.Show{
+		When: func() bool { _, ok := a.providerPage(); return ok },
+		Then: func(*core.Scope) core.Node { return a.removeProviderButton() },
+	}
 }
 
 // choiceName names a language or appearance choice.
@@ -351,10 +390,10 @@ func (a *app) soundName(id string) string {
 
 // textInput is a settings field holding what the user types, which it
 // reports: normalizing may change what is saved while the user is typing.
-func textInput(initial, label, placeholder string, secure bool, apply func(string)) core.Node {
+func textInput(initial, label, placeholder string, secure bool, width core.Points, apply func(string)) core.Node {
 	return core.Func(func(cx *core.Scope) core.Node {
 		value := core.NewSignal(cx, initial)
-		s := core.Style{Width: core.Pt(256), MaxWidth: core.Pct(100), FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}
+		s := core.Style{Width: core.Pt(width), MaxWidth: core.Pct(100), FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}
 		return ui.Input{Value: value.Get, Label: label, Placeholder: placeholder, Masked: secure, Style: s,
 			OnChange: func(text string) {
 				value.Set(text)
