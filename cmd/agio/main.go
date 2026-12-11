@@ -29,6 +29,11 @@ import (
 // follow the system or pick automatically.
 type settings struct {
 	DisabledModels []string `yaml:"disabled_models,omitempty"`
+	// LegacyDisabled are the agents turned off by a version before agents
+	// were added as providers, which had the others on; AgentsMigrated
+	// records that those were carried over (agents.go).
+	LegacyDisabled []agent.Tool `yaml:"disabled,omitempty"`
+	AgentsMigrated bool         `yaml:"agents_migrated,omitempty"`
 	// Language is a language tag and Appearance "light" or "dark";
 	// ShortcutModifier "alt" moves the shortcuts outside macOS to Alt.
 	Language   string `yaml:"language,omitempty"`
@@ -71,6 +76,8 @@ type store[T any] struct {
 	path string
 	mu   sync.Mutex
 	s    T
+	// existed is whether an earlier run kept the value.
+	existed bool
 }
 
 // openStore reads name.yaml in Agio's directory under the user's
@@ -89,6 +96,7 @@ func loadStore[T any](dir, name string) *store[T] {
 	st := &store[T]{path: filepath.Join(dir, name+".yaml")}
 	data, err := os.ReadFile(st.path)
 	if err == nil {
+		st.existed = true
 		if err := yaml.Unmarshal(data, &st.s); err != nil {
 			log.Printf("read %s: %v", st.path, err)
 		}
@@ -103,6 +111,7 @@ func loadStore[T any](dir, name string) *store[T] {
 		log.Printf("read %s: %v", legacy, err)
 		return st
 	}
+	st.existed = true
 	if st.save() {
 		os.Remove(legacy)
 	}
@@ -153,6 +162,8 @@ func main() {
 		dir = home
 	}
 	st := openStore[settings]("settings")
+	existed := st.existed
+	st.update(func(s *settings) { s.migrateAgents(existed) })
 	ws := openStore[state]("state")
 	ws.update((*state).normalize)
 	h, piSync := openBackend(dir, home, ws.get().lastModel(), st)
