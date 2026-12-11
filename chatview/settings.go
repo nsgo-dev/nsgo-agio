@@ -77,6 +77,10 @@ func agentsKey(cx *core.Scope, m *Model) string {
 	msgs := locales.For(cx)
 	s := m.State()
 	for _, t := range s.Tools {
+		// The built-in agent's models are the application's settings, which its own key follows; the catalog echoes them after looking for the agent again, and following it would rebuild the page a moment after each edit, under the user's typing.
+		if t.Tool == agent.Builtin {
+			continue
+		}
 		b.WriteString(t.Tool.Name() + toolStatus(msgs, t, s.Discovering) + fmt.Sprint(t.Ready(), len(t.Catalog.Models)) + "\n")
 	}
 	b.WriteString(i18n.Language(cx))

@@ -4,4 +4,5 @@
 
 ### Fixed
 
-- Models that Claude Code lists through a gateway keep their own names instead of being called Claude. (#23 by @houko)
+- Models that Claude Code lists through a gateway are named after it, as everyapi/gpt-6.2-astra with EveryAPI's mark under their own heading in the model picker, instead of being called Claude. (#23 by @houko)
+- Typing into a built-in Agio provider's fields no longer loses characters when Agio looks for the agent again. (#23 by @houko)

@@ -233,9 +233,11 @@ func tierLabel(m locales.Messages, t agent.Tier) string {
 }
 
 // modelGroup heads a model's tool, with the provider for tools that route to
-// several, as in "pi · anthropic".
+// several, as in "pi · anthropic", and for Claude Code's models served by a
+// gateway, as in "Claude Code · everyapi".
 func modelGroup(m agent.Model) string {
-	if (m.Tool == agent.Pi || m.Tool == agent.Builtin) && m.Provider != "" {
+	routed := m.Tool == agent.Pi || m.Tool == agent.Builtin || m.Tool == agent.Claude && m.Provider != "Anthropic"
+	if routed && m.Provider != "" {
 		return m.Tool.Name() + " · " + m.Provider
 	}
 	return m.Tool.Name()

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/oneo-me/nsgo-agio/agent"
 	"github.com/oneo-me/nsgo-agio/internal/childproc"
@@ -172,11 +173,14 @@ func catalog(models []modelInfo) agent.Catalog {
 			name = firstNonEmpty(strings.TrimSpace(name), concrete)
 		}
 		// Claude's own models are named with the family, as Claude Code
-		// does; a gateway's other models keep their names.
-		if isClaude(name, concrete) && !strings.HasPrefix(strings.ToLower(name), "claude") {
+		// does; a gateway's other models with the gateway, as everyapi/gpt-6.2-astra.
+		provider := "Anthropic"
+		if gateway := gatewayOf(id, name); gateway != "" {
+			name, provider = gateway+"/"+name, gateway
+		} else if isClaude(name) && !strings.HasPrefix(strings.ToLower(name), "claude") {
 			name = "Claude " + name
 		}
-		model := agent.Model{Tool: agent.Claude, ID: id, Name: name, Provider: "Anthropic", Detail: concrete, Images: true}
+		model := agent.Model{Tool: agent.Claude, ID: id, Name: name, Provider: provider, Detail: concrete, Images: true}
 		if m.SupportsEffort == nil || *m.SupportsEffort {
 			for _, level := range m.SupportedEffortLevels {
 				if !agent.ThinkingOff(level) {
@@ -283,14 +287,34 @@ func (d *Driver) projectsDir() string {
 	return filepath.Join(home, ".claude", "projects")
 }
 
-// isClaude says whether a model is one of Claude's, by its id or its
-// family's name.
-func isClaude(name, id string) bool {
-	if strings.Contains(strings.ToLower(id), "claude") {
-		return true
-	}
+// isClaude says whether a model is one of Claude's by its family's name.
+// Not by its id: gateways list their other models under ids starting with
+// claude-, such as claude-everyapi-gpt-6.2-astra-f1281652.
+func isClaude(name string) bool {
 	family, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(name)), " ")
 	return slices.Contains([]string{"claude", "opus", "sonnet", "haiku", "fable"}, family)
+}
+
+// gatewayOf is the gateway serving a model Claude Code lists through it,
+// which names it claude-<gateway>-<name>-<hash>, as
+// claude-everyapi-gpt-6.2-astra-f1281652; empty for Claude's own models.
+func gatewayOf(id, name string) string {
+	rest, ok := strings.CutPrefix(id, "claude-")
+	if !ok || name == "" || isClaude(name) {
+		return ""
+	}
+	// The id spells the name with what it cannot hold as dashes, as qwen2.5-3b for qwen2.5:3b.
+	spelled := strings.Map(func(r rune) rune {
+		if r == '.' || r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return '-'
+	}, name)
+	gateway, _, ok := strings.Cut(rest, "-"+spelled+"-")
+	if !ok || gateway == "" || strings.Contains(gateway, "-") {
+		return ""
+	}
+	return gateway
 }
 
 func firstNonEmpty(values ...string) string {

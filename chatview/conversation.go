@@ -515,7 +515,7 @@ func (v Conversation) modelRows(cx *core.Scope, query, selected string, choose f
 	tool, _ := agent.ParseKey(c.Model)
 	var rows []core.Node
 	group, count := "", 0
-	for _, mo := range offered(s, c.Model) {
+	for _, mo := range byGroup(offered(s, c.Model)) {
 		if locked(c) && mo.Tool != tool {
 			continue // a conversation switches its agent only between runs
 		}
@@ -548,6 +548,19 @@ func (v Conversation) modelRows(cx *core.Scope, query, selected string, choose f
 		return t
 	}
 	return core.View{Style: core.Style{Gap: 1}, Children: rows}
+}
+
+// byGroup puts each group's models together, the groups in the order they
+// first come, so a group is headed once.
+func byGroup(models []agent.Model) []agent.Model {
+	order := map[string]int{}
+	for _, mo := range models {
+		if _, ok := order[modelGroup(mo)]; !ok {
+			order[modelGroup(mo)] = len(order)
+		}
+	}
+	slices.SortStableFunc(models, func(x, y agent.Model) int { return order[modelGroup(x)] - order[modelGroup(y)] })
+	return models
 }
 
 // modelGroupHeading names a group of models.

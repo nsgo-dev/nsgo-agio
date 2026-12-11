@@ -120,6 +120,10 @@ func modelIcon(m agent.Model) func() *core.SVG {
 	if m.Tool == agent.Pi && m.Provider != "" {
 		return providerIcon(m.Provider)
 	}
+	// A model an agent reaches through EveryAPI wears its mark.
+	if m.Provider == "everyapi" {
+		return everyAPIIcon
+	}
 	return toolIcon(m.Tool)
 }
 
