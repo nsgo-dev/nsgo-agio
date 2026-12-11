@@ -18,7 +18,8 @@ const maxOutput = 16 << 10
 
 // Start opens or resumes a thread in o.Dir.
 func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit func(error)) (agent.Session, agent.Info, error) {
-	s := &session{emitter: agent.NewEmitter(onEvent), settings: o.Settings, outputs: map[string]string{}, ready: make(chan struct{})}
+	// A new thread counts tokens from nothing; a resumed one from its first report.
+	s := &session{emitter: agent.NewEmitter(onEvent), settings: o.Settings, outputs: map[string]string{}, ready: make(chan struct{}), countedTokens: o.Cursor == ""}
 	exited := make(chan error, 1)
 	cmd := d.command(o.Dir)
 	cmd.Env = agent.MergeEnv(cmd.Environ(), o.Env)
@@ -98,9 +99,12 @@ type session struct {
 
 	mu       sync.Mutex
 	settings agent.Settings
-	running  bool
-	turn     string
-	settled  chan struct{}
+	// tokensIn and tokensOut are the thread's totals last reported, counted once countedTokens is set.
+	tokensIn, tokensOut int64
+	countedTokens       bool
+	running             bool
+	turn                string
+	settled             chan struct{}
 	// outputs accumulate streamed command output by item.
 	outputs map[string]string
 	// reasoning is the last reasoning part, to separate parts.
@@ -295,11 +299,24 @@ func (s *session) handle(m message) {
 				Last struct {
 					TotalTokens int64 `json:"totalTokens"`
 				} `json:"last"`
+				Total struct {
+					InputTokens  int64 `json:"inputTokens"`
+					OutputTokens int64 `json:"outputTokens"`
+				} `json:"total"`
 				ModelContextWindow int64 `json:"modelContextWindow"`
 			} `json:"tokenUsage"`
 		}
 		if json.Unmarshal(m.Params, &p) == nil {
-			emit(agent.Event{Type: agent.Usage, Tokens: p.TokenUsage.Last.TotalTokens, Window: p.TokenUsage.ModelContextWindow})
+			// The thread's totals grow by what each call read and wrote; a resumed thread's first report only sets where they start.
+			total := p.TokenUsage.Total
+			s.mu.Lock()
+			in, out := total.InputTokens-s.tokensIn, total.OutputTokens-s.tokensOut
+			if !s.countedTokens {
+				in, out = 0, 0
+			}
+			s.tokensIn, s.tokensOut, s.countedTokens = total.InputTokens, total.OutputTokens, true
+			s.mu.Unlock()
+			emit(agent.Event{Type: agent.Usage, Tokens: p.TokenUsage.Last.TotalTokens, Window: p.TokenUsage.ModelContextWindow, Input: max(in, 0), Output: max(out, 0)})
 		}
 	case "thread/name/updated":
 		var p struct {

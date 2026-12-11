@@ -243,6 +243,28 @@ func modelGroup(m agent.Model) string {
 	return m.Tool.Name()
 }
 
+// turnStats are a turn's tokens, read and written, and how fast its model wrote, over the time its calls took or else the turn's; none while the agent reports none.
+func turnStats(m locales.Messages, t *transcript.Turn) []string {
+	total := t.Input + t.Output
+	if total <= 0 {
+		return nil
+	}
+	stats := []string{m.TurnTokens(formatTokens(total))}
+	took := t.Generating
+	if took <= 0 && !t.Started.IsZero() && t.Ended.After(t.Started) {
+		took = t.Ended.Sub(t.Started)
+	}
+	if t.Output > 0 && took > 0 {
+		speed := float64(t.Output) / took.Seconds()
+		format := "%.0f"
+		if speed < 10 {
+			format = "%.1f"
+		}
+		stats = append(stats, m.TurnSpeed(fmt.Sprintf(format, speed)))
+	}
+	return stats
+}
+
 func formatTokens(n int64) string {
 	switch {
 	case n >= 999_500:

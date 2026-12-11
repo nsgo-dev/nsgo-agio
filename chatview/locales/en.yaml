@@ -70,6 +70,8 @@ countTool: "{count, plural, one {{count} tool} other {{count} tools}}"
 thought: "Thought"
 worked: "Worked"
 workedFor: "Worked for {duration}"
+turnTokens: "{tokens} tokens"
+turnSpeed: "{speed} tok/s"
 workingFor: "Working for {duration}"
 stoppedAfter: "You stopped after {duration}."
 untitled:

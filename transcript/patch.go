@@ -30,6 +30,10 @@ type Header struct {
 	Started time.Time `json:"started,omitzero"`
 	Ended   time.Time `json:"ended,omitzero"`
 	Err     string    `json:"err,omitempty"`
+	// Input, Output and Generating are the turn's.
+	Input      int64         `json:"input,omitempty"`
+	Output     int64         `json:"output,omitempty"`
+	Generating time.Duration `json:"generating,omitempty"`
 }
 
 // SegmentPatch is a segment's state; Append adds Text to the receiver's text
@@ -40,12 +44,14 @@ type SegmentPatch struct {
 }
 
 func (t *Turn) header() Header {
-	return Header{Prompt: t.Prompt, Files: t.Files, Status: t.Status, Started: t.Started, Ended: t.Ended, Err: t.Err}
+	return Header{Prompt: t.Prompt, Files: t.Files, Status: t.Status, Started: t.Started, Ended: t.Ended, Err: t.Err,
+		Input: t.Input, Output: t.Output, Generating: t.Generating}
 }
 
 func (h Header) equal(o Header) bool {
 	return h.Prompt == o.Prompt && slices.Equal(h.Files, o.Files) && h.Status == o.Status &&
-		h.Started.Equal(o.Started) && h.Ended.Equal(o.Ended) && h.Err == o.Err
+		h.Started.Equal(o.Started) && h.Ended.Equal(o.Ended) && h.Err == o.Err &&
+		h.Input == o.Input && h.Output == o.Output && h.Generating == o.Generating
 }
 
 // Clone copies turns so later changes to them leave the copy alone. Strings
@@ -167,6 +173,7 @@ func Apply(turns []*Turn, p Patch) []*Turn {
 func applyTurn(t *Turn, tp TurnPatch) {
 	if h := tp.Header; h != nil {
 		t.Prompt, t.Files, t.Status, t.Started, t.Ended, t.Err = h.Prompt, h.Files, h.Status, h.Started, h.Ended, h.Err
+		t.Input, t.Output, t.Generating = h.Input, h.Output, h.Generating
 	}
 	for _, sp := range tp.Segments {
 		s := t.find(sp.ID)

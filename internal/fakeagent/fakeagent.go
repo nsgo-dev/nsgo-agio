@@ -99,7 +99,7 @@ func (s *session) Prompt(_ context.Context, p agent.Prompt) error {
 	}
 	s.emit(agent.Event{Type: agent.TextDelta, Segment: seg, Text: "echo: "})
 	s.emit(agent.Event{Type: agent.TextDone, Segment: seg, Text: "echo: " + p.Text})
-	s.emit(agent.Event{Type: agent.Usage, Tokens: 42})
+	s.emit(agent.Event{Type: agent.Usage, Tokens: 42, Input: 1200, Output: 60, Generating: 2 * time.Second})
 	s.emit(agent.Event{Type: agent.Settled})
 	return nil
 }

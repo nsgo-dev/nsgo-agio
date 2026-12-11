@@ -22,6 +22,7 @@ import (
 	"github.com/oneo-me/nsgo-agio/host"
 	"github.com/oneo-me/nsgo-agio/internal/fakeagent"
 	"github.com/oneo-me/nsgo-agio/quota"
+	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 // TestMain hands the main thread to the platform under nsgo test -target.
@@ -664,5 +665,27 @@ func TestModelsAreGroupedByProvider(t *testing.T) {
 	}
 	if reflect.ValueOf(modelIcon(agent.Model{Tool: agent.Claude, Provider: "everyapi"})).Pointer() != reflect.ValueOf(everyAPIIcon).Pointer() {
 		t.Fatal("a model served by EveryAPI does not wear its mark")
+	}
+}
+
+func TestATurnSaysItsTokensAndSpeed(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	dir := t.TempDir()
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return App{Model: Bind(cx, h), Dir: dir} }, nsgotest.Size(900, 640))
+	app.WaitFor("id:composer", 5*time.Second)
+	app.Type("id:composer", "hello")
+	app.Press("role:button Send")
+	// The fake agent read 1200 tokens and wrote 60 in 2s.
+	app.WaitUntil(5*time.Second, func() bool { return hasText(app, "1.3k tokens · 30 tok/s") })
+
+	msgs := locales.In("en")
+	turn := &transcript.Turn{Started: time.Unix(0, 0), Ended: time.Unix(20, 0), Input: 900, Output: 50}
+	if got := turnStats(msgs, turn); !slices.Equal(got, []string{"950 tokens", "2.5 tok/s"}) {
+		t.Fatalf("stats over the turn's time: %q", got)
+	}
+	if turnStats(msgs, &transcript.Turn{}) != nil {
+		t.Fatal("a turn without tokens has stats")
 	}
 }

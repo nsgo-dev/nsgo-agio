@@ -58,6 +58,8 @@ var Parameters = map[string][]string{
 	"CountList":               {"count"},
 	"CountTool":               {"count"},
 	"WorkedFor":               {"duration"},
+	"TurnTokens":              {"tokens"},
+	"TurnSpeed":               {"speed"},
 	"WorkingFor":              {"duration"},
 	"StoppedAfter":            {"duration"},
 	"QuotaDetails":            {"account"},
@@ -103,6 +105,8 @@ type Translation struct {
 	CountList               func(count int) string
 	CountTool               func(count int) string
 	WorkedFor               func(duration string) string
+	TurnTokens              func(tokens string) string
+	TurnSpeed               func(speed string) string
 	WorkingFor              func(duration string) string
 	StoppedAfter            func(duration string) string
 	QuotaDetails            func(account string) string
@@ -455,6 +459,12 @@ func Supply(lang string, t Translation) {
 	}
 	if t.WorkedFor != nil {
 		s.WorkedFor = t.WorkedFor
+	}
+	if t.TurnTokens != nil {
+		s.TurnTokens = t.TurnTokens
+	}
+	if t.TurnSpeed != nil {
+		s.TurnSpeed = t.TurnSpeed
 	}
 	if t.WorkingFor != nil {
 		s.WorkingFor = t.WorkingFor
@@ -1200,6 +1210,56 @@ func (msgs Messages) WorkedFor(duration string) string {
 			return "Worked for " + msgs.arg(duration)
 		case "zh-Hans":
 			return "用时 " + duration
+		}
+	}
+}
+
+// TurnTokens says "{tokens} tokens"
+// in the language the app shows under cx.
+func TurnTokens(cx *core.Scope, tokens string) string { return For(cx).TurnTokens(tokens) }
+
+// TurnTokens is the package's TurnTokens in the language of msgs.
+func (msgs Messages) TurnTokens(tokens string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.TurnTokens(tokens))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if s != nil {
+			if f := (*s)[lang].TurnTokens; f != nil {
+				return f(tokens)
+			}
+		}
+		switch lang {
+		case "", "en":
+			return msgs.arg(tokens) + " tokens"
+		case "zh-Hans":
+			return tokens + " tokens"
+		}
+	}
+}
+
+// TurnSpeed says "{speed} tok/s"
+// in the language the app shows under cx.
+func TurnSpeed(cx *core.Scope, speed string) string { return For(cx).TurnSpeed(speed) }
+
+// TurnSpeed is the package's TurnSpeed in the language of msgs.
+func (msgs Messages) TurnSpeed(speed string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.TurnSpeed(speed))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if s != nil {
+			if f := (*s)[lang].TurnSpeed; f != nil {
+				return f(speed)
+			}
+		}
+		switch lang {
+		case "", "en":
+			return msgs.arg(speed) + " tok/s"
+		case "zh-Hans":
+			return speed + " tok/s"
 		}
 	}
 }
