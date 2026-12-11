@@ -40,7 +40,7 @@ Agio is the agent core of NSGo apps: drivers that run coding agent CLIs and turn
 - A conversation's `Env` is set over the environment of its agent's own process, so the commands it runs see it. Its `PATH` only adds directories around the agent's, which `$PATH` stands for.
 - Codex also gets `Env`, except `PATH`, through the thread's `shell_environment_policy.set`, as a user's policy may filter names such as `*TOKEN*`.
 - `host.Options.NoMemory` turns off the memory a CLI keeps across sessions, for an application keeping its own. It reaches Claude Code, CodeBuddy Code and Codex; the other CLIs are left as they are.
-- An application that keeps the agents and models turned off passes them to `host.Options`. Limits are read again after a restart.
+- An application that keeps the agents and models turned off, or the model last used, passes them to `host.Options`. Limits are read again after a restart.
 
 ## Core flows
 

@@ -155,7 +155,7 @@ func main() {
 	st := openStore[settings]("settings")
 	ws := openStore[state]("state")
 	ws.update((*state).normalize)
-	h, piSync := openBackend(dir, home, st)
+	h, piSync := openBackend(dir, home, ws.get().lastModel(), st)
 	// Tasks resume before their list is followed, which would drop those
 	// not resumed yet.
 	kept := restoreTasks(h, ws.get().Tasks)

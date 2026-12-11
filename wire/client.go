@@ -207,7 +207,7 @@ func (c *Client) Event(method string, params json.RawMessage) {
 		c.turns = map[string][]*transcript.Turn{}
 	}
 	if st.Head != nil {
-		c.state.Discovering, c.state.Tools, c.state.Quotas = st.Head.Discovering, st.Head.Tools, st.Head.Quotas
+		c.state.Discovering, c.state.Tools, c.state.Quotas, c.state.LastModel = st.Head.Discovering, st.Head.Tools, st.Head.Quotas, st.Head.LastModel
 	}
 	if st.Conversations != nil {
 		c.state.Conversations = *st.Conversations

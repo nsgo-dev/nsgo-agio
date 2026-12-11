@@ -186,10 +186,23 @@ func (a App) Render(cx *core.Scope) core.Node {
 		failed = ""
 		page.Set("")
 		selected.Set("")
-		// A draft kept from before moves to where the shown conversation works.
-		if id, d := core.Untracked(cx, draft), next; id != "" && d != "" && core.Untracked(cx, m.State).Conversation(id).Dir != d {
-			next = ""
-			m.Do(func(b agio.Backend) error { return b.Choose(id, agio.Choice{Dir: &d}) }, nil)
+		// A draft kept from before moves to where the shown conversation works
+		// and follows the model last used.
+		if id := core.Untracked(cx, draft); id != "" {
+			s := core.Untracked(cx, m.State)
+			if c := s.Conversation(id); c != nil {
+				var ch agio.Choice
+				if d := next; d != "" && c.Dir != d {
+					next = ""
+					ch.Dir = &d
+				}
+				if last := s.LastModel; last != "" && c.Model != last && offersModel(s, last) {
+					ch.Model = &last
+				}
+				if ch.Dir != nil || ch.Model != nil {
+					m.Do(func(b agio.Backend) error { return b.Choose(id, ch) }, nil)
+				}
+			}
 		}
 	}
 	title := live(m, func() string {

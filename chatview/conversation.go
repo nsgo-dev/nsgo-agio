@@ -586,6 +586,16 @@ func offered(s agio.State, current string) []agent.Model {
 	return models
 }
 
+// offersModel reports whether s currently offers the model key.
+func offersModel(s agio.State, key string) bool {
+	for _, m := range s.Models() {
+		if m.Key() == key {
+			return true
+		}
+	}
+	return false
+}
+
 // contextMeter shows how much of the model's context window is in use.
 func (v Conversation) contextMeter(cx *core.Scope) core.Node {
 	m := v.Model

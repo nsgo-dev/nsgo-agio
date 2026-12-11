@@ -453,3 +453,52 @@ func TestAgentGroupsAndHeaderActions(t *testing.T) {
 		t.Fatal("HeaderActions button did not run")
 	}
 }
+
+func TestNewTaskRemembersTheLastUsedModel(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude, agent.Codex},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}, agent.Codex: &fakeagent.Driver{As: agent.Codex}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	dir := t.TempDir()
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return App{Model: Bind(cx, h), Dir: dir} }, nsgotest.Size(900, 640))
+	app.WaitFor("role:button Opus", 5*time.Second)
+	app.Press("id:model-picker")
+	app.Press("id:model-codex:haiku")
+	app.WaitUntil(5*time.Second, func() bool {
+		id := draftID(h.State())
+		return id != "" && h.State().Conversation(id).Model == "codex:haiku"
+	})
+	app.Type("id:composer", "first")
+	app.Press("id:composer >> role:button Send")
+	app.WaitUntil(5*time.Second, func() bool { return hasText(app, "echo: first") && !h.State().Conversations[0].Running })
+	task := h.State().Conversations[0].ID
+
+	// New task starts with the last used model, regardless of project.
+	app.Press("id:new-task")
+	app.WaitUntil(5*time.Second, func() bool {
+		id := draftID(h.State())
+		return id != "" && h.State().Conversation(id).Model == "codex:haiku"
+	})
+	other := t.TempDir()
+	if err := h.Choose(draftID(h.State()), agio.Choice{Dir: &other}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.State().Conversation(draftID(h.State())).Model; got != "codex:haiku" {
+		t.Fatalf("draft model after changing project = %q, want codex:haiku", got)
+	}
+
+	// Picking another model in the draft, then sending in an earlier task,
+	// updates the kept draft when returning to New task.
+	app.Press("id:model-picker")
+	app.Press("id:model-claude:haiku")
+	app.WaitUntil(5*time.Second, func() bool { return h.State().Conversation(draftID(h.State())).Model == "claude:haiku" })
+	app.Press("id:task-" + task)
+	app.WaitFor("id:conversation", 5*time.Second)
+	app.Type("id:composer", "again")
+	app.Press("id:composer >> role:button Send")
+	app.WaitUntil(5*time.Second, func() bool { return hasText(app, "echo: again") })
+	app.Press("id:new-task")
+	app.WaitUntil(5*time.Second, func() bool {
+		id := draftID(h.State())
+		return id != "" && h.State().Conversation(id).Model == "codex:haiku"
+	})
+}

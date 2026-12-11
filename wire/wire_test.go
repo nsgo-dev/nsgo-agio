@@ -61,14 +61,14 @@ func TestClientMirrorsTheHost(t *testing.T) {
 		return conv != nil && len(conv.Turns) == 1 && conv.Turns[0].Status == transcript.Completed
 	})
 	conv := s.Conversation(id)
-	if conv.Turns[0].Final().Text != "echo: over the wire" || conv.Title != "over the wire" || conv.Model != "claude:opus" {
-		t.Fatalf("mirrored %+v, %+v", conv, conv.Turns[0])
+	if conv.Turns[0].Final().Text != "echo: over the wire" || conv.Title != "over the wire" || conv.Model != "claude:opus" || s.LastModel != "claude:opus" {
+		t.Fatalf("mirrored %+v, %+v (lastModel=%q)", conv, conv.Turns[0], s.LastModel)
 	}
 	haiku := "claude:haiku"
 	if err := c.Choose(id, agio.Choice{Model: &haiku}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, c, func(s agio.State) bool { return s.Conversation(id).Model == haiku })
+	waitFor(t, c, func(s agio.State) bool { return s.Conversation(id).Model == haiku && s.LastModel == haiku })
 	if err := c.Remove(id); err != nil {
 		t.Fatal(err)
 	}

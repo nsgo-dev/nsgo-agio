@@ -40,9 +40,11 @@ type Options struct {
 	// agent.Tools.
 	Tools []agent.Tool
 	// Disabled are tools turned off from the start, DisabledModels model
-	// keys (agent.Key).
+	// keys (agent.Key), and LastModel the model key last used before this
+	// run, which new conversations start on while it is offered.
 	Disabled       []agent.Tool
 	DisabledModels []string
+	LastModel      string
 	// ReadQuota reads an account's limits, such as quota.Reader; nil reads
 	// none.
 	ReadQuota func(ctx context.Context, env []string, p quota.Provider) (quota.Usage, error)
@@ -89,6 +91,7 @@ type Host struct {
 	tools       map[agent.Tool]*toolInfo
 	disabled    map[agent.Tool]bool
 	models      map[string]bool // turned off
+	lastModel   string
 	// env is the login environment once read.
 	env           []string
 	quotas        map[quota.Provider]*quotaState
@@ -118,7 +121,7 @@ func New(o Options) *Host {
 		o.Home, _ = os.UserHomeDir()
 	}
 	h := &Host{opts: o, tools: map[agent.Tool]*toolInfo{}, disabled: map[agent.Tool]bool{},
-		models: map[string]bool{}, quotas: map[quota.Provider]*quotaState{}, wake: make(chan struct{}, 1),
+		models: map[string]bool{}, lastModel: o.LastModel, quotas: map[quota.Provider]*quotaState{}, wake: make(chan struct{}, 1),
 		watchers: map[int]func(){}, kick: make(chan struct{}, 1), done: make(chan struct{})}
 	if o.StateDir != "" {
 		// Without the directory agents still run; only a crash's leftovers
@@ -238,7 +241,7 @@ func (h *Host) Watch(fn func()) (stop func()) {
 func (h *Host) State() agio.State {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s := agio.State{Discovering: h.discovering > 0}
+	s := agio.State{Discovering: h.discovering > 0, LastModel: h.lastModel}
 	for _, tool := range h.opts.Tools {
 		t := agio.Tool{Tool: tool}
 		if info := h.tools[tool]; info != nil {

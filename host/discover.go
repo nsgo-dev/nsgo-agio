@@ -278,10 +278,14 @@ func (h *Host) offered(key string) bool {
 	return ok && !h.models[key]
 }
 
-// defaultModel is the configured default of the first usable tool, else its
-// first model, with the tool's default level; models turned off are
-// passed over.
+// defaultModel is the model last used while it is offered, else the
+// configured default of the first usable tool, else its first model, with
+// the tool's default level; models turned off are passed over.
 func (h *Host) defaultModel() (string, string) {
+	if h.lastModel != "" && h.offered(h.lastModel) {
+		tool, _ := agent.ParseKey(h.lastModel)
+		return h.lastModel, h.tools[tool].catalog.Effort
+	}
 	for _, tool := range h.opts.Tools {
 		t := h.usable(tool)
 		if t == nil {

@@ -101,6 +101,7 @@ type Head struct {
 	Discovering bool         `json:"discovering,omitempty"`
 	Tools       []agio.Tool  `json:"tools,omitempty"`
 	Quotas      []agio.Quota `json:"quotas,omitempty"`
+	LastModel   string       `json:"lastModel,omitempty"`
 }
 
 // publishInterval bounds how often a client is sent changes.
@@ -198,7 +199,7 @@ func (s *session) delta() *State {
 	if s.sentTurns == nil {
 		out.Reset, changed, s.sentTurns = true, true, map[string][]*transcript.Turn{}
 	}
-	head := Head{Discovering: st.Discovering, Tools: st.Tools, Quotas: st.Quotas}
+	head := Head{Discovering: st.Discovering, Tools: st.Tools, Quotas: st.Quotas, LastModel: st.LastModel}
 	if data, _ := json.Marshal(head); out.Reset || string(data) != string(s.sentHead) {
 		s.sentHead, out.Head, changed = data, &head, true
 	}

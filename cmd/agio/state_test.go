@@ -105,10 +105,32 @@ func TestStateRoundTripsThroughYAML(t *testing.T) {
 	dir := t.TempDir()
 	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	want := state{Window: windowState{X: 10, Width: 900, Height: 800, Positioned: true}, SidebarWidth: 240,
-		Projects: []string{dir}, Tasks: []savedTask{{Title: "t", Dir: dir, Model: "claude:opus", Cursor: "s", Created: created}}}
+		Projects: []string{dir}, LastModel: "codex:gpt-5.4",
+		Tasks: []savedTask{{Title: "t", Dir: dir, Model: "claude:opus", Cursor: "s", Created: created}}}
 	loadStore[state](dir, "state").update(func(s *state) { *s = want })
 	got := loadStore[state](dir, "state").get()
-	if got.Window != want.Window || got.SidebarWidth != 240 || len(got.Tasks) != 1 || !got.Tasks[0].Created.Equal(created) || !got.Tasks[0].Updated.IsZero() {
+	if got.Window != want.Window || got.SidebarWidth != 240 || got.LastModel != want.LastModel || len(got.Tasks) != 1 || !got.Tasks[0].Created.Equal(created) || !got.Tasks[0].Updated.IsZero() {
 		t.Fatalf("state = %+v", got)
+	}
+}
+
+func TestLastModelIsKeptAndFallsBackToLatestTask(t *testing.T) {
+	earlier := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	later := earlier.Add(time.Hour)
+	s := state{Tasks: []savedTask{
+		{Title: "older", Model: "claude:opus", Updated: earlier},
+		{Title: "newer", Model: "codex:gpt-5.4", Updated: later},
+	}}
+	if got := s.lastModel(); got != "codex:gpt-5.4" {
+		t.Fatalf("fallback lastModel = %q, want codex:gpt-5.4", got)
+	}
+	noteTasks(&s, agio.State{LastModel: "claude:haiku"}, nil)
+	if s.LastModel != "claude:haiku" || s.lastModel() != "claude:haiku" {
+		t.Fatalf("noted lastModel = %q", s.LastModel)
+	}
+	// An empty LastModel from a backend does not clear the remembered choice.
+	noteTasks(&s, agio.State{}, nil)
+	if s.LastModel != "claude:haiku" {
+		t.Fatalf("cleared lastModel = %q", s.LastModel)
 	}
 }
