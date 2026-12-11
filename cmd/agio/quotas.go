@@ -24,6 +24,8 @@ func providerQuotas(p modelProvider) []quota.Provider {
 		return []quota.Provider{quota.Claude, quota.PiCodex, quota.PiXAI, quota.DeepSeek}
 	case p.Kind == deepseekKind:
 		return []quota.Provider{quota.DeepSeek}
+	case p.Kind == everyAPIKind:
+		return []quota.Provider{quota.EveryAPI}
 	}
 	return nil
 }
@@ -36,7 +38,8 @@ func (a *app) quotaEnabled(p quota.Provider) bool {
 
 // quotaEnabled reports whether any of providers uses the quota account p.
 // EveryAPI's wallet balance comes from its CLI sign-in rather than a
-// provider entry, so it remains enabled whenever signed in.
+// provider entry, so it remains enabled whenever signed in; without one,
+// an EveryAPI service's key reads its own credit.
 func quotaEnabled(providers []modelProvider, p quota.Provider) bool {
 	if p == quota.EveryAPI {
 		return true
@@ -51,9 +54,15 @@ func quotaEnabled(providers []modelProvider, p quota.Provider) bool {
 
 // deepSeekAPIKey returns the first non-empty API key configured on a
 // DeepSeek service among providers.
-func deepSeekAPIKey(providers []modelProvider) string {
+func deepSeekAPIKey(providers []modelProvider) string { return serviceKey(providers, deepseekKind) }
+
+// everyAPIKey returns the first non-empty API key written on an EveryAPI
+// service among providers.
+func everyAPIKey(providers []modelProvider) string { return serviceKey(providers, everyAPIKind) }
+
+func serviceKey(providers []modelProvider, kind string) string {
 	for _, p := range providers {
-		if p.Agent == "" && p.Kind == deepseekKind {
+		if p.Agent == "" && p.Kind == kind {
 			if key := strings.TrimSpace(p.APIKey); key != "" {
 				return key
 			}
@@ -71,9 +80,14 @@ func quotaReader(get func() []modelProvider, read func(context.Context, []string
 		if !quotaEnabled(providers, p) {
 			return quota.Usage{}, quota.ErrNoCredentials
 		}
-		if p == quota.DeepSeek {
+		switch p {
+		case quota.DeepSeek:
 			if key := deepSeekAPIKey(providers); key != "" {
 				env = append(slices.Clone(env), "DEEPSEEK_API_KEY="+key)
+			}
+		case quota.EveryAPI:
+			if key := everyAPIKey(providers); key != "" {
+				env = append(slices.Clone(env), "EVERYAPI_API_KEY="+key)
 			}
 		}
 		return read(ctx, env, p)
@@ -81,12 +95,15 @@ func quotaReader(get func() []modelProvider, read func(context.Context, []string
 }
 
 // changedQuotas are the quota accounts before and after use differently:
-// one used by either alone, and DeepSeek's when its key changed.
+// one used by either alone, and DeepSeek's or EveryAPI's when its key
+// changed.
 func changedQuotas(before, after []modelProvider) []quota.Provider {
 	var out []quota.Provider
 	for _, p := range quota.Providers {
 		was, is := quotaEnabled(before, p), quotaEnabled(after, p)
-		if was != is || (is && p == quota.DeepSeek && deepSeekAPIKey(before) != deepSeekAPIKey(after)) {
+		keyChanged := p == quota.DeepSeek && deepSeekAPIKey(before) != deepSeekAPIKey(after) ||
+			p == quota.EveryAPI && everyAPIKey(before) != everyAPIKey(after)
+		if was != is || is && keyChanged {
 			out = append(out, p)
 		}
 	}

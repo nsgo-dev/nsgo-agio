@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/oneo-me/nsgo-agio/agent"
@@ -115,14 +116,18 @@ func TestQuotaReaderAndDeepSeekKey(t *testing.T) {
 	if !slices.Contains(gotEnv, "DEEPSEEK_API_KEY=sk-ds") {
 		t.Fatalf("DeepSeek env = %v, want DEEPSEEK_API_KEY=sk-ds", gotEnv)
 	}
-	if u, err := read(context.Background(), nil, quota.EveryAPI); err != nil || u.Plan != string(quota.EveryAPI) {
-		t.Fatalf("EveryAPI = %+v, %v", u, err)
+	if u, err := read(context.Background(), nil, quota.EveryAPI); err != nil || u.Plan != string(quota.EveryAPI) || slices.ContainsFunc(gotEnv, func(v string) bool { return strings.HasPrefix(v, "EVERYAPI_API_KEY=") }) {
+		t.Fatalf("EveryAPI without a service = %+v, %v, env %v", u, err, gotEnv)
+	}
+	providers = append(providers, modelProvider{ID: "s2", Kind: everyAPIKind}, modelProvider{ID: "s3", Kind: everyAPIKind, APIKey: " sk-everyapi "})
+	if _, err := read(context.Background(), nil, quota.EveryAPI); err != nil || !slices.Contains(gotEnv, "EVERYAPI_API_KEY=sk-everyapi") {
+		t.Fatalf("EveryAPI env = %v, %v, want EVERYAPI_API_KEY=sk-everyapi", gotEnv, err)
 	}
 	changed := changedQuotas(
-		[]modelProvider{{ID: "s1", Kind: deepseekKind, APIKey: "old"}},
-		[]modelProvider{{ID: "s1", Kind: deepseekKind, APIKey: "new"}, {ID: "a1", Agent: agent.Codex}},
+		[]modelProvider{{ID: "s1", Kind: deepseekKind, APIKey: "old"}, {ID: "s2", Kind: everyAPIKind}},
+		[]modelProvider{{ID: "s1", Kind: deepseekKind, APIKey: "new"}, {ID: "s2", Kind: everyAPIKind, APIKey: "sk-everyapi"}, {ID: "a1", Agent: agent.Codex}},
 	)
-	if !slices.Contains(changed, quota.DeepSeek) || !slices.Contains(changed, quota.Codex) {
+	if !slices.Contains(changed, quota.DeepSeek) || !slices.Contains(changed, quota.Codex) || !slices.Contains(changed, quota.EveryAPI) {
 		t.Fatalf("changedQuotas = %v", changed)
 	}
 }

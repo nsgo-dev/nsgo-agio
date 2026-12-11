@@ -11,7 +11,7 @@ Agio is the agent core of NSGo apps: drivers that run coding agent CLIs and turn
 | `agent/builtin` | In-process minimalist driver talking to OpenAI-compatible Chat Completions endpoints: a single shell tool, model-editable `transcript.json`, per-turn status meters, automatic context compaction and MCP support |
 | `agent/pi`, `agent/codex`, `agent/claude`, `agent/acp` | One driver per CLI; `acp` runs the CLIs speaking the Agent Client Protocol |
 | `agent/codebuddy`, `agent/acpcli` | How each ACP CLI is found and started: CodeBuddy Code, and in `acpcli` OpenCode, Grok Build, Antigravity, Kiro, Muse Code and fx, which reuse the sign-in their CLI keeps |
-| `quota` | Account limits read the way the providers' CLIs read them, and which account a model uses |
+| `quota` | Account limits read the way the providers' CLIs read them, which account a model uses, and the EveryAPI gateway and relay key its CLI signed in with |
 | `mcp` | An MCP server of an application's own tools for the agents it runs, over streamable HTTP on the loopback interface behind tokens only the agents get, one per caller when the application tells its agents apart |
 | `naming` | A conversation's title from its first message, asked of an OpenAI-compatible model, for Agio's tasks and other apps' conversations |
 | `transcript` | Turns folded from events, and the patches that carry them |
@@ -48,7 +48,7 @@ Agio is the agent core of NSGo apps: drivers that run coding agent CLIs and turn
 
 **A message.** `Send` binds the conversation's model, appends a running turn and starts the agent when needed. Drivers may report events before `Start` returns, so the host holds them until the session is known, then applies every callback in order on one goroutine. `Stop` ends the current turn at once and aborts in the background, so the UI does not wait for the agent to settle. Choices made later are applied to the live agent one at a time, latest last.
 
-**Account limits.** A host given `ReadQuota` reads each signed-in account in the background with the login environment, at most every five minutes, or fifteen for Claude, whose endpoint rate-limits most; a window resetting sooner brings the read forward, and a rate limit backs off. Credentials are only read, never refreshed. A failed read keeps the previous limits. The sidebar's footer ends with a ring for each signed-in account showing its shortest window limiting all its models, or the exhausted one blocking longest, or a balance, each opening all of that account's limits.
+**Account limits.** A host given `ReadQuota` reads each signed-in account in the background with the login environment, at most every five minutes, or fifteen for Claude, whose endpoint rate-limits most; a window resetting sooner brings the read forward, and a rate limit backs off. Credentials are only read, never refreshed. A failed read keeps the previous limits. The sidebar's footer ends with a ring for each signed-in account showing its shortest window limiting all its models, or the exhausted one blocking longest, or a balance or a sum spent, each opening all of that account's limits.
 
 **Remote clients.** A served session publishes at most about 30 times a second: the tools and conversation headers when they change, and each conversation's turns as transcript patches, so streamed text sends only what arrived.
 

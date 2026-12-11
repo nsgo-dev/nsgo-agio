@@ -58,26 +58,32 @@ func (n *namer) provider() naming.Provider {
 	}
 	p := naming.Provider{Effort: s.NamingEffort, TitleLanguage: language}
 	if provider, model, ok := s.providerModel(s.NamingModel); ok {
-		p.BaseURL, p.APIKey, p.Model = provider.url(), provider.APIKey, model.Model
+		p.BaseURL, p.APIKey = provider.endpoint()
+		p.Model = model.Model
 	}
 	return p
 }
 
 // look starts naming the conversations whose first message was sent since
-// it last looked.
+// it last looked. It runs on every state change, so it resolves the provider,
+// which may read a CLI's sign-in, only for a conversation to name.
 func (n *namer) look(s agio.State) {
-	provider := n.provider()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	seen := map[string]bool{}
+	var provider *naming.Provider
 	for _, c := range s.Conversations {
 		if n.seen[c.ID] || len(c.Turns) == 0 {
 			seen[c.ID] = n.seen[c.ID]
 			continue
 		}
 		seen[c.ID] = true
+		if provider == nil {
+			p := n.provider()
+			provider = &p
+		}
 		if provider.Configured() {
-			go n.name(provider, c.ID, c.Title, c.Turns[0].Prompt)
+			go n.name(*provider, c.ID, c.Title, c.Turns[0].Prompt)
 		}
 	}
 	n.seen = seen

@@ -70,7 +70,7 @@ func TestSettingsApplyTheLanguageAndKeepProviders(t *testing.T) {
 	app.Press("text:EveryAPI")
 	app.WaitUntil(5*time.Second, func() bool {
 		ps := st.get().Providers
-		return len(ps) == 1 && ps[0].Kind == everyapiKind && ps[0].url() == "https://api.everyapi.ai/v1" && len(ps[0].Models) == 1 && ps[0].Models[0].Model == "gpt-image-2"
+		return len(ps) == 1 && ps[0].Kind == everyAPIKind && ps[0].url() == "https://api.everyapi.ai/v1" && len(ps[0].Models) == 1 && ps[0].Models[0].Model == "gpt-image-2"
 	})
 	app.WaitFor("text:模型 · 1/1 已启用", 5*time.Second)
 	if app.Exists("text:Base URL") {
@@ -148,7 +148,7 @@ func TestServicesModels(t *testing.T) {
 	if p.url() != "https://api.deepseek.com" || len(p.Models) != 2 || !p.Models[0].Fetched {
 		t.Fatalf("DeepSeek starts as %+v", p)
 	}
-	everyapi := s.addProvider(everyapiKind, "EveryAPI")
+	everyapi := s.addProvider(everyAPIKind, "EveryAPI")
 	if p := s.Providers[1]; p.url() != "https://api.everyapi.ai/v1" || len(p.Models) != 1 || p.Models[0].Model != "gpt-image-2" || !p.Models[0].Fetched {
 		t.Fatalf("EveryAPI starts as %+v", p)
 	}
