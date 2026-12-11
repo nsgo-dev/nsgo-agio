@@ -25,6 +25,7 @@ require (
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/sergi/go-diff v1.4.5 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
+	github.com/yldm-tech/ai-logo/nsgo v1.22.0 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	github.com/yuin/goldmark v1.8.7 // indirect
 	golang.org/x/crypto v0.61.0 // indirect

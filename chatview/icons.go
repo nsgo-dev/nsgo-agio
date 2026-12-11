@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/oneo-me/nsgo-agio/agent"
 	"github.com/oneo-me/nsgo-agio/quota"
+	ailogo "github.com/yldm-tech/ai-logo/nsgo"
 )
 
 // Marks are SVGs drawn in their own brand colors; the monochrome marks of
@@ -67,6 +68,12 @@ func ToolIcon(cx *core.Scope, tool agent.Tool) func() *core.SVG {
 
 // DeepSeekIcon is DeepSeek's brand mark.
 func DeepSeekIcon() func() *core.SVG { return deepseekIcon }
+
+// everyAPIIcon is EveryAPI's brand mark, from AI Logo.
+var everyAPIIcon = ailogo.Func("everyapi", ailogo.Color)
+
+// EveryAPIIcon is EveryAPI's brand mark.
+func EveryAPIIcon() func() *core.SVG { return everyAPIIcon }
 
 // toolIcon is a tool's mark, or a generic one for tools without one.
 func toolIcon(tool agent.Tool) func() *core.SVG {
@@ -129,6 +136,8 @@ func quotaIcon(p quota.Provider) func() *core.SVG {
 		return antigravityIcon
 	case quota.DeepSeek:
 		return deepseekIcon
+	case quota.EveryAPI:
+		return everyAPIIcon
 	}
 	return lucide.Wallet
 }
