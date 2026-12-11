@@ -304,7 +304,7 @@ type Event struct {
 	Aborted bool
 	Tokens  int64
 	Window  int64
-	// Input and Output are the tokens the model calls a Usage event reports read, cached input included, and wrote, and Generating how long they took; they add up over a turn.
+	// Input and Output are the tokens the model calls a Usage event reports read, cached input included, and wrote; they add up over a turn. Generating is how long the model took to write Output, from its first output token, and zero where the agent cannot tell; waiting for the call, such as in a queue or for the prompt to be read, is not part of it.
 	Input, Output int64
 	Generating    time.Duration
 	Time          time.Time

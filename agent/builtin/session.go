@@ -28,6 +28,8 @@ type session struct {
 	httpCli   *http.Client
 	bashLimit time.Duration
 	maxOut    int
+	// firstOutput is when the model call in progress first wrote, on the run's goroutine.
+	firstOutput time.Time
 
 	// Conversation state owned by the active run goroutine.
 	chat          chatClient
@@ -229,9 +231,13 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 			}
 		}
 
-		called := time.Now()
+		s.firstOutput = time.Time{}
 		resp, ok := s.callModel(ctx, mc, st.Effort, tools)
-		generating := time.Since(called)
+		// The model's writing time, from its first output; waiting for it to start is not part of it.
+		var generating time.Duration
+		if !s.firstOutput.IsZero() {
+			generating = time.Since(s.firstOutput)
+		}
 		if ctx.Err() != nil {
 			aborted = true
 			return
@@ -319,6 +325,13 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 	}
 }
 
+// wrote notes when the model call in progress first wrote.
+func (s *session) wrote() {
+	if s.firstOutput.IsZero() {
+		s.firstOutput = time.Now()
+	}
+}
+
 func (s *session) callModel(ctx context.Context, mc ModelConfig, effort string, tools []toolDef) (*chatResponse, bool) {
 	compactedOverflow := false
 	rolledBack := false
@@ -335,6 +348,7 @@ func (s *session) callModel(ctx context.Context, mc ModelConfig, effort string, 
 			Tools:  tools,
 			Effort: effort,
 			OnThink: func(delta string) {
+				s.wrote()
 				if thinkSeg == "" {
 					thinkSeg = s.nextSeg("think")
 				}
@@ -342,6 +356,7 @@ func (s *session) callModel(ctx context.Context, mc ModelConfig, effort string, 
 				s.emit.Emit(agent.Event{Type: agent.ThinkingDelta, Segment: thinkSeg, Text: delta})
 			},
 			OnText: func(delta string) {
+				s.wrote()
 				if textSeg == "" {
 					textSeg = s.nextSeg("text")
 				}

@@ -691,10 +691,11 @@ func TestATurnSaysItsTokensAndSpeed(t *testing.T) {
 
 	msgs := locales.In("en")
 	turn := &transcript.Turn{Status: transcript.Completed, Started: time.Unix(0, 0), Ended: time.Unix(20, 0), Input: 900, Output: 50}
-	if got := turnStats(msgs, turn, time.Unix(30, 0)); !slices.Equal(got, []string{"950 tokens", "2.5 tok/s"}) {
-		t.Fatalf("stats over the turn's time: %q", got)
+	// Time spent waiting for calls is no writing speed.
+	if got := turnStats(msgs, turn, time.Unix(30, 0)); !slices.Equal(got, []string{"950 tokens"}) {
+		t.Fatalf("stats without timed writing: %q", got)
 	}
-	running := &transcript.Turn{Status: transcript.Running, Started: time.Unix(0, 0), Input: 1000, Output: 30, Generating: time.Second, Stream: transcript.Stream{Bytes: 160, Since: time.Unix(8, 0)}}
+	running := &transcript.Turn{Status: transcript.Running, Started: time.Unix(0, 0), Input: 1000, Output: 30, Paced: 30, Generating: time.Second, Stream: transcript.Stream{Bytes: 160, Since: time.Unix(8, 0)}}
 	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.1k tokens", "20 tok/s"}) {
 		t.Fatalf("stats while a call streams: %q", got)
 	}

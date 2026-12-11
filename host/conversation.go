@@ -556,6 +556,10 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 		}
 		// Tokens add to the turn, not to one waiting for an aborted run to end.
 		if t != nil && !t.Replacing {
+			if e.Time.IsZero() {
+				// The turn times a call's writing up to its report.
+				e.Time = now
+			}
 			t.Apply(e)
 		}
 	case agent.Title:

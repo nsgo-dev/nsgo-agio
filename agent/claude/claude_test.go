@@ -434,38 +434,13 @@ func TestCallsReportTheirTokensBeforeTheResultSettlesThem(t *testing.T) {
 		s.handle(nil, []byte(line))
 	}
 	var in, out []int64
-	var generating time.Duration
 	for _, e := range events {
 		if e.Type == agent.Usage {
 			in, out = append(in, e.Input), append(out, e.Output)
-			generating += e.Generating
 		}
 	}
 	// Each call shows as it goes; the result adds what the calls left out, such as a subagent's.
-	if !slices.Equal(in, []int64{1000, 0, 1100, 0, 50}) || !slices.Equal(out, []int64{0, 40, 0, 20, 10}) || generating != 3*time.Second {
-		t.Fatalf("usage in %v, out %v, over %v", in, out, generating)
-	}
-}
-
-func TestACallIsTimedFromItsRequestWhenTheGatewayHoldsTheStream(t *testing.T) {
-	var events []agent.Event
-	s := &session{emitter: agent.NewEmitter(func(e agent.Event) { events = append(events, e) }), stream: streamState{blocks: map[string]int{}}, running: true}
-	s.emitter.Open()
-	s.handle(nil, []byte(`{"type":"system","subtype":"init"}`))
-	time.Sleep(200 * time.Millisecond)
-	// The whole reply arrives at once, message_start with it.
-	for _, line := range []string{
-		`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","usage":{"input_tokens":10}}}}`,
-		`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}}`,
-		`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":40}}}`,
-	} {
-		s.handle(nil, []byte(line))
-	}
-	var took time.Duration
-	for _, e := range events {
-		took += e.Generating
-	}
-	if took < 200*time.Millisecond {
-		t.Fatalf("the call took %v", took)
+	if !slices.Equal(in, []int64{1000, 0, 1100, 0, 50}) || !slices.Equal(out, []int64{0, 40, 0, 20, 10}) {
+		t.Fatalf("usage in %v, out %v", in, out)
 	}
 }
