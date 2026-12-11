@@ -21,6 +21,8 @@ type Driver struct {
 	Saved []agent.Event
 	// HoldAbort, when set, delays Abort until it is closed.
 	HoldAbort <-chan struct{}
+	// Models are listed after Opus and Haiku, as a gateway's are.
+	Models []agent.Model
 
 	mu      sync.Mutex
 	started []agent.StartOptions
@@ -57,10 +59,10 @@ func (d *Driver) Tool() agent.Tool {
 }
 
 func (d *Driver) Catalog(context.Context, string) (agent.Catalog, error) {
-	return agent.Catalog{Model: "opus", Effort: "high", Models: []agent.Model{
+	return agent.Catalog{Model: "opus", Effort: "high", Models: append([]agent.Model{
 		{Tool: d.Tool(), ID: "opus", Name: "Opus", Efforts: []string{"low", "high"}, ContextWindow: 1000},
 		{Tool: d.Tool(), ID: "haiku", Name: "Haiku"},
-	}}, nil
+	}, d.Models...)}, nil
 }
 
 func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit func(error)) (agent.Session, agent.Info, error) {

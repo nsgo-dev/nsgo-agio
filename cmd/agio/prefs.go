@@ -56,6 +56,7 @@ func newApp(cx *core.Scope, model *chatview.Model, st *store[settings], aw *awak
 			a.rev.Update(func(n int) int { return n + 1 })
 		})
 	}()
+	a.followGatewayModels()
 	return a
 }
 
