@@ -489,24 +489,49 @@ func (s Source) deepSeekKey() string {
 	return strings.TrimSpace(s.env("DEEPSEEK_API_KEY"))
 }
 
-// everyAPI reads the wallet balance of the account the everyapi CLI signed in to, in US dollars as `everyapi auth status` shows it: the user's raw quota over the gateway's quota per unit.
-func (s Source) everyAPI(ctx context.Context) (Usage, error) {
+// everyAPICredentials is the everyapi CLI's sign-in, zero when there is none.
+type everyAPICredentials struct {
+	APIBase     string `json:"api_base"`
+	AccessToken string `json:"access_token"`
+	RelayKey    string `json:"relay_key"`
+	UserID      int    `json:"user_id"`
+}
+
+func (s Source) everyAPICredentials() everyAPICredentials {
+	var creds everyAPICredentials
 	data, err := os.ReadFile(filepath.Join(s.dir("XDG_CONFIG_HOME", ".config"), "everyapi", "credentials.json"))
-	if err != nil {
+	if err != nil || json.Unmarshal(data, &creds) != nil {
+		return everyAPICredentials{}
+	}
+	return creds
+}
+
+// origin is the gateway the CLI signed in to, or the official one.
+func (c everyAPICredentials) origin() string {
+	if origin := strings.TrimRight(strings.TrimSpace(c.APIBase), "/"); origin != "" {
+		return origin
+	}
+	return everyAPIOrigin
+}
+
+// EveryAPIRelay is the OpenAI-compatible base URL of the gateway the everyapi CLI signed in to, or of the official one without a sign-in, and the relay API key the CLI keeps for the tools it launches, empty when it keeps none.
+func (s Source) EveryAPIRelay() (baseURL, apiKey string) {
+	creds := s.everyAPICredentials()
+	return creds.origin() + "/v1", strings.TrimSpace(creds.RelayKey)
+}
+
+// everyAPI reads the wallet balance of the account the everyapi CLI signed in to, in US dollars as `everyapi auth status` shows it: the user's raw quota over the gateway's quota per unit.
+//
+// Without the CLI's sign-in, it reads the credit of the EVERYAPI_API_KEY key, the variable EveryAPI's quickstart names, at the official gateway.
+func (s Source) everyAPI(ctx context.Context) (Usage, error) {
+	creds := s.everyAPICredentials()
+	if creds.AccessToken == "" || creds.UserID <= 0 {
+		if key := strings.TrimSpace(s.env("EVERYAPI_API_KEY")); key != "" {
+			return s.everyAPIKey(ctx, key)
+		}
 		return Usage{}, ErrNoCredentials
 	}
-	var creds struct {
-		APIBase     string `json:"api_base"`
-		AccessToken string `json:"access_token"`
-		UserID      int    `json:"user_id"`
-	}
-	if json.Unmarshal(data, &creds) != nil || creds.AccessToken == "" || creds.UserID <= 0 {
-		return Usage{}, ErrNoCredentials
-	}
-	origin := strings.TrimRight(creds.APIBase, "/")
-	if origin == "" {
-		origin = everyAPIOrigin
-	}
+	origin := creds.origin()
 	var status struct {
 		Data struct {
 			QuotaPerUnit float64 `json:"quota_per_unit"`
@@ -535,6 +560,33 @@ func (s Source) everyAPI(ctx context.Context) (Usage, error) {
 	}
 	amount := strconv.FormatFloat(float64(self.Data.Quota)/status.Data.QuotaPerUnit, 'f', 2, 64)
 	return Usage{Balances: []Balance{{Currency: "USD", Amount: amount}}}, nil
+}
+
+// everyAPIUnlimited is the limit the gateway reports for a key without one.
+const everyAPIUnlimited = 100_000_000
+
+// everyAPIKey reads an API key's credit from the gateway's OpenAI-style billing endpoints: what is left of a key's limit, or what a key without one spent. Usage is in US cents.
+func (s Source) everyAPIKey(ctx context.Context, key string) (Usage, error) {
+	base := everyAPIOrigin + "/v1"
+	headers := map[string]string{"Authorization": "Bearer " + key}
+	var subscription struct {
+		HardLimitUSD float64 `json:"hard_limit_usd"`
+	}
+	if err := s.get(ctx, s.url(EveryAPI, base, "/dashboard/billing/subscription"), headers, &subscription); err != nil {
+		return Usage{}, err
+	}
+	var usage struct {
+		TotalUsage float64 `json:"total_usage"`
+	}
+	if err := s.get(ctx, s.url(EveryAPI, base, "/dashboard/billing/usage"), headers, &usage); err != nil {
+		return Usage{}, err
+	}
+	spent := usage.TotalUsage / 100
+	if subscription.HardLimitUSD >= everyAPIUnlimited {
+		return Usage{Balances: []Balance{{Currency: "USD", Amount: strconv.FormatFloat(spent, 'f', 2, 64), Spent: true}}}, nil
+	}
+	left := max(subscription.HardLimitUSD-spent, 0)
+	return Usage{Balances: []Balance{{Currency: "USD", Amount: strconv.FormatFloat(left, 'f', 2, 64)}}}, nil
 }
 
 // antigravity reads the weekly and five-hour limits each group of models
