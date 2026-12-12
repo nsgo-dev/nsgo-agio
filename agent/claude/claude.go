@@ -90,7 +90,12 @@ type modelInfo struct {
 	Description           string   `json:"description"`
 	SupportsEffort        *bool    `json:"supportsEffort"`
 	SupportedEffortLevels []string `json:"supportedEffortLevels"`
+	SupportsFastMode      bool     `json:"supportsFastMode"`
 }
+
+// fastTier is Claude Code's fast mode, which an SDK host opts into per
+// launch through the flag settings.
+var fastTier = agent.Tier{ID: "fast", Name: "Fast"}
 
 // Catalog reads models from a sessionless initialization request, which
 // neither runs a model turn nor saves a conversation.
@@ -195,6 +200,9 @@ func catalog(models []modelInfo) agent.Catalog {
 		}
 		if model.DefaultEffort == "" && len(model.Efforts) > 0 {
 			model.DefaultEffort = model.Efforts[0]
+		}
+		if m.SupportsFastMode {
+			model.Tiers = []agent.Tier{fastTier}
 		}
 		c.Models = append(c.Models, model)
 	}

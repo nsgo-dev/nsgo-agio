@@ -46,9 +46,9 @@ func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit f
 	return s, agent.Info{Cursor: s.id, Settings: o.Settings}, nil
 }
 
-// session is one Claude Code conversation. Changing the reasoning level
-// relaunches the process on the same session between runs, because the CLI
-// takes it only as a launch option.
+// session is one Claude Code conversation. Changing the reasoning level or
+// fast mode relaunches the process on the same session between runs, because
+// the CLI takes them only as launch options.
 type session struct {
 	driver  *Driver
 	dir, id string
@@ -107,6 +107,9 @@ func (s *session) args() []string {
 	}
 	if s.settings.Effort != "" {
 		args = append(args, "--effort", s.settings.Effort)
+	}
+	if s.settings.Tier == fastTier.ID {
+		args = append(args, "--settings", `{"fastMode":true}`)
 	}
 	if s.system != "" {
 		args = append(args, "--append-system-prompt", s.system)
@@ -181,7 +184,7 @@ func (s *session) end() {
 func (s *session) Prompt(ctx context.Context, p agent.Prompt) error {
 	s.mu.Lock()
 	old := s.proc
-	relaunch := !s.running && (old == nil || s.settings.Effort != s.launched.Effort)
+	relaunch := !s.running && (old == nil || s.settings.Effort != s.launched.Effort || s.settings.Tier != s.launched.Tier)
 	if relaunch {
 		s.proc = nil // its exit is not the session's
 	}
@@ -267,8 +270,8 @@ func (s *session) control(proc *agent.Process, request map[string]any) error {
 	return proc.Send(map[string]any{"type": "control_request", "request_id": id, "request": request})
 }
 
-// Configure switches models on the live process; a new reasoning level
-// applies from the next prompt, which relaunches the process.
+// Configure switches models on the live process; a new reasoning level or
+// tier applies from the next prompt, which relaunches the process.
 func (s *session) Configure(ctx context.Context, settings agent.Settings) error {
 	s.mu.Lock()
 	changed := settings.Model != s.settings.Model
