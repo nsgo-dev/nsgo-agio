@@ -48,9 +48,7 @@ func extension(mediaType string) string {
 // isImage says whether a media type is a picture the composer can show.
 func isImage(mediaType string) bool { return strings.HasPrefix(mediaType, "image/") }
 
-// newFiles holds a composer's attachments, told apart by their paths.
-func newFiles(cx *core.Scope) *core.Signal[[]attachment] {
-	return core.NewSignalFunc(cx, []attachment(nil), func(a, b []attachment) bool {
-		return slices.EqualFunc(a, b, func(x, y attachment) bool { return x.path == y.path })
-	})
+// newFiles holds a composer's attachments, each its own even when the same file comes twice, so removing one leaves the others.
+func newFiles(cx *core.Scope) *core.Signal[[]*attachment] {
+	return core.NewSignalFunc(cx, []*attachment(nil), slices.Equal[[]*attachment])
 }

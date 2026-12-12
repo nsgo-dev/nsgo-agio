@@ -117,7 +117,7 @@ func (v Conversation) Render(cx *core.Scope) core.Node {
 }
 
 // bottom is the composer under its banner, or what shows instead.
-func (v Conversation) bottom(cx *core.Scope, state *chat.ConversationState, draft *core.Signal[string], files *core.Signal[[]attachment]) core.Node {
+func (v Conversation) bottom(cx *core.Scope, state *chat.ConversationState, draft *core.Signal[string], files *core.Signal[[]*attachment]) core.Node {
 	if v.Composing == nil {
 		return column(6, v.banner(cx), v.composer(cx, state, draft, files))
 	}
@@ -310,7 +310,7 @@ func (v Conversation) banner(cx *core.Scope) core.Node {
 }
 
 // composer is the conversation's editor with its choices and the files it sends with a message.
-func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, draft *core.Signal[string], files *core.Signal[[]attachment]) core.Node {
+func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, draft *core.Signal[string], files *core.Signal[[]*attachment]) core.Node {
 	m := v.Model
 	msgs := locales.For(cx)
 	conv := func() *agio.Conversation { return m.Conversation(v.ID) }
@@ -318,7 +318,7 @@ func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, dr
 	keeping := core.NewSignal(cx, 0)
 	attach := func(load func() (core.File, error), preview core.ImageSource) {
 		keeping.Set(keeping.GetUntracked() + 1)
-		var a attachment
+		a := &attachment{}
 		m.Do(func(agio.Backend) error {
 			f, err := load()
 			if err != nil {
@@ -421,10 +421,11 @@ func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, dr
 			chips := make([]core.Node, len(list))
 			for i, a := range list {
 				chips[i] = chat.Attachment{Label: a.name, Image: a.preview, RemoveLabel: msgs.RemoveAttachment(a.name), OnRemove: func() {
-					files.Set(slices.DeleteFunc(slices.Clone(files.GetUntracked()), func(o attachment) bool { return o.path == a.path }))
+					files.Set(slices.DeleteFunc(slices.Clone(files.GetUntracked()), func(o *attachment) bool { return o == a }))
 				}}
 			}
-			return core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6}, Children: chips}
+			// The chips go straight into the composer's wrapping row, which a row of their own would overflow.
+			return core.Group(chips)
 		})
 	}
 	return composer

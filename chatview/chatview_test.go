@@ -791,3 +791,47 @@ func TestAComposerWithoutKeepTakesNoFiles(t *testing.T) {
 		t.Fatal("a composer whose model keeps no files took a pasted one")
 	}
 }
+
+func TestRemovingAnAttachmentLeavesTheSameFileAttachedAgain(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	dir := t.TempDir()
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := Bind(cx, h)
+		m.Keep = func(f core.File) (string, error) { return f.Path, nil }
+		return App{Model: m, Dir: dir}
+	}, nsgotest.Size(900, 640))
+	app.WaitUntil(5*time.Second, func() bool { return len(h.State().Conversations) == 1 && h.State().Ready() })
+	app.WaitFor("id:composer", 5*time.Second)
+
+	notes := filepath.Join(dir, "notes-of-a-long-afternoon.txt")
+	if err := os.WriteFile(notes, []byte("notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const remove = "role:button Remove notes-of-a-long-afternoon.txt"
+	for range 6 {
+		app.DropFiles("id:composer-input", "file://"+notes)
+	}
+	app.WaitUntil(5*time.Second, func() bool { return len(app.Query(remove)) == 6 })
+
+	editor := app.Find("id:composer-input").Bounds()
+	rows := map[float64]bool{}
+	for _, b := range app.Query(remove) {
+		r := b.Bounds()
+		if right := r.Origin.X + r.Size.Width; right > editor.Origin.X+editor.Size.Width+1 {
+			t.Fatalf("an attachment ends at %v, past the composer's %v", right, editor.Origin.X+editor.Size.Width)
+		}
+		rows[float64(r.Origin.Y)] = true
+	}
+	if len(rows) < 2 {
+		t.Fatalf("six attachments sit in %d row, want them wrapped", len(rows))
+	}
+
+	app.Press(remove + " >> nth=2")
+	app.WaitUntil(5*time.Second, func() bool { return len(app.Query(remove)) == 5 })
+	app.Settle()
+	if n := len(app.Query(remove)); n != 5 {
+		t.Fatalf("removing one of six attachments of the same file left %d", n)
+	}
+}
