@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -85,6 +86,15 @@ func TestBuiltinAgentInlineConfig(t *testing.T) {
 	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers[0].Models) == 2 })
 	if authHeader != "Bearer sk-inline" {
 		t.Fatalf("fetch Authorization = %q, want Bearer sk-inline", authHeader)
+	}
+
+	// Models fetched start off, offered once the user turns them on.
+	if slices.ContainsFunc(st.get().Providers[0].Models, func(pm providerModel) bool { return !pm.Disabled }) {
+		t.Fatalf("models fetched start on: %+v", st.get().Providers[0].Models)
+	}
+	for i, pm := range st.get().Providers[0].Models {
+		app.Press("id:model-" + pm.ID)
+		app.WaitUntil(5*time.Second, func() bool { return len(m.State().Models()) == i+1 })
 	}
 	app.WaitUntil(5*time.Second, func() bool {
 		models := m.State().Models()
