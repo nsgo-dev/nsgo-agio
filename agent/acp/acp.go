@@ -57,6 +57,10 @@ type Spec struct {
 	// HTTPMCP passes MCP servers over HTTP to an agent that reaches them
 	// without declaring it, as Antigravity does.
 	HTTPMCP bool
+	// FastSuffix ends the IDs of models that run another model in its fast
+	// mode, as OpenCode lists them; Agio offers them as that model's fast
+	// tier.
+	FastSuffix string
 }
 
 // Driver runs an ACP agent CLI as an agent.Driver.
@@ -151,16 +155,29 @@ func (d *Driver) Catalog(ctx context.Context, dir string) (agent.Catalog, error)
 		return agent.Catalog{}, err
 	}
 	defer c.proc.Close(time.Second)
-	var st state
+	st := state{fast: d.FastSuffix}
 	if err := c.callInto(ctx, "session/new", d.withMeta(newSession(dir, nil), ""), &st); err != nil {
 		return agent.Catalog{}, d.explain(err)
 	}
 	choices, current := st.models()
-	efforts := map[string][]string{current: st.efforts()}
+	var listed []choice
+	fast := map[string]bool{}
+	for _, m := range choices {
+		if base, ok := st.fastBase(choices, m.Value); ok {
+			fast[base] = true
+		} else {
+			listed = append(listed, m)
+		}
+	}
+	shown := current
+	if base, ok := st.fastBase(choices, current); ok {
+		shown = base
+	}
+	efforts := map[string][]string{shown: st.efforts()}
 	if model := st.option(categoryModel); model != nil && st.option(categoryThought) != nil {
 		selected := current
-		for i, m := range choices {
-			if m.Value == selected || i >= maxProbedModels {
+		for i, m := range listed {
+			if m.Value == shown || i >= maxProbedModels {
 				continue
 			}
 			if st.set(ctx, c, model.ID, m.Value) != nil {
@@ -174,11 +191,14 @@ func (d *Driver) Catalog(ctx context.Context, dir string) (agent.Catalog, error)
 		}
 	}
 	var catalog agent.Catalog
-	for _, m := range choices {
+	for _, m := range listed {
 		model := agent.Model{Tool: d.Spec.Tool, ID: m.Value, Name: firstNonEmpty(m.Name, m.Value), Provider: d.Provider,
 			Detail: m.Description, Images: c.caps.PromptCapabilities.Image, Efforts: efforts[m.Value]}
 		model.DefaultEffort = defaultEffort(model.Efforts)
-		if m.Value == current {
+		if fast[m.Value] {
+			model.Tiers = []agent.Tier{fastTier}
+		}
+		if m.Value == shown {
 			model.Default = true
 			catalog.Model, catalog.Effort = model.ID, model.DefaultEffort
 		}
@@ -289,6 +309,21 @@ type state struct {
 		} `json:"availableModels"`
 	} `json:"models"`
 	ConfigOptions []configOption `json:"configOptions"`
+	// fast is the Spec's FastSuffix.
+	fast string
+}
+
+// fastTier is the tier of the models a Spec's FastSuffix ends.
+var fastTier = agent.Tier{ID: "fast", Name: "Fast"}
+
+// fastBase returns the model value runs in fast mode, when choices offer
+// both.
+func (st *state) fastBase(choices []choice, value string) (string, bool) {
+	if st.fast == "" {
+		return "", false
+	}
+	base, ok := strings.CutSuffix(value, st.fast)
+	return base, ok && base != "" && hasChoice(choices, base)
 }
 
 // configOption is a session setting the agent offers.
@@ -457,10 +492,13 @@ func (st *state) selectOptions(ctx context.Context, c *conn, values map[string]s
 	return nil
 }
 
-// configure applies a model and reasoning level the agent offers, and
-// returns the settings in effect.
+// configure applies a model, its tier and a reasoning level the agent
+// offers, and returns the settings in effect.
 func (st *state) configure(ctx context.Context, c *conn, s agent.Settings) (agent.Settings, error) {
 	choices, current := st.models()
+	if s.Tier == fastTier.ID && st.fast != "" && hasChoice(choices, s.Model+st.fast) {
+		s.Model += st.fast
+	}
 	if s.Model != "" && s.Model != current && hasChoice(choices, s.Model) {
 		var err error
 		if o := st.option(categoryModel); o != nil {
@@ -483,10 +521,13 @@ func (st *state) configure(ctx context.Context, c *conn, s agent.Settings) (agen
 	return st.settings(), nil
 }
 
-// settings are the selected model and reasoning level.
+// settings are the selected model, its tier and reasoning level.
 func (st *state) settings() agent.Settings {
-	_, model := st.models()
+	choices, model := st.models()
 	s := agent.Settings{Model: model}
+	if base, ok := st.fastBase(choices, model); ok {
+		s.Model, s.Tier = base, fastTier.ID
+	}
 	if o := st.option(categoryThought); o != nil {
 		for _, level := range st.efforts() {
 			if level == o.current() {

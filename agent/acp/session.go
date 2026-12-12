@@ -81,7 +81,7 @@ func (s *session) open(ctx context.Context, d *Driver, o agent.StartOptions) err
 	c := s.conn
 	servers, err := mcpServers(o.MCPServers, c.caps, d.HTTPMCP)
 	params := d.withMeta(newSession(o.Dir, servers), o.SystemPrompt)
-	var st state
+	st := state{fast: d.FastSuffix}
 	switch {
 	case err != nil:
 	case o.Cursor == "":
@@ -235,7 +235,7 @@ func (s *session) Abort(ctx context.Context) error {
 	}
 }
 
-// Configure applies a model and reasoning level to later runs.
+// Configure applies a model, its tier and reasoning level to later runs.
 func (s *session) Configure(ctx context.Context, settings agent.Settings) error {
 	s.config.Lock()
 	defer s.config.Unlock()
