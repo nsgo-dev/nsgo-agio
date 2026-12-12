@@ -36,7 +36,8 @@ type fakeMessage struct {
 }
 
 // fakeAgent speaks enough ACP for the tests, logging the methods it
-// receives to AGIO_FAKE_ACP. Model "a" offers reasoning levels, "b" one.
+// receives to AGIO_FAKE_ACP. Model "a" offers reasoning levels, "b" one;
+// with AGIO_FAKE_FAST, "a-fast" runs "a" in fast mode.
 func fakeAgent() {
 	logFile, _ := os.OpenFile(os.Getenv("AGIO_FAKE_ACP"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if len(os.Args) > 1 {
@@ -60,11 +61,15 @@ func fakeAgent() {
 		if values["model"] == "b" {
 			levels = []map[string]any{{"value": "medium"}}
 		}
+		models := []map[string]any{{"value": "a", "name": "Model A"}, {"value": "b", "name": "Model B", "description": "Fast"}}
+		if os.Getenv("AGIO_FAKE_FAST") != "" {
+			models = append(models, map[string]any{"value": "a-fast", "name": "Model A Fast"})
+		}
 		return []map[string]any{
 			{"id": "mode", "category": "mode", "type": "select", "currentValue": values["mode"],
 				"options": []map[string]any{{"value": "default"}, {"value": "bypassPermissions"}}},
 			{"id": "model", "category": "model", "type": "select", "currentValue": values["model"],
-				"options": []map[string]any{{"group": "g", "name": "Group", "options": []map[string]any{{"value": "a", "name": "Model A"}, {"value": "b", "name": "Model B", "description": "Fast"}}}}},
+				"options": []map[string]any{{"group": "g", "name": "Group", "options": models}}},
 			{"id": "thought", "category": "thought_level", "type": "select", "currentValue": values["thought"], "options": levels},
 			{"id": "autopilot", "type": "select", "currentValue": values["autopilot"], "options": []map[string]any{{"value": "off"}, {"value": "on"}}},
 		}
@@ -190,6 +195,49 @@ func TestCatalogReadsEachModelsLevelsAndRestoresTheSelection(t *testing.T) {
 	log := methods()
 	if last := log[len(log)-1]; !strings.Contains(last, `"configId":"model","sessionId":"s1","value":"a"`) {
 		t.Fatalf("selection not restored: %v", log)
+	}
+}
+
+func TestFastSuffixFoldsFastModelsIntoATier(t *testing.T) {
+	d, methods := fakeDriver(t)
+	d.Env = append(d.Env, "AGIO_FAKE_FAST=1")
+	d.FastSuffix = "-fast"
+	c, err := d.Catalog(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Models) != 2 || !c.Models[0].HasTier("fast") || len(c.Models[0].Tiers) != 1 || len(c.Models[1].Tiers) != 0 {
+		t.Fatalf("catalog: %+v", c)
+	}
+	if log := strings.Join(methods(), "\n"); strings.Contains(log, `"value":"a-fast"`) {
+		t.Fatalf("probed the fast model: %s", log)
+	}
+
+	d, methods = fakeDriver(t)
+	d.Env = append(d.Env, "AGIO_FAKE_FAST=1")
+	d.FastSuffix = "-fast"
+	s, info, err := d.Start(agent.StartOptions{Dir: t.TempDir(), Settings: agent.Settings{Model: "a", Tier: "fast"}}, func(agent.Event) {}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(time.Second)
+	if info.Settings.Model != "a" || info.Settings.Tier != "fast" {
+		t.Fatalf("settings: %+v", info.Settings)
+	}
+	if err := s.Configure(context.Background(), agent.Settings{Model: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	log := methods()
+	if !strings.Contains(strings.Join(log, "\n"), `"configId":"model","sessionId":"s1","value":"a-fast"`) ||
+		!strings.Contains(log[len(log)-1], `"configId":"model","sessionId":"s1","value":"a"`) {
+		t.Fatalf("model switches: %v", log)
+	}
+
+	// Without the suffix, the fast model is a model of its own.
+	d, _ = fakeDriver(t)
+	d.Env = append(d.Env, "AGIO_FAKE_FAST=1")
+	if c, err = d.Catalog(context.Background(), t.TempDir()); err != nil || len(c.Models) != 3 || len(c.Models[0].Tiers) != 0 {
+		t.Fatalf("catalog: %+v, %v", c, err)
 	}
 }
 

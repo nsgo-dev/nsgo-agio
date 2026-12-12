@@ -24,8 +24,9 @@ type CLI struct {
 
 // CLIs are the supported CLIs by tool.
 var CLIs = map[agent.Tool]CLI{
+	// OpenCode lists a model's fast mode as a model of its own.
 	agent.OpenCode: {Names: []string{"opencode"}, Spec: acp.Spec{
-		Tool: agent.OpenCode, Provider: "OpenCode", Args: []string{"acp"}}},
+		Tool: agent.OpenCode, Provider: "OpenCode", Args: []string{"acp"}, FastSuffix: "-fast"}},
 	// Grok Build approves every tool itself when told to on the command
 	// line, which overrides its configuration.
 	agent.Grok: {Names: []string{"grok"}, Spec: acp.Spec{
