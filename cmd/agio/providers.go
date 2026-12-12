@@ -240,12 +240,12 @@ func (s *settings) editProviderModel(provider, model string, edit func(*provider
 }
 
 // addProvider adds a service of kind, which one of serviceKinds starts
-// with its models.
+// with its models turned off for the user to turn on those they want.
 func (s *settings) addProvider(kind, name string) string {
 	p := modelProvider{ID: newID(), Kind: kind, Name: name}
 	if k, ok := kindOf(kind); ok {
 		for _, model := range k.models {
-			p.Models = append(p.Models, providerModel{ID: newID(), Model: model, Fetched: true})
+			p.Models = append(p.Models, providerModel{ID: newID(), Model: model, Fetched: true, Disabled: true})
 		}
 	}
 	s.Providers = append(slices.Clone(s.Providers), p)
@@ -271,7 +271,8 @@ func (s *settings) addProviderModel(id string) string {
 
 // fetchedModels replaces the models a service listed before with those it
 // lists now: those still listed keep their names and switches, new ones
-// follow turned on, and the user's own stay after them all.
+// follow turned off for the user to turn on those they want, and the
+// user's own stay after them all.
 func (s *settings) fetchedModels(id string, models []string) {
 	var dropped []string
 	s.editProvider(id, func(p *modelProvider) {
@@ -288,7 +289,7 @@ func (s *settings) fetchedModels(id string, models []string) {
 		}
 		for _, model := range models {
 			if !slices.ContainsFunc(append(kept, added...), func(m providerModel) bool { return strings.TrimSpace(m.Model) == model }) {
-				added = append(added, providerModel{ID: newID(), Model: model, Fetched: true})
+				added = append(added, providerModel{ID: newID(), Model: model, Fetched: true, Disabled: true})
 			}
 		}
 		p.Models = slices.Concat(kept, added, custom)

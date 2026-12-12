@@ -74,7 +74,7 @@ func TestSettingsApplyTheLanguageAndKeepProviders(t *testing.T) {
 		ps := st.get().Providers
 		return len(ps) == 1 && ps[0].Kind == everyAPIKind && ps[0].url() == "https://api.everyapi.ai/v1" && len(ps[0].Models) == 1 && ps[0].Models[0].Model == "gpt-image-2"
 	})
-	app.WaitFor("text:模型 · 1/1 已启用", 5*time.Second)
+	app.WaitFor("text:模型 · 0/1 已启用", 5*time.Second)
 	if app.Exists("text:Base URL") {
 		t.Fatal("EveryAPI showed a Base URL field")
 	}
@@ -150,6 +150,9 @@ func TestServicesModels(t *testing.T) {
 	if p.url() != "https://api.deepseek.com" || len(p.Models) != 2 || !p.Models[0].Fetched {
 		t.Fatalf("DeepSeek starts as %+v", p)
 	}
+	if slices.ContainsFunc(p.Models, func(m providerModel) bool { return !m.Disabled }) {
+		t.Fatalf("DeepSeek starts with models turned on: %+v", p.Models)
+	}
 	everyapi := s.addProvider(everyAPIKind, "EveryAPI")
 	if p := s.Providers[1]; p.url() != "https://api.everyapi.ai/v1" || len(p.Models) != 1 || p.Models[0].Model != "gpt-image-2" || !p.Models[0].Fetched {
 		t.Fatalf("EveryAPI starts as %+v", p)
@@ -165,6 +168,10 @@ func TestServicesModels(t *testing.T) {
 	}
 	model := s.Providers[0].Models[1].ID
 	s.NamingModel = modelReference{Provider: id, Model: model}
+	if _, _, ok := s.providerModel(s.NamingModel); ok {
+		t.Fatal("a model fetched names tasks before it is turned on")
+	}
+	s.editProviderModel(id, model, func(m *providerModel) { m.Disabled = false })
 	if _, _, ok := s.providerModel(s.NamingModel); !ok {
 		t.Fatal("a service's model turned on does not name tasks")
 	}
@@ -187,7 +194,8 @@ func TestServicesModels(t *testing.T) {
 
 // TestRefetchModels replaces the models fetched before with those listed
 // now, keeping the names and switches of those still listed and the
-// user's own models, and forgets the settings using one gone.
+// user's own models, adding new ones turned off, and forgets the settings
+// using one gone.
 func TestRefetchModels(t *testing.T) {
 	var s settings
 	id := s.addProvider("", "OpenRouter")
@@ -198,8 +206,11 @@ func TestRefetchModels(t *testing.T) {
 	if len(models) != 3 || !models[0].Fetched || !models[1].Fetched || models[2].ID != custom {
 		t.Fatalf("models after fetching: %+v", models)
 	}
+	if !models[0].Disabled || !models[1].Disabled || models[2].Disabled {
+		t.Fatalf("models fetched should start off and the user's own on: %+v", models)
+	}
 	kept, gone := models[0].ID, models[1].ID
-	s.editProviderModel(id, kept, func(m *providerModel) { m.Name, m.Disabled = "GPT-5 mini", true })
+	s.editProviderModel(id, kept, func(m *providerModel) { m.Name = "GPT-5 mini" })
 	s.NamingModel = modelReference{Provider: id, Model: gone}
 	s.fetchedModels(id, []string{"gpt-5-mini", "deepseek-chat"})
 	models = s.Providers[0].Models
@@ -209,7 +220,7 @@ func TestRefetchModels(t *testing.T) {
 	if m := models[0]; m.ID != kept || m.Name != "GPT-5 mini" || !m.Disabled {
 		t.Fatalf("a model still listed lost its name or switch: %+v", m)
 	}
-	if m := models[1]; !m.Fetched || m.Model != "deepseek-chat" || m.Disabled {
+	if m := models[1]; !m.Fetched || m.Model != "deepseek-chat" || !m.Disabled {
 		t.Fatalf("a new model is %+v", m)
 	}
 	if models[2].ID != custom {
@@ -257,10 +268,10 @@ func TestFetchModelsUI(t *testing.T) {
 	fail = false
 	app.Press("id:fetch-models")
 	app.WaitUntil(5*time.Second, func() bool { return len(st.get().Providers[0].Models) == 2 })
-	app.WaitFor("text:Models · 2/2 enabled", 5*time.Second)
+	app.WaitFor("text:Models · 0/2 enabled", 5*time.Second)
 	id := st.get().Providers[0].Models[0].ID
 	app.Press("id:model-" + id)
-	app.WaitUntil(5*time.Second, func() bool { return st.get().Providers[0].Models[0].Disabled })
+	app.WaitUntil(5*time.Second, func() bool { return !st.get().Providers[0].Models[0].Disabled })
 	app.WaitFor("text:Models · 1/2 enabled", 5*time.Second)
 }
 
