@@ -29,7 +29,7 @@ sh -c 'echo "$AGIO_TEST_TASK $PATH"' >> "$(dirname "$0")/env.txt"
 while IFS= read -r line; do
   case "$line" in
     *'"subtype":"initialize"'*)
-      printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"agio-catalog","response":{"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"Opus 5.5 · Best for everyday tasks","supportedEffortLevels":["low","medium","high"]},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","supportedEffortLevels":["none","low","medium","high"]},{"value":"haiku","resolvedModel":"claude-haiku-4-5","displayName":"Haiku 4.5"}]}}}' ;;
+      printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"agio-catalog","response":{"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"Opus 5.5 · Best for everyday tasks","supportedEffortLevels":["low","medium","high"]},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","supportedEffortLevels":["none","low","medium","high"],"supportsFastMode":true},{"value":"haiku","resolvedModel":"claude-haiku-4-5","displayName":"Haiku 4.5"}]}}}' ;;
     *'"subtype":"interrupt"'*)
       printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true}' ;;
     *'"subtype":"stop_task"'*)
@@ -88,10 +88,11 @@ func TestCatalogFoldsTheDefaultAlias(t *testing.T) {
 		t.Fatalf("catalog: %+v", catalog)
 	}
 	opus, haiku := catalog.Models[0], catalog.Models[1]
-	if opus.Name != "Claude Opus 5.5" || opus.Detail != "claude-opus-5-5" || !opus.Default || opus.Key() != "claude:opus" || opus.HasEffort("none") {
+	if opus.Name != "Claude Opus 5.5" || opus.Detail != "claude-opus-5-5" || !opus.Default || opus.Key() != "claude:opus" || opus.HasEffort("none") ||
+		!opus.HasTier("fast") || len(opus.Tiers) != 1 {
 		t.Fatalf("opus: %+v", opus)
 	}
-	if haiku.Name != "Claude Haiku 4.5" || len(haiku.Efforts) != 0 || haiku.DefaultEffort != "" {
+	if haiku.Name != "Claude Haiku 4.5" || len(haiku.Efforts) != 0 || haiku.DefaultEffort != "" || len(haiku.Tiers) != 0 {
 		t.Fatalf("haiku: %+v", haiku)
 	}
 	// A default alias resolving to an unlisted model keeps its own entry,
@@ -251,6 +252,31 @@ func TestSessionStreamsInterruptsAndRelaunchesForEffort(t *testing.T) {
 	s.Close(time.Second)
 	if _, err := os.Stat(plugin); !os.IsNotExist(err) {
 		t.Fatalf("plugin left behind: %v", err)
+	}
+}
+
+func TestFastModeRelaunchesWithItsFlagSettings(t *testing.T) {
+	d, dir := fakeDriver(t)
+	var r recorder
+	s, _, err := d.Start(agent.StartOptions{Dir: t.TempDir(), Settings: agent.Settings{Model: "opus", Tier: "fast"}}, r.add, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(time.Second)
+	if err := s.Prompt(context.Background(), agent.Prompt{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	r.settled(t, 1)
+	s.Configure(context.Background(), agent.Settings{Model: "opus"})
+	if err := s.Prompt(context.Background(), agent.Prompt{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	r.settled(t, 2)
+	args, _ := os.ReadFile(filepath.Join(dir, "args.txt"))
+	lines := strings.Split(strings.TrimSpace(string(args)), "\n")
+	fast := `--settings {"fastMode":true}`
+	if len(lines) != 2 || !strings.Contains(lines[0], fast) || strings.Contains(lines[1], fast) {
+		t.Fatalf("launches: %q", lines)
 	}
 }
 
