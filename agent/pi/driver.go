@@ -2,9 +2,11 @@ package pi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oneo-me/nsgo-agio/agent"
@@ -78,6 +80,7 @@ func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit f
 	c, err := Start(Options{Command: d.Command, Dir: o.Dir, Session: o.Cursor, Args: args, Env: o.Env},
 		s.translate,
 		func(err error) {
+			s.setRunning(false)
 			os.RemoveAll(extension)
 			exited <- err
 		})
@@ -148,10 +151,21 @@ type session struct {
 	ready chan struct{}
 	// message counts assistant messages so content indexes stay distinct.
 	message int
+
+	mu      sync.Mutex
+	running bool
 }
 
-func (s *session) Prompt(ctx context.Context, p agent.Prompt) error {
-	command := map[string]any{"type": "prompt", "message": p.Message()}
+var _ agent.Steerer = (*session)(nil)
+
+func (s *session) setRunning(running bool) {
+	s.mu.Lock()
+	s.running = running
+	s.mu.Unlock()
+}
+
+func promptCommand(kind string, p agent.Prompt) map[string]any {
+	command := map[string]any{"type": kind, "message": p.Message()}
 	var images []Image
 	for _, img := range p.Images {
 		images = append(images, Image{Type: "image", Data: img.Data, MimeType: img.MimeType})
@@ -159,8 +173,34 @@ func (s *session) Prompt(ctx context.Context, p agent.Prompt) error {
 	if len(images) > 0 {
 		command["images"] = images
 	}
-	_, err := s.client.Call(ctx, command)
-	return err
+	return command
+}
+
+func (s *session) Prompt(ctx context.Context, p agent.Prompt) error {
+	s.setRunning(true)
+	if _, err := s.client.Call(ctx, promptCommand("prompt", p)); err != nil {
+		s.setRunning(false)
+		return err
+	}
+	return nil
+}
+
+// Steer implements agent.Steerer using pi's steer RPC command while a run is
+// active, falling back via ErrSteerUnsupported when idle or rejected.
+func (s *session) Steer(ctx context.Context, p agent.Prompt) error {
+	s.mu.Lock()
+	running := s.running
+	s.mu.Unlock()
+	if !running {
+		return agent.ErrSteerUnsupported
+	}
+	if _, err := s.client.Call(ctx, promptCommand("steer", p)); err != nil {
+		if errors.Is(err, ErrClosed) || ctx.Err() != nil {
+			return err
+		}
+		return fmt.Errorf("%w: %v", agent.ErrSteerUnsupported, err)
+	}
+	return nil
 }
 
 // Abort returns after pi's response, which follows the aborted run's
@@ -191,6 +231,7 @@ func (s *session) translate(e Event) {
 	emit := s.emitter.Emit
 	switch e.Type {
 	case "agent_start", "turn_start":
+		s.setRunning(true)
 		emit(agent.Event{Type: agent.Started})
 	case "message_start":
 		if e.Message == nil {
@@ -269,6 +310,7 @@ func (s *session) translate(e Event) {
 			emit(agent.Event{Type: agent.Error, Text: e.Error})
 		}
 	case "agent_settled":
+		s.setRunning(false)
 		emit(agent.Event{Type: agent.Settled, Aborted: e.Aborted})
 		go func() {
 			<-s.ready

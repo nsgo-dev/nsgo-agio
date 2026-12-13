@@ -35,9 +35,11 @@ const (
 	MethodRemove   = "remove"
 	MethodDiscover = "discover"
 	MethodEnable   = "enable"
-	// MethodEnableModels takes EnableModels, MethodRefreshQuota a Quota.
+	// MethodEnableModels takes EnableModels, MethodRefreshQuota a Quota,
+	// and MethodCancelQueued a CancelQueued.
 	MethodEnableModels = "enableModels"
 	MethodRefreshQuota = "refreshQuota"
+	MethodCancelQueued = "cancelQueued"
 	EventState         = "state"
 )
 
@@ -84,6 +86,13 @@ type EnableModels struct {
 // Quota names an account.
 type Quota struct {
 	Provider quota.Provider `json:"provider"`
+}
+
+// CancelQueued removes one queued follow-up message of conversation ID, or
+// every queued message when MessageID is empty.
+type CancelQueued struct {
+	ID        string `json:"id"`
+	MessageID string `json:"messageId,omitempty"`
 }
 
 // State is what changed since the last publication. Reset replaces the
@@ -328,6 +337,18 @@ func (s *session) Request(method string, params json.RawMessage, reply func(any,
 		}
 		s.b.RefreshQuota(m.Provider)
 		reply(nil, nil)
+	case MethodCancelQueued:
+		var m CancelQueued
+		if err := decode(&m); err != nil {
+			reply(nil, err)
+			return
+		}
+		qc, ok := s.b.(agio.QueueController)
+		if !ok {
+			reply(nil, errors.New("backend does not support queued message cancellation"))
+			return
+		}
+		reply(nil, qc.CancelQueued(m.ID, m.MessageID))
 	default:
 		reply(nil, errors.New("unknown request "+method))
 	}

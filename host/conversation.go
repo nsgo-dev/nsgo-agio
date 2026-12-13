@@ -55,6 +55,20 @@ type conversation struct {
 	// afterwards, nil when the abort is a stop.
 	aborting bool
 	queued   *queuedPrompt
+	// pending holds non-interrupting follow-up messages waiting to be sent
+	// once the current run settles.
+	pending []pendingMessage
+	// steered holds messages sent to a Steerer whose UserMessage event has
+	// not arrived yet, preserving their original text and attachments.
+	steered []pendingMessage
+	// steering counts in-flight Steer calls on the active session.
+	steering int
+	// promptEcho is set while the current turn still awaits its initial
+	// UserMessage echo (if the driver sends one).
+	promptEcho bool
+	// stopGen increments on Stop, interrupt, failure or removal so in-flight
+	// Steer fallbacks from earlier runs are discarded.
+	stopGen uint64
 
 	// wantSettings are the settings the live agent should have,
 	// sentSettings those it was given; configuring is set while they are
@@ -65,6 +79,15 @@ type conversation struct {
 	contextTokens, contextWindow int64
 }
 
+// pendingMessage is a queued or in-flight steered user message.
+type pendingMessage struct {
+	id    string
+	text  string
+	files []string
+}
+
+var _ agio.QueueController = (*Host)(nil)
+
 // snapshot copies c for State.
 func (h *Host) snapshot(c *conversation) *agio.Conversation {
 	model, effort, tier := h.effective(c)
@@ -72,8 +95,15 @@ func (h *Host) snapshot(c *conversation) *agio.Conversation {
 	if m, ok := h.model(model); ok && window == 0 {
 		window = m.ContextWindow
 	}
+	var queued []agio.QueuedMessage
+	if len(c.pending) > 0 {
+		queued = make([]agio.QueuedMessage, len(c.pending))
+		for i, m := range c.pending {
+			queued[i] = agio.QueuedMessage{ID: m.id, Text: m.text, Files: slices.Clone(m.files)}
+		}
+	}
 	return &agio.Conversation{ID: c.id, Title: c.title, Dir: c.dir, Model: model, Effort: effort, Tier: tier,
-		Cursor: c.cursor, Earlier: slices.Clone(c.earlier), Bound: c.bound, Starting: c.starting, Running: c.running, Loading: c.loading, Err: c.err,
+		Cursor: c.cursor, Earlier: slices.Clone(c.earlier), Bound: c.bound, Starting: c.starting, Running: c.running, Loading: c.loading, Queued: queued, Err: c.err,
 		ContextTokens: c.contextTokens, ContextWindow: window, Created: c.created, Updated: c.updated,
 		Turns: transcript.Clone(c.turns)}
 }
@@ -218,20 +248,57 @@ func (h *Host) Send(id string, m agio.Message) error {
 		}
 		c.updated, c.err = now, ""
 		h.toFront(c)
-		t := transcript.New(newID(), text, m.Files, now)
-		c.turns = append(c.turns, t)
-		if c.session != nil && (c.running || c.aborting) {
-			// A new message always interrupts the run instead of queueing.
-			h.interrupt(c, t, text, m.Files)
+		files := slices.Clone(m.Files)
+		if m.Interrupt && c.session != nil && (c.running || c.aborting) {
+			t := transcript.New(newID(), text, files, now)
+			c.turns = append(c.turns, t)
+			if c.queued != nil {
+				c.queued.turn.Finish(transcript.Cancelled, now)
+			}
+			c.pending, c.steered = nil, nil
+			c.stopGen++
+			h.interrupt(c, t, text, files)
+			return nil
+		}
+		if !m.Interrupt && c.session != nil && c.running && !c.aborting {
+			msg := pendingMessage{id: newID(), text: text, files: files}
+			if steerer, ok := c.session.(agent.Steerer); ok && len(c.pending) == 0 && c.steering == 0 {
+				h.steer(c, c.session, steerer, msg)
+				return nil
+			}
+			c.pending = append(c.pending, msg)
+			return nil
+		}
+		if c.session != nil && c.aborting {
+			if m.Interrupt || c.queued == nil {
+				if c.queued != nil {
+					c.queued.turn.Finish(transcript.Cancelled, now)
+				}
+				c.pending, c.steered = nil, nil
+				c.stopGen++
+				t := transcript.New(newID(), text, files, now)
+				c.turns = append(c.turns, t)
+				h.interrupt(c, t, text, files)
+				return nil
+			}
+			c.pending = append(c.pending, pendingMessage{id: newID(), text: text, files: files})
 			return nil
 		}
 		if prev := c.current; prev != nil {
+			if !m.Interrupt {
+				c.pending = append(c.pending, pendingMessage{id: newID(), text: text, files: files})
+				return nil
+			}
 			// The agent is still starting: the earlier prompt never reached it.
 			prev.Finish(transcript.Cancelled, now)
 			c.waiting = nil
+			c.pending, c.steered = nil, nil
+			c.stopGen++
 		}
-		c.current, c.running = t, true
-		run := func() { h.prompt(c, text, m.Files) }
+		t := transcript.New(newID(), text, files, now)
+		c.turns = append(c.turns, t)
+		c.current, c.running, c.promptEcho = t, true, true
+		run := func() { h.prompt(c, text, files) }
 		if c.session != nil {
 			run()
 			return nil
@@ -410,8 +477,105 @@ func (h *Host) aborted(c *conversation, err error) {
 		return
 	}
 	q.turn.Replacing = true
-	c.current, c.running = q.turn, true
+	c.current, c.running, c.promptEcho = q.turn, true, true
 	h.prompt(c, q.text, q.files)
+}
+
+// buildPrompt turns text and file paths into an agent.Prompt, inlining images
+// when the model accepts them.
+func buildPrompt(text string, files []string, images bool) agent.Prompt {
+	p := agent.Prompt{Text: text}
+	for _, path := range files {
+		if image := inlineImage(path); image != nil && images {
+			p.Images = append(p.Images, *image)
+		} else {
+			p.Paths = append(p.Paths, path)
+		}
+	}
+	return p
+}
+
+// steer sends msg mid-turn through steerer. When steerer reports
+// ErrSteerUnsupported, msg falls back to c.pending (or runs immediately if
+// the active run already settled while Steer was in flight).
+func (h *Host) steer(c *conversation, s agent.Session, steerer agent.Steerer, msg pendingMessage) {
+	c.steering++
+	c.steered = append(c.steered, msg)
+	gen := c.stopGen
+	model, _ := h.model(c.model)
+	background(func(ctx context.Context) {
+		p := buildPrompt(msg.text, msg.files, model.Images)
+		err := steerer.Steer(ctx, p)
+		h.post(func() {
+			c.steering--
+			if c.removed || c.stopGen != gen || c.session != s {
+				return
+			}
+			if err == nil {
+				if c.running && !c.aborting && len(c.pending) > 0 {
+					next := c.pending[0]
+					c.pending = c.pending[1:]
+					h.steer(c, s, steerer, next)
+					return
+				}
+				if !c.running && !c.aborting && c.steering == 0 {
+					c.steered = nil
+					h.deliverNext(c)
+				}
+				return
+			}
+			c.steered = slices.DeleteFunc(c.steered, func(m pendingMessage) bool { return m.id == msg.id })
+			if errors.Is(err, agent.ErrSteerUnsupported) {
+				c.pending = append([]pendingMessage{msg}, c.pending...)
+				if !c.running && !c.aborting && c.steering == 0 {
+					h.deliverNext(c)
+				}
+				return
+			}
+			c.err = err.Error()
+			if !c.running && !c.aborting && c.steering == 0 {
+				h.deliverNext(c)
+			}
+		})
+	})
+}
+
+// deliverNext starts the oldest queued follow-up message once the
+// conversation is idle.
+func (h *Host) deliverNext(c *conversation) {
+	if c.removed || c.running || c.aborting || len(c.pending) == 0 {
+		return
+	}
+	next := c.pending[0]
+	c.pending = c.pending[1:]
+	now := h.opts.Now()
+	t := transcript.New(newID(), next.text, next.files, now)
+	c.turns = append(c.turns, t)
+	c.current, c.running, c.promptEcho = t, true, true
+	c.updated = now
+	if c.session != nil {
+		h.prompt(c, next.text, next.files)
+		return
+	}
+	c.waiting = append(c.waiting, func() { h.prompt(c, next.text, next.files) })
+	h.start(c)
+}
+
+// CancelQueued implements agio.QueueController: it removes one queued
+// follow-up message by ID, or every queued message when messageID is empty.
+func (h *Host) CancelQueued(id, messageID string) error {
+	return h.do(func() error {
+		c := h.find(id)
+		if c == nil {
+			return errNoConversation
+		}
+		if messageID == "" {
+			c.pending = nil
+			return nil
+		}
+		c.pending = slices.DeleteFunc(c.pending, func(m pendingMessage) bool { return m.id == messageID })
+		return nil
+	})
 }
 
 // prompt sends text, images and attached paths; images go inline only to
@@ -432,32 +596,32 @@ func (h *Host) prompt(c *conversation, text string, files []string) {
 		text = handoff(earlier, text)
 	}
 	background(func(ctx context.Context) {
-		p := agent.Prompt{Text: text}
-		for _, path := range files {
-			if image := inlineImage(path); image != nil && model.Images {
-				p.Images = append(p.Images, *image)
-			} else {
-				p.Paths = append(p.Paths, path)
-			}
-		}
+		p := buildPrompt(text, files, model.Images)
 		if err := s.Prompt(ctx, p); err != nil {
-			h.post(func() { h.failRun(c, err.Error()) })
+			h.post(func() {
+				if c.session == s {
+					h.failRun(c, err.Error())
+				}
+			})
 		}
 	})
 }
 
 // Stop implements agio.Backend. The run ends in State at once; Abort
-// continues in the background until the agent settles.
+// continues in the background until the agent settles, and queued follow-up
+// messages are discarded so they are never auto-sent after a stop.
 func (h *Host) Stop(id string) error {
 	return h.do(func() error {
 		c := h.find(id)
 		if c == nil {
 			return errNoConversation
 		}
-		if !c.running && c.queued == nil && !c.aborting {
+		if !c.running && c.queued == nil && len(c.pending) == 0 && !c.aborting && c.steering == 0 {
 			return nil
 		}
 		now := h.opts.Now()
+		c.stopGen++
+		c.pending, c.steered = nil, nil
 		if q := c.queued; q != nil {
 			q.turn.Finish(transcript.Cancelled, now)
 			c.queued = nil
@@ -468,6 +632,7 @@ func (h *Host) Stop(id string) error {
 		}
 		c.waiting = nil
 		c.running = false
+		c.promptEcho = false
 		c.updated = now
 		h.beginAbort(c)
 		return nil
@@ -477,8 +642,11 @@ func (h *Host) Stop(id string) error {
 // failRun ends the current turn with an error and keeps the conversation
 // usable.
 func (h *Host) failRun(c *conversation, message string) {
+	c.stopGen++
 	c.waiting = nil
+	c.pending, c.steered = nil, nil
 	c.running = false
+	c.promptEcho = false
 	if t := c.current; t != nil {
 		t.Err = message
 		t.Finish(transcript.Failed, h.opts.Now())
@@ -536,15 +704,33 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 	case agent.Started:
 		c.running = true
 	case agent.UserMessage:
-		if t != nil && len(t.Segments) == 0 {
+		if t != nil && c.promptEcho && len(t.Segments) == 0 && len(c.steered) == 0 {
+			c.promptEcho = false
 			return // the optimistic turn for this prompt
 		}
-		// A message the agent started on its own, such as an extension
-		// follow-up, starts a new visible turn.
+		if t != nil && c.promptEcho && len(t.Segments) == 0 && e.Text != "" && matchesPrompt(e.Text, t.Prompt) && !matchesPrompt(e.Text, c.steered[0].text) {
+			c.promptEcho = false
+			return
+		}
+		c.promptEcho = false
+		text, files := e.Text, []string(nil)
+		if len(c.steered) > 0 {
+			idx := 0
+			for i, sm := range c.steered {
+				if matchesPrompt(e.Text, sm.text) {
+					idx = i
+					break
+				}
+			}
+			text, files = c.steered[idx].text, c.steered[idx].files
+			c.steered = slices.Delete(c.steered, idx, idx+1)
+		}
+		// A steered message, or one the agent started on its own, starts a
+		// new visible turn.
 		if t != nil {
 			t.Finish(transcript.Completed, now)
 		}
-		t = transcript.New(newID(), e.Text, nil, now)
+		t = transcript.New(newID(), text, files, now)
 		c.turns = append(c.turns, t)
 		c.current, c.running = t, true
 	case agent.Usage:
@@ -568,6 +754,10 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 		}
 	case agent.Settled:
 		c.running = false
+		c.promptEcho = false
+		if c.steering == 0 {
+			c.steered = nil
+		}
 		if t != nil {
 			status := transcript.Completed
 			if e.Aborted {
@@ -577,8 +767,14 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 		}
 		c.current = nil
 		c.updated = now
+		if e.Aborted {
+			c.pending = nil
+		} else if c.steering == 0 {
+			h.deliverNext(c)
+		}
 	default:
 		if t != nil {
+			c.promptEcho = false
 			if e.Time.IsZero() && (e.Type == agent.TextDelta || e.Type == agent.ThinkingDelta) {
 				// The turn times how fast its reply streams.
 				e.Time = now
@@ -586,6 +782,13 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 			t.Apply(e)
 		}
 	}
+}
+
+func matchesPrompt(eventText, promptText string) bool {
+	if eventText == promptText {
+		return true
+	}
+	return promptText != "" && strings.HasPrefix(eventText, promptText+"\n\nAttached files:\n")
 }
 
 // Choose implements agio.Backend.
@@ -643,7 +846,7 @@ func (h *Host) Choose(id string, ch agio.Choice) error {
 // switchAgent ends the conversation's agent of tool between runs, so the
 // next message starts the new tool's agent, handed the turns so far.
 func (h *Host) switchAgent(c *conversation, tool agent.Tool) error {
-	if c.running || c.starting || c.queued != nil || len(c.waiting) > 0 {
+	if c.running || c.starting || c.queued != nil || len(c.waiting) > 0 || len(c.pending) > 0 || c.steering > 0 {
 		return errors.New("a conversation switches its agent only between runs")
 	}
 	// A stopped run still aborting ends with its agent.

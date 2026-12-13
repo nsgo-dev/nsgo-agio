@@ -577,7 +577,7 @@ func (v Conversation) modelsKey() string {
 
 // locked reports whether the conversation keeps its agent for now.
 func locked(c *agio.Conversation) bool {
-	return c.Bound && (c.Running || c.Starting || c.Loading)
+	return c.Bound && (c.Running || c.Starting || c.Loading || len(c.Queued) > 0)
 }
 
 // modelRows lists the offered models matching the search under their

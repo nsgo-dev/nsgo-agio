@@ -114,6 +114,18 @@ type session struct {
 	retrying bool
 }
 
+var _ agent.Steerer = (*session)(nil)
+
+func promptInput(p agent.Prompt) []map[string]any {
+	input := []map[string]any{{"type": "text", "text": p.Message(), "text_elements": []any{}}}
+	for _, img := range p.Images {
+		if img.Path != "" {
+			input = append(input, map[string]any{"type": "localImage", "path": img.Path})
+		}
+	}
+	return input
+}
+
 // begin marks a run as active and returns the channel closed when it settles.
 func (s *session) begin() chan struct{} {
 	if !s.running {
@@ -130,12 +142,7 @@ func (s *session) end() {
 }
 
 func (s *session) Prompt(ctx context.Context, p agent.Prompt) error {
-	input := []map[string]any{{"type": "text", "text": p.Message(), "text_elements": []any{}}}
-	for _, img := range p.Images {
-		if img.Path != "" {
-			input = append(input, map[string]any{"type": "localImage", "path": img.Path})
-		}
-	}
+	input := promptInput(p)
 	s.mu.Lock()
 	params := map[string]any{"threadId": s.thread, "input": input, "summary": "auto"}
 	if s.settings.Model != "" {
@@ -161,6 +168,30 @@ func (s *session) Prompt(ctx context.Context, p agent.Prompt) error {
 	}
 	if s.running && s.turn == "" {
 		s.turn = started.Turn.ID
+	}
+	return nil
+}
+
+// Steer implements agent.Steerer using Codex's turn/steer request when an
+// active turn ID is known, returning ErrSteerUnsupported when no active turn
+// can be steered or the app server rejects turn/steer.
+func (s *session) Steer(ctx context.Context, p agent.Prompt) error {
+	s.mu.Lock()
+	running, turn := s.running, s.turn
+	s.mu.Unlock()
+	if !running || turn == "" {
+		return agent.ErrSteerUnsupported
+	}
+	params := map[string]any{
+		"threadId":       s.thread,
+		"expectedTurnId": turn,
+		"input":          promptInput(p),
+	}
+	if _, err := s.client.call(ctx, "turn/steer", params); err != nil {
+		if errors.Is(err, agent.ErrClosed) || ctx.Err() != nil {
+			return err
+		}
+		return fmt.Errorf("%w: %v", agent.ErrSteerUnsupported, err)
 	}
 	return nil
 }
@@ -598,10 +629,9 @@ func turnEvents(t turn) []agent.Event {
 		json.Unmarshal(raw, &head)
 		at := ended
 		if head.Type == "userMessage" {
-			if prompted {
-				continue
+			if !prompted {
+				prompted, at = true, started
 			}
-			prompted, at = true, started
 		}
 		events = append(events, itemEvents(raw, true, at)...)
 	}

@@ -46,9 +46,13 @@ type session struct {
 	settings  agent.Settings
 	runCancel context.CancelFunc
 	runDone   chan struct{}
+	steered   []agent.Prompt
+	finishing bool
 	closed    bool
 	exitOnce  sync.Once
 }
+
+var _ agent.Steerer = (*session)(nil)
 
 func (s *session) currentSettings() agent.Settings {
 	s.mu.Lock()
@@ -89,10 +93,45 @@ func (s *session) Prompt(_ context.Context, p agent.Prompt) error {
 	done := make(chan struct{})
 	s.runCancel = cancel
 	s.runDone = done
+	s.steered = nil
+	s.finishing = false
 	s.mu.Unlock()
 
 	go s.run(runCtx, p, done)
 	return nil
+}
+
+// Steer implements agent.Steerer. It buffers p so the active run injects it
+// right after the current tool batch finishes and before the next model call,
+// or continues the loop if the model was about to finish.
+func (s *session) Steer(_ context.Context, p agent.Prompt) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return agent.ErrClosed
+	}
+	if s.runDone == nil || s.finishing {
+		return agent.ErrSteerUnsupported
+	}
+	s.steered = append(s.steered, p)
+	return nil
+}
+
+// takeSteered drains buffered steered prompts. When finishIfEmpty is set and
+// no steered prompts are pending, it marks the run as finishing so concurrent
+// Steer calls fall back cleanly instead of racing with Settled.
+func (s *session) takeSteered(finishIfEmpty bool) []agent.Prompt {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.steered) == 0 {
+		if finishIfEmpty {
+			s.finishing = true
+		}
+		return nil
+	}
+	out := s.steered
+	s.steered = nil
+	return out
 }
 
 // Abort implements agent.Session. It stops the current run and returns only
@@ -175,6 +214,8 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 		if s.runDone == done {
 			s.runCancel = nil
 			s.runDone = nil
+			s.steered = nil
+			s.finishing = false
 		}
 		s.mu.Unlock()
 		close(done)
@@ -316,10 +357,18 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 			"role":    "user",
 			"content": s.statusLine(mc.ContextWindow),
 		})
+		willEnd := len(resp.ToolCalls) == 0 && resp.FinishReason != "length"
+		steered := s.takeSteered(willEnd)
+		for _, sp := range steered {
+			ev := agent.Event{Type: agent.UserMessage, Text: sp.Text, Time: time.Now()}
+			s.recordJournal(ev)
+			s.emit.Emit(ev)
+			s.items = append(s.items, buildUserItem(sp.Message(), sp.Images))
+		}
 		_ = s.saveTranscript(true)
 		s.saveMeta()
 
-		if len(resp.ToolCalls) == 0 && resp.FinishReason != "length" {
+		if willEnd && len(steered) == 0 {
 			return
 		}
 	}

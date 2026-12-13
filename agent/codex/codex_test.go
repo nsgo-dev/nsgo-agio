@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -53,6 +54,13 @@ while IFS= read -r line; do
     *'"method":"turn/interrupt"'*)
       printf '{"id":%s,"result":{}}\n' "$id"
       printf '{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u2","status":"interrupted"}}}\n' ;;
+    *'"method":"turn/steer"'*'"text":"reject'*)
+      printf '{"id":%s,"error":{"message":"unsupported"}}\n' "$id" ;;
+    *'"method":"turn/steer"'*)
+      printf '{"id":%s,"result":{"turnId":"u2"}}\n' "$id"
+      printf '{"method":"item/started","params":{"item":{"type":"userMessage","id":"i2","content":[{"type":"text","text":"steer now"}]}}}\n'
+      printf '{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m2","text":"steered"}}}\n'
+      printf '{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u2","status":"completed"}}}\n' ;;
     *'"method":"thread/turns/list"'*)
       printf '{"id":%s,"result":{"data":[{"id":"u1","status":"completed","startedAt":100,"completedAt":160,"items":[{"type":"userMessage","id":"i0","content":[{"type":"text","text":"go"}]},{"type":"fileChange","id":"f1","status":"completed","changes":[{"path":"a.go","diff":"+x"}]},{"type":"agentMessage","id":"m1","text":"done"}]},{"id":"u2","status":"interrupted","startedAt":200,"items":[{"type":"userMessage","id":"i1","content":[{"type":"text","text":"Slow"}]}]}],"nextCursor":null}}\n' "$id" ;;
     *) [ -n "$id" ] && printf '{"id":%s,"error":{"message":"unsupported"}}\n' "$id" ;;
@@ -270,5 +278,66 @@ func TestRetriedErrorsShowUntilOutputResumes(t *testing.T) {
 	}
 	if len(errs) != 2 || errs[0] != "Reconnecting... 2/5: Connection refused (os error 61)" || errs[1] != "" {
 		t.Fatalf("errors: %q", errs)
+	}
+}
+
+func TestSteerUsesTurnSteerAndFallsBack(t *testing.T) {
+	d := fakeDriver(t)
+	var r recorder
+	s, _, err := d.Start(agent.StartOptions{Dir: t.TempDir(), Settings: agent.Settings{Model: "gpt-6-luna"}}, r.add, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(time.Second)
+
+	steerer, ok := s.(agent.Steerer)
+	if !ok {
+		t.Fatal("codex session does not implement agent.Steerer")
+	}
+	if err := steerer.Steer(context.Background(), agent.Prompt{Text: "idle"}); !errors.Is(err, agent.ErrSteerUnsupported) {
+		t.Fatalf("idle Steer err = %v, want ErrSteerUnsupported", err)
+	}
+
+	if err := s.Prompt(context.Background(), agent.Prompt{Text: "Slow"}); err != nil {
+		t.Fatal(err)
+	}
+	// Wait until turn/started sets the active turn ID.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		sess := s.(*session)
+		sess.mu.Lock()
+		turn := sess.turn
+		sess.mu.Unlock()
+		if turn == "u2" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for active turn ID")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if err := steerer.Steer(context.Background(), agent.Prompt{Text: "reject"}); !errors.Is(err, agent.ErrSteerUnsupported) {
+		t.Fatalf("rejected Steer err = %v, want ErrSteerUnsupported", err)
+	}
+	if err := steerer.Steer(context.Background(), agent.Prompt{Text: "steer now"}); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	events := r.wait(t, 1)
+	var sawUser, sawReply bool
+	for _, e := range events {
+		if e.Type == agent.UserMessage && e.Text == "steer now" {
+			sawUser = true
+		}
+		if e.Type == agent.TextDone && e.Text == "steered" {
+			sawReply = true
+		}
+	}
+	if !sawUser || !sawReply {
+		t.Fatalf("steered events missing: %+v", events)
+	}
+	requests, _ := os.ReadFile(filepath.Join(filepath.Dir(d.Path), "requests.txt"))
+	if !strings.Contains(string(requests), `"method":"turn/steer"`) || !strings.Contains(string(requests), `"expectedTurnId":"u2"`) {
+		t.Fatalf("turn/steer request missing expected fields: %s", requests)
 	}
 }

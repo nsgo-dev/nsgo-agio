@@ -3,6 +3,7 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -198,5 +199,81 @@ done
 	}
 	if _, err := c.Call(context.Background(), map[string]any{"type": "get_state"}); err != ErrClosed {
 		t.Fatalf("closed call: %v", err)
+	}
+}
+
+func TestSteerSendsSteerCommandAndFallsBack(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a Unix shell")
+	}
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "pi")
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$(dirname "$0")/requests.txt"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"type":"prompt"'*)
+      printf '{"id":"%s","type":"response","success":true,"data":{}}\n' "$id"
+      printf '{"type":"agent_start"}\n' ;;
+    *'"message":"reject"'*'"type":"steer"'*)
+      printf '{"id":"%s","type":"response","success":false,"error":"steer unsupported"}\n' "$id" ;;
+    *'"type":"steer"'*)
+      printf '{"id":"%s","type":"response","success":true,"data":{}}\n' "$id"
+      printf '{"type":"message_start","message":{"role":"user","content":"steer msg"}}\n'
+      printf '{"type":"agent_settled","aborted":false}\n' ;;
+    *)
+      printf '{"id":"%s","type":"response","success":true,"data":{}}\n' "$id" ;;
+  esac
+done
+`
+	if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	d := &Driver{Command: Command{Path: fake, Env: os.Environ()}}
+	events := make(chan agent.Event, 16)
+	s, _, err := d.Start(agent.StartOptions{Dir: dir}, func(e agent.Event) { events <- e }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(time.Second)
+
+	steerer, ok := s.(agent.Steerer)
+	if !ok {
+		t.Fatal("pi session does not implement agent.Steerer")
+	}
+	if err := steerer.Steer(context.Background(), agent.Prompt{Text: "idle"}); !errors.Is(err, agent.ErrSteerUnsupported) {
+		t.Fatalf("idle Steer err = %v, want ErrSteerUnsupported", err)
+	}
+	if err := s.Prompt(context.Background(), agent.Prompt{Text: "start"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := steerer.Steer(context.Background(), agent.Prompt{Text: "reject"}); !errors.Is(err, agent.ErrSteerUnsupported) {
+		t.Fatalf("rejected Steer err = %v, want ErrSteerUnsupported", err)
+	}
+	if err := steerer.Steer(context.Background(), agent.Prompt{Text: "steer msg"}); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	deadline := time.After(5 * time.Second)
+	var sawUser, sawSettled bool
+	for !sawSettled {
+		select {
+		case e := <-events:
+			if e.Type == agent.UserMessage && e.Text == "steer msg" {
+				sawUser = true
+			}
+			if e.Type == agent.Settled && !e.Aborted {
+				sawSettled = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for settled")
+		}
+	}
+	if !sawUser {
+		t.Fatal("did not observe steered UserMessage event")
+	}
+	reqs, _ := os.ReadFile(filepath.Join(dir, "requests.txt"))
+	if !strings.Contains(string(reqs), `"type":"steer"`) || !strings.Contains(string(reqs), `"message":"steer msg"`) {
+		t.Fatalf("requests missing steer command: %s", reqs)
 	}
 }
