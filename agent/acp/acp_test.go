@@ -119,6 +119,25 @@ func fakeAgent() {
 				slow = m.ID
 				continue
 			}
+			if len(p.Prompt) > 0 && p.Prompt[0].Text == "Elicit" {
+				send(map[string]any{"jsonrpc": "2.0", "id": 101, "method": "elicitation/create", "params": map[string]any{"message": "Choose one"}})
+				action := ""
+				for in.Scan() {
+					var r fakeMessage
+					json.Unmarshal(in.Bytes(), &r)
+					if string(r.ID) == "101" && r.Method == "" {
+						var res struct {
+							Action string `json:"action"`
+						}
+						json.Unmarshal(r.Result, &res)
+						action = res.Action
+						break
+					}
+				}
+				notify(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "elicit:" + action}})
+				reply(m.ID, map[string]any{"stopReason": "end_turn"})
+				continue
+			}
 			send(map[string]any{"jsonrpc": "2.0", "id": 100, "method": "session/request_permission", "params": map[string]any{"sessionId": "s1",
 				"toolCall": map[string]any{"toolCallId": "t1"},
 				"options":  []map[string]any{{"optionId": "no", "kind": "reject_once"}, {"optionId": "once", "kind": "allow_once"}, {"optionId": "always", "kind": "allow_always"}}}})
@@ -534,6 +553,164 @@ func TestPermissionWithoutAllowOptionIsCancelled(t *testing.T) {
 	}
 	if _, rpcErr := (&session{}).request("fs/read_text_file", nil); rpcErr != errMethodNotFound {
 		t.Fatalf("fs request: %v", rpcErr)
+	}
+}
+
+func TestInitializeAdvertisesFormElicitationAndDeclinesIt(t *testing.T) {
+	d, methods := fakeDriver(t)
+	var r recorder
+	s, _, err := d.Start(agent.StartOptions{Dir: t.TempDir()}, r.add, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(time.Second)
+
+	log := strings.Join(methods(), "\n")
+	if !strings.Contains(log, `"elicitation":{"form":{}}`) {
+		t.Fatalf("initialize did not advertise form elicitation: %s", log)
+	}
+
+	if err := s.Prompt(context.Background(), agent.Prompt{Text: "Elicit"}); err != nil {
+		t.Fatal(err)
+	}
+	events := r.wait(t, 1)
+	var text string
+	for _, e := range events {
+		if e.Type == agent.TextDelta {
+			text += e.Text
+		}
+	}
+	if text != "elicit:decline" {
+		t.Fatalf("elicitation reply text = %q, want %q", text, "elicit:decline")
+	}
+
+	res, rpcErr := (&session{}).request("elicitation/create", json.RawMessage(`{"message":"Pick"}`))
+	data, _ := json.Marshal(res)
+	if rpcErr != nil || string(data) != `{"action":"decline"}` {
+		t.Fatalf("elicitation/create: %s %v", data, rpcErr)
+	}
+}
+
+func TestPermissionDeclinesInteractiveQuestionTools(t *testing.T) {
+	allOpts := `[{"optionId":"allow1","kind":"allow_once"},{"optionId":"rejAlways","kind":"reject_always"},{"optionId":"rej","kind":"reject"},{"optionId":"rejOnce","kind":"reject_once"}]`
+	questionCases := []struct {
+		name     string
+		toolCall string
+	}{
+		{"name ask_question", `{"name":"ask_question"}`},
+		{"name AskUserQuestion", `{"name":"AskUserQuestion"}`},
+		{"name ask_user_question", `{"name":"ask_user_question"}`},
+		{"name question", `{"name":"question"}`},
+		{"name request_user_input", `{"name":"request_user_input"}`},
+		{"name ask_user", `{"name":"ask_user"}`},
+		{"kind question", `{"kind":"question","title":"Prompt"}`},
+		{"title Run ask_question", `{"title":"Run ask_question","kind":"other"}`},
+		{"title Run AskUserQuestion", `{"title":"Run AskUserQuestion"}`},
+		{"title Run question", `{"title":"Run question"}`},
+		{"title ask_question with detail", `{"title":"Run ask_question: Pick a framework"}`},
+		{"title question with colon", `{"title":"question: Which database?"}`},
+		{"title Ask user question", `{"title":"Ask user question"}`},
+	}
+	for _, tc := range questionCases {
+		t.Run(tc.name, func(t *testing.T) {
+			params := json.RawMessage(`{"toolCall":` + tc.toolCall + `,"options":` + allOpts + `}`)
+			res, rpcErr := (&session{}).request("session/request_permission", params)
+			data, _ := json.Marshal(res)
+			if rpcErr != nil || string(data) != `{"outcome":{"optionId":"rejOnce","outcome":"selected"}}` {
+				t.Fatalf("got %s %v, want rejOnce", data, rpcErr)
+			}
+		})
+	}
+
+	// Preference order: reject_once -> reject -> reject_always -> cancelled.
+	fallbacks := []struct {
+		name    string
+		options string
+		want    string
+	}{
+		{"reject fallback", `[{"optionId":"a","kind":"allow_once"},{"optionId":"r2","kind":"reject_always"},{"optionId":"r1","kind":"reject"}]`, `{"outcome":{"optionId":"r1","outcome":"selected"}}`},
+		{"reject_always fallback", `[{"optionId":"a","kind":"allow_once"},{"optionId":"r2","kind":"reject_always"}]`, `{"outcome":{"optionId":"r2","outcome":"selected"}}`},
+		{"cancelled without reject", `[{"optionId":"a","kind":"allow_once"}]`, `{"outcome":{"outcome":"cancelled"}}`},
+	}
+	for _, tc := range fallbacks {
+		t.Run(tc.name, func(t *testing.T) {
+			params := json.RawMessage(`{"toolCall":{"title":"Run ask_question"},"options":` + tc.options + `}`)
+			res, rpcErr := (&session{}).request("session/request_permission", params)
+			data, _ := json.Marshal(res)
+			if rpcErr != nil || string(data) != tc.want {
+				t.Fatalf("got %s %v, want %s", data, rpcErr, tc.want)
+			}
+		})
+	}
+
+	// Normal tools remain auto-approved even if they mention "question" in arguments or filenames.
+	normalCases := []string{
+		`{"title":"Read a.go","kind":"read"}`,
+		`{"title":"Read question.go","kind":"read"}`,
+		`{"title":"Edit ask_question.go","kind":"edit"}`,
+		`{"title":"Run echo question","kind":"execute"}`,
+		`{"title":"Run go test ./question","kind":"execute"}`,
+		`{"title":"Question about main.go","kind":"other"}`,
+	}
+	for _, toolCall := range normalCases {
+		params := json.RawMessage(`{"toolCall":` + toolCall + `,"options":` + allOpts + `}`)
+		res, rpcErr := (&session{}).request("session/request_permission", params)
+		data, _ := json.Marshal(res)
+		if rpcErr != nil || string(data) != `{"outcome":{"optionId":"allow1","outcome":"selected"}}` {
+			t.Fatalf("normal tool %s got %s %v, want allow1", toolCall, data, rpcErr)
+		}
+	}
+}
+
+func TestSpecSystemPromptMergesOnStartWithoutAffectingCatalog(t *testing.T) {
+	d, methods := fakeDriver(t)
+	d.SystemPromptMeta = "antigravity"
+	d.SystemPrompt = "Never call ask_question."
+
+	if _, err := d.Catalog(context.Background(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if log := strings.Join(methods(), "\n"); strings.Contains(log, "Never call ask_question.") || strings.Contains(log, "systemPrompt") {
+		t.Fatalf("Catalog sent Spec.SystemPrompt: %s", log)
+	}
+
+	// Start without StartOptions.SystemPrompt still sends Spec.SystemPrompt.
+	d, methods = fakeDriver(t)
+	d.SystemPromptMeta = "antigravity"
+	d.SystemPrompt = "Never call ask_question."
+	s, _, err := d.Start(agent.StartOptions{Dir: t.TempDir()}, func(agent.Event) {}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close(time.Second)
+	if log := strings.Join(methods(), "\n"); !strings.Contains(log, `"_meta":{"antigravity":{"systemPrompt":{"append":"Never call ask_question."}}}`) {
+		t.Fatalf("Start without caller prompt: %s", log)
+	}
+
+	// Start with StartOptions.SystemPrompt merges both.
+	d, methods = fakeDriver(t)
+	d.SystemPromptMeta = "antigravity"
+	d.SystemPrompt = "Never call ask_question."
+	s, _, err = d.Start(agent.StartOptions{Dir: t.TempDir(), SystemPrompt: "Be brief"}, func(agent.Event) {}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close(time.Second)
+	if log := strings.Join(methods(), "\n"); !strings.Contains(log, `"_meta":{"antigravity":{"systemPrompt":{"append":"Be brief\n\nNever call ask_question."}}}`) {
+		t.Fatalf("Start with merged prompts: %s", log)
+	}
+
+	// With AppendSystemPrompt CLI option, merged prompt goes on command line.
+	d, methods = fakeDriver(t)
+	d.AppendSystemPrompt = "--append-system-prompt"
+	d.SystemPrompt = "Never call ask_question."
+	s, _, err = d.Start(agent.StartOptions{Dir: t.TempDir(), SystemPrompt: "Be brief"}, func(agent.Event) {}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close(time.Second)
+	if log := methods(); !strings.Contains(log[0], "--append-system-prompt Be brief") || !strings.Contains(strings.Join(log, "\n"), "Never call ask_question.") {
+		t.Fatalf("CLI prompt launch: %q", log)
 	}
 }
 

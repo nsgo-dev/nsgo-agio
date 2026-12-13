@@ -103,7 +103,8 @@ type streamState struct {
 func (s *session) args() []string {
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--include-partial-messages", "--thinking-display", "summarized",
-		"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"}
+		"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions",
+		"--disallowedTools", "AskUserQuestion"}
 	if s.settings.Model != "" {
 		args = append(args, "--model", s.settings.Model)
 	}
