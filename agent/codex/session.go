@@ -647,11 +647,13 @@ func turnEvents(t turn) []agent.Event {
 	return events
 }
 
-// mcpConfig overrides the thread's configuration with servers in Codex's
-// mcp_servers form, beside those configured.
 // threadConfig overrides Codex's configuration for one thread.
 func threadConfig(o agent.StartOptions) map[string]any {
-	config := map[string]any{}
+	config := map[string]any{
+		// Keep request_user_input disabled even if enabled in ~/.codex/config.toml,
+		// as Agio has no interactive question UI.
+		"features.default_mode_request_user_input": false,
+	}
 	addMCPConfig(config, o.MCPServers)
 	for key, value := range o.Env {
 		// Codex's shell environment policy may filter what the app server

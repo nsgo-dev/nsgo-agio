@@ -41,6 +41,9 @@ type Spec struct {
 	// SystemPromptMeta, when set, nests the _meta.systemPrompt.append
 	// request under its own key, as Antigravity reads it.
 	SystemPromptMeta string
+	// SystemPrompt is appended to every session's system prompt, beside any
+	// StartOptions.SystemPrompt, without affecting Catalog.
+	SystemPrompt string
 	// SessionMeta is the _meta every session request carries, such as fx
 	// asking to keep the user's own MCP servers.
 	SessionMeta map[string]any

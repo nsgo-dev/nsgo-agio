@@ -21,10 +21,11 @@ const abortTimeout = 30 * time.Second
 func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit func(error)) (agent.Session, agent.Info, error) {
 	s := &session{emitter: agent.NewEmitter(onEvent), loading: o.Cursor != ""}
 	exited := make(chan error, 1)
+	o.SystemPrompt = joinPrompt(o.SystemPrompt, d.SystemPrompt)
 	if len(o.Skills) > 0 && d.PluginDir == "" {
 		// An agent with no way to load skills is told where they are instead.
 		if index := agent.SkillIndex(o.Skills); index != "" {
-			o.SystemPrompt = strings.TrimSpace(o.SystemPrompt + "\n\n" + index)
+			o.SystemPrompt = joinPrompt(o.SystemPrompt, index)
 		}
 	}
 	var args []string
@@ -245,22 +246,37 @@ func (s *session) Configure(ctx context.Context, settings agent.Settings) error 
 
 func (s *session) Close(grace time.Duration) { s.conn.proc.Close(grace) }
 
-// request answers the agent's requests. Permission requests are approved
-// once, as approving always can save a rule in the user's configuration;
-// the client offers no file system or terminal methods.
+// request answers the agent's requests. Form elicitations and interactive
+// question tool permissions are declined because Agio has no UI to answer
+// them. Other permission requests are approved once, as approving always can
+// save a rule in the user's configuration; the client offers no file system
+// or terminal methods.
 func (s *session) request(method string, params json.RawMessage) (any, *rpcError) {
-	if method != "session/request_permission" {
+	switch method {
+	case "elicitation/create":
+		return map[string]any{"action": "decline"}, nil
+	case "session/request_permission":
+	default:
 		return nil, errMethodNotFound
 	}
 	var p struct {
+		ToolCall struct {
+			Title string `json:"title"`
+			Name  string `json:"name"`
+			Kind  string `json:"kind"`
+		} `json:"toolCall"`
 		Options []struct {
 			OptionID string `json:"optionId"`
 			Kind     string `json:"kind"`
 		} `json:"options"`
 	}
 	json.Unmarshal(params, &p)
+	kinds := []string{"allow_once", "allow", "allow_always"}
+	if isQuestionTool(p.ToolCall.Title, p.ToolCall.Name, p.ToolCall.Kind) {
+		kinds = []string{"reject_once", "reject", "reject_always"}
+	}
 	chosen := ""
-	for _, kind := range []string{"allow_once", "allow", "allow_always"} {
+	for _, kind := range kinds {
 		for _, o := range p.Options {
 			if chosen == "" && o.Kind == kind {
 				chosen = o.OptionID
@@ -271,6 +287,88 @@ func (s *session) request(method string, params json.RawMessage) (any, *rpcError
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 	}
 	return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": chosen}}, nil
+}
+
+func joinPrompt(a, b string) string {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	default:
+		return a + "\n\n" + b
+	}
+}
+
+// isQuestionTool reports whether a permission request's tool call names an
+// interactive question tool that Agio cannot answer.
+func isQuestionTool(title, name, kind string) bool {
+	return isQuestionName(name) || isQuestionName(kind) || isQuestionTitle(title)
+}
+
+func isQuestionName(s string) bool {
+	switch normalizeToolName(s) {
+	case "askquestion", "askuserquestion", "askuser", "requestuserinput", "question", "askfollowupquestion", "elicitation":
+		return true
+	}
+	return false
+}
+
+func isQuestionTitle(title string) bool {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return false
+	}
+	if isQuestionName(title) {
+		return true
+	}
+	lower := strings.ToLower(title)
+	for _, prefix := range []string{"run ", "call ", "use ", "invoke ", "execute "} {
+		if rest, ok := strings.CutPrefix(lower, prefix); ok {
+			lower = strings.TrimSpace(rest)
+			break
+		}
+	}
+	if isQuestionName(lower) {
+		return true
+	}
+	var first, after string
+	if i := strings.IndexAny(lower, " \t:("); i >= 0 {
+		first, after = lower[:i], lower[i:]
+	} else {
+		first = lower
+	}
+	firstClean := strings.Trim(first, "`\"'(),.")
+	if firstClean == "" {
+		return false
+	}
+	if normalizeToolName(firstClean) == "question" {
+		trimmed := strings.TrimSpace(after)
+		return trimmed == "" || strings.HasPrefix(trimmed, ":") || strings.HasPrefix(trimmed, "(")
+	}
+	return isQuestionName(firstClean)
+}
+
+func normalizeToolName(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			b.WriteByte(c + ('a' - 'A'))
+		case c == '_' || c == '-' || c == ' ':
+			continue
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // update reports a session/update notification. Content outside a run, such

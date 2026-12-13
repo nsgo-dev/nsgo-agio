@@ -38,6 +38,17 @@ while IFS= read -r line; do
     *'"method":"turn/start"'*'"text":"Slow'*)
       printf '{"id":%s,"result":{"turn":{"id":"u2","status":"inProgress"}}}\n' "$id"
       printf '{"method":"turn/started","params":{"threadId":"t1","turn":{"id":"u2"}}}\n' ;;
+    *'"method":"turn/start"'*'"text":"Ask'*)
+      printf '{"id":%s,"result":{"turn":{"id":"u3","status":"inProgress"}}}\n' "$id"
+      printf '{"method":"turn/started","params":{"threadId":"t1","turn":{"id":"u3"}}}\n'
+      printf '{"id":500,"method":"item/tool/requestUserInput","params":{"questions":[]}}\n'
+      while IFS= read -r resp; do
+        printf '%s\n' "$resp" >> "$(dirname "$0")/requests.txt"
+        case "$resp" in
+          *'"id":500'*) break ;;
+        esac
+      done
+      printf '{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u3","status":"completed"}}}\n' ;;
     *'"method":"turn/start"'*)
       printf '{"id":%s,"result":{"turn":{"id":"u1","status":"inProgress"}}}\n' "$id"
       printf '{"method":"turn/started","params":{"threadId":"t1","turn":{"id":"u1"}}}\n'
@@ -104,7 +115,7 @@ func TestEnvReachesTheAppServerAndItsCommands(t *testing.T) {
 		t.Fatalf("env: %q", data)
 	}
 	requests, _ := os.ReadFile(filepath.Join(dir, "requests.txt"))
-	if !strings.Contains(string(requests), `"config":{"shell_environment_policy.set.AGIO_TEST_TASK":"t1"}`) {
+	if !strings.Contains(string(requests), `"config":{"features.default_mode_request_user_input":false,"shell_environment_policy.set.AGIO_TEST_TASK":"t1"}`) {
 		t.Fatalf("thread/start without the shell environment: %s", requests)
 	}
 }
@@ -172,7 +183,7 @@ func TestSessionStreamsInterruptsAndReadsHistory(t *testing.T) {
 	requests, _ := os.ReadFile(filepath.Join(filepath.Dir(d.Path), "requests.txt"))
 	roots, start := strings.Index(string(requests), `"extraRoots":["/skills/review"]`), strings.Index(string(requests), `"method":"thread/start"`)
 	if !strings.Contains(string(requests), `"developerInstructions":"Be brief"`) || roots < 0 || roots > start ||
-		!strings.Contains(string(requests), `"config":{"mcp_servers.docs":{"args":["--stdio"],"command":"docs-mcp"}}`) {
+		!strings.Contains(string(requests), `"config":{"features.default_mode_request_user_input":false,"mcp_servers.docs":{"args":["--stdio"],"command":"docs-mcp"}}`) {
 		t.Fatalf("requests: %s", requests)
 	}
 	if info.Cursor != "t1" || info.Settings.Model != "gpt-6-luna" || info.Settings.Effort != "low" {
@@ -339,5 +350,32 @@ func TestSteerUsesTurnSteerAndFallsBack(t *testing.T) {
 	requests, _ := os.ReadFile(filepath.Join(filepath.Dir(d.Path), "requests.txt"))
 	if !strings.Contains(string(requests), `"method":"turn/steer"`) || !strings.Contains(string(requests), `"expectedTurnId":"u2"`) {
 		t.Fatalf("turn/steer request missing expected fields: %s", requests)
+	}
+}
+
+func TestDisablesRequestUserInputInConfigAndRejectsServerRequests(t *testing.T) {
+	cfg := threadConfig(agent.StartOptions{})
+	if got, ok := cfg["features.default_mode_request_user_input"]; !ok || got != false {
+		t.Fatalf("threadConfig = %#v, want features.default_mode_request_user_input=false", cfg)
+	}
+
+	d := fakeDriver(t)
+	var r recorder
+	s, _, err := d.Start(agent.StartOptions{Dir: t.TempDir()}, r.add, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(time.Second)
+
+	if err := s.Prompt(context.Background(), agent.Prompt{Text: "Ask"}); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t, 1)
+	requests, _ := os.ReadFile(filepath.Join(filepath.Dir(d.Path), "requests.txt"))
+	if !strings.Contains(string(requests), `"features.default_mode_request_user_input":false`) {
+		t.Fatalf("thread/start missing default_mode_request_user_input=false: %s", requests)
+	}
+	if !strings.Contains(string(requests), `"id":500`) || !strings.Contains(string(requests), `"code":-32601`) {
+		t.Fatalf("requestUserInput was not rejected with -32601: %s", requests)
 	}
 }

@@ -50,6 +50,19 @@ while IFS= read -r line; do
       esac ;;
     *'"text":"Slow'*)
       printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"id":"m9"}},"parent_tool_use_id":null}' ;;
+    *'"text":"Ask'*)
+      printf '%s\n' '{"type":"control_request","request_id":"req-ask","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[]}}}'
+      printf '%s\n' '{"type":"control_request","request_id":"req-bash","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}'
+      while IFS= read -r resp; do
+        case "$resp" in
+          *'"control_response"'*)
+            echo "$resp" >> "$(dirname "$0")/responses.txt"
+            if grep -q '"req-ask"' "$(dirname "$0")/responses.txt" && grep -q '"req-bash"' "$(dirname "$0")/responses.txt"; then
+              break
+            fi ;;
+        esac
+      done
+      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"done"}' ;;
     *'"type":"user"'*)
       printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1"}},"parent_tool_use_id":null}'
       printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Plan"}},"parent_tool_use_id":null}'
@@ -236,6 +249,7 @@ func TestSessionStreamsInterruptsAndRelaunchesForEffort(t *testing.T) {
 	if len(lines) != 2 || !strings.Contains(lines[0], "--session-id "+info.Cursor) ||
 		!strings.Contains(lines[1], "--resume "+info.Cursor) || !strings.Contains(lines[1], "--effort low") ||
 		!strings.Contains(lines[1], "--dangerously-skip-permissions") ||
+		!strings.Contains(lines[0], "--disallowedTools AskUserQuestion") || !strings.Contains(lines[1], "--disallowedTools AskUserQuestion") ||
 		!strings.Contains(lines[0], "--append-system-prompt Be brief") || !strings.Contains(lines[1], "--append-system-prompt Be brief") {
 		t.Fatalf("launches: %q", lines)
 	}
@@ -468,5 +482,37 @@ func TestCallsReportTheirTokensBeforeTheResultSettlesThem(t *testing.T) {
 	// Each call shows as it goes; the result adds what the calls left out, such as a subagent's.
 	if !slices.Equal(in, []int64{1000, 0, 1100, 0, 50}) || !slices.Equal(out, []int64{0, 40, 0, 20, 10}) {
 		t.Fatalf("usage in %v, out %v", in, out)
+	}
+}
+
+func TestDisallowsAskUserQuestionInArgsAndControlResponses(t *testing.T) {
+	s := &session{id: "sid"}
+	args := s.args()
+	idx := slices.Index(args, "--disallowedTools")
+	if idx < 0 || idx+1 >= len(args) || args[idx+1] != "AskUserQuestion" {
+		t.Fatalf("args missing --disallowedTools AskUserQuestion: %q", args)
+	}
+
+	d, dir := fakeDriver(t)
+	var r recorder
+	sess, _, err := d.Start(agent.StartOptions{Dir: t.TempDir()}, r.add, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close(time.Second)
+	if err := sess.Prompt(context.Background(), agent.Prompt{Text: "Ask"}); err != nil {
+		t.Fatal(err)
+	}
+	r.settled(t, 1)
+	raw, err := os.ReadFile(filepath.Join(dir, "responses.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	responses := string(raw)
+	if !strings.Contains(responses, `"request_id":"req-ask"`) || !strings.Contains(responses, `"behavior":"deny"`) {
+		t.Fatalf("AskUserQuestion was not denied: %s", responses)
+	}
+	if !strings.Contains(responses, `"request_id":"req-bash"`) || !strings.Contains(responses, `"behavior":"allow"`) {
+		t.Fatalf("Bash was not allowed: %s", responses)
 	}
 }

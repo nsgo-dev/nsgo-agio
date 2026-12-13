@@ -96,7 +96,9 @@ func (c capabilities) canResume() bool {
 
 // dial starts cmd and completes the initialize handshake. The client offers
 // neither file system nor terminal methods, so the agent works on its own
-// files and processes, as other agents do.
+// files and processes, as other agents do. Form elicitation is advertised
+// so agents route interactive questions through elicitation/create (which
+// sessions decline) instead of hanging the turn.
 func dial(cmd *exec.Cmd, name string, setup func(*conn), onExit func(error)) (*conn, error) {
 	c := &conn{pending: map[int64]chan result{}}
 	if setup != nil {
@@ -128,8 +130,9 @@ func dial(cmd *exec.Cmd, name string, setup func(*conn), onExit func(error)) (*c
 	err = c.callInto(context.Background(), "initialize", map[string]any{
 		"protocolVersion": protocolVersion,
 		"clientCapabilities": map[string]any{
-			"fs":       map[string]any{"readTextFile": false, "writeTextFile": false},
-			"terminal": false,
+			"fs":          map[string]any{"readTextFile": false, "writeTextFile": false},
+			"terminal":    false,
+			"elicitation": map[string]any{"form": map[string]any{}},
 		},
 		"clientInfo": map[string]any{"name": agent.Client.Name, "title": agent.Client.Title, "version": agent.Client.Version},
 	}, &init)

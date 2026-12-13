@@ -17,7 +17,7 @@ var ErrNotFound = errors.New("codebuddy was not found on PATH")
 var Spec = acp.Spec{
 	Tool:               agent.CodeBuddy,
 	Provider:           "CodeBuddy",
-	Args:               []string{"--acp"},
+	Args:               []string{"--acp", "--disallowedTools", "AskUserQuestion"},
 	Modes:              []string{"fullAccess", "bypassPermissions"},
 	AppendSystemPrompt: "--append-system-prompt",
 	PluginDir:          "--plugin-dir",
