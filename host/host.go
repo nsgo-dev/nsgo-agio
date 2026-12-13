@@ -353,6 +353,8 @@ func (h *Host) Remove(id string) error {
 		}
 		c := h.conversations[i]
 		h.conversations = slices.Delete(h.conversations, i, i+1)
+		c.stopGen++
+		c.pending, c.steered = nil, nil
 		session, c.session, c.removed = c.session, nil, true
 		return nil
 	})

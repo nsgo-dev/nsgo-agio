@@ -28,8 +28,10 @@ type Backend interface {
 	// message, and returns its ID once State shows it.
 	Create(c Create) (string, error)
 	// Send sends a message, starting the conversation's agent when needed.
-	// A message to a running conversation interrupts the run instead of
-	// queueing.
+	// While the conversation is running, Send steers the active agent when it
+	// supports mid-turn steering and otherwise queues the message to deliver
+	// once the current run settles; set Message.Interrupt to abort the active
+	// run first.
 	Send(id string, m Message) error
 	// Stop aborts the conversation's current run. State shows it ended
 	// before the agent settles.
@@ -55,6 +57,14 @@ type Backend interface {
 	RefreshQuota(p quota.Provider)
 	// Close stops every agent the backend started, or disconnects.
 	Close() error
+}
+
+// QueueController is optionally implemented by a Backend that can cancel
+// queued follow-up messages before they are delivered.
+type QueueController interface {
+	// CancelQueued removes one queued message of conversation id by its
+	// QueuedMessage.ID, or every queued message when messageID is empty.
+	CancelQueued(id, messageID string) error
 }
 
 // State is everything a backend shows.
@@ -200,6 +210,9 @@ type Conversation struct {
 	Starting bool `json:"starting,omitempty"`
 	Running  bool `json:"running,omitempty"`
 	Loading  bool `json:"loading,omitempty"`
+	// Queued are follow-up messages waiting to be sent once the current run
+	// settles, oldest first.
+	Queued []QueuedMessage `json:"queued,omitempty"`
 	// Err is a problem outside any turn, such as a failed configuration.
 	Err           string    `json:"err,omitempty"`
 	ContextTokens int64     `json:"contextTokens,omitempty"`
@@ -244,11 +257,22 @@ type Create struct {
 	Updated      time.Time         `json:"updated,omitzero"`
 }
 
-// Message is what the user sends. Files are paths on the backend's
-// computer; images among them go inline to models that accept them.
-type Message struct {
+// QueuedMessage is a user message waiting to be sent once the
+// conversation's current run settles.
+type QueuedMessage struct {
+	ID    string   `json:"id"`
 	Text  string   `json:"text"`
 	Files []string `json:"files,omitempty"`
+}
+
+// Message is what the user sends. Files are paths on the backend's
+// computer; images among them go inline to models that accept them.
+// Interrupt aborts an active run before delivering the message instead of
+// steering or queueing it.
+type Message struct {
+	Text      string   `json:"text"`
+	Files     []string `json:"files,omitempty"`
+	Interrupt bool     `json:"interrupt,omitempty"`
 }
 
 // Choice changes what its set fields name. Dir is a directory on the

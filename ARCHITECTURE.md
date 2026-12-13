@@ -29,7 +29,7 @@ Agio is the agent core of NSGo apps: drivers that run coding agent CLIs and turn
 - `host` and `wire` speak only `agent`'s neutral types; no package above the drivers reads a CLI's own protocol.
 - Views reach agents only through `agio.Backend`, so the same view shows local and remote agents. Requests run off the engine because a remote backend answers over the network.
 - `Create` returns once `State` shows the conversation; views rely on it to select what they created.
-- A conversation keeps the directory of its first message, as sessions cannot move between folders. A new message interrupts a running one instead of queueing.
+- A conversation keeps the directory of its first message, as sessions cannot move between folders. A new message sent while a run is active steers the agent when its session supports mid-turn steering and otherwise queues for delivery after the run settles; explicit `Stop` cancels the run and discards queued messages, and `Message.Interrupt` aborts first.
 - Choosing another tool's model between runs ends the agent and keeps its session in `Earlier`. The next agent's first message opens with the earlier turns, which reading its history drops again.
 - Agents run with full access in their directory and are never asked for approval; a host signals only the process groups it started, or that an earlier process recorded in `host.Options.StateDir` and left running when it died, so a resumed session never has two agents writing it.
 - Agio persists nothing but the records of live agents' process groups in `StateDir`. An application that keeps conversations stores their `Cursor`, `Earlier`, `Dir`, `Model` and times, and passes its remembered folders to `chatview.App`.

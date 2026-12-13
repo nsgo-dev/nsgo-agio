@@ -8,6 +8,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -245,6 +246,20 @@ type Session interface {
 	// Close asks the process to exit, terminating it after grace. It never
 	// signals other processes.
 	Close(grace time.Duration)
+}
+
+// ErrSteerUnsupported reports that a session cannot inject a mid-turn steer
+// right now, such as when its CLI does not support steering or no active run
+// can accept it. Callers fall back to queueing the prompt.
+var ErrSteerUnsupported = errors.New("mid-turn steering is not supported")
+
+// Steerer is optionally implemented by a Session that can inject a user
+// message into an active run without aborting in-flight work. When the agent
+// takes the steered prompt up, it reports a UserMessage event for it.
+// Returning an error wrapping ErrSteerUnsupported asks the caller to fall
+// back to queueing the prompt until the current run settles.
+type Steerer interface {
+	Steer(ctx context.Context, p Prompt) error
 }
 
 // EventType is the kind of an Event.

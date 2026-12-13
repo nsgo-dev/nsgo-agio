@@ -21,6 +21,9 @@ type Driver struct {
 	Saved []agent.Event
 	// HoldAbort, when set, delays Abort until it is closed.
 	HoldAbort <-chan struct{}
+	// HoldWait, when set, settles a "wait" prompt naturally once closed
+	// instead of waiting forever for Abort.
+	HoldWait <-chan struct{}
 	// Models are listed after Opus and Haiku, as a gateway's are.
 	Models []agent.Model
 
@@ -100,6 +103,21 @@ func (s *session) Prompt(_ context.Context, p agent.Prompt) error {
 			s.emit(agent.Event{Type: agent.ThinkingDelta, Segment: "think" + seg, Text: strings.Repeat("a", 400)})
 		}
 		s.emit(agent.Event{Type: agent.ToolStart, Segment: seg, Tool: "bash", Preview: "sleep"})
+		if p.Text == "wait" && s.d.HoldWait != nil {
+			hold := s.d.HoldWait
+			go func(seg string) {
+				<-hold
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if !s.busy {
+					return
+				}
+				s.busy = false
+				s.emit(agent.Event{Type: agent.ToolEnd, Segment: seg, Tool: "bash", Text: "done"})
+				s.emit(agent.Event{Type: agent.TextDone, Segment: "reply-" + seg, Text: "waited"})
+				s.emit(agent.Event{Type: agent.Settled})
+			}(seg)
+		}
 		return nil
 	}
 	s.emit(agent.Event{Type: agent.TextDelta, Segment: seg, Text: "echo: "})

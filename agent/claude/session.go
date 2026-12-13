@@ -48,7 +48,9 @@ func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit f
 
 // session is one Claude Code conversation. Changing the reasoning level or
 // fast mode relaunches the process on the same session between runs, because
-// the CLI takes them only as launch options.
+// the CLI takes them only as launch options. Claude Code's stream-json mode
+// has no mid-turn steer handshake without breaking result accounting, so
+// session leaves agent.Steerer unimplemented and relies on host queueing.
 type session struct {
 	driver  *Driver
 	dir, id string

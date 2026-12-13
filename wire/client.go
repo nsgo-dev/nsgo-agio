@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -27,6 +28,8 @@ type Client struct {
 	watchers  map[int]func()
 	nextWatch int
 }
+
+var _ agio.QueueController = (*Client)(nil)
 
 // Dial connects to a server listening on addr over TCP.
 func Dial(addr, token string) (*Client, error) {
@@ -84,6 +87,13 @@ func (c *Client) State() agio.State {
 	s.Conversations = make([]*agio.Conversation, len(c.state.Conversations))
 	for i, conv := range c.state.Conversations {
 		copy := *conv
+		if len(conv.Queued) > 0 {
+			copy.Queued = make([]agio.QueuedMessage, len(conv.Queued))
+			for j, q := range conv.Queued {
+				q.Files = slices.Clone(q.Files)
+				copy.Queued[j] = q
+			}
+		}
 		copy.Turns = transcript.Clone(c.turns[conv.ID])
 		s.Conversations[i] = &copy
 	}
@@ -157,6 +167,11 @@ func (c *Client) Send(id string, m agio.Message) error {
 
 // Stop implements agio.Backend.
 func (c *Client) Stop(id string) error { return c.call(MethodStop, Ref{ID: id}, nil) }
+
+// CancelQueued implements agio.QueueController.
+func (c *Client) CancelQueued(id, messageID string) error {
+	return c.call(MethodCancelQueued, CancelQueued{ID: id, MessageID: messageID}, nil)
+}
 
 // Choose implements agio.Backend.
 func (c *Client) Choose(id string, ch agio.Choice) error {

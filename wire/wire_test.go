@@ -124,3 +124,56 @@ func TestClientEnablesModels(t *testing.T) {
 	}
 	waitFor(t, c, func(s agio.State) bool { return len(s.Tools[0].DisabledModels) == 1 })
 }
+
+func TestClientMirrorsQueuedMessagesAndCancelsThem(t *testing.T) {
+	hold := make(chan struct{})
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{HoldWait: hold}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	server, conn := net.Pipe()
+	go Serve(h, server, "secret")
+	c, err := Connect(conn, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	waitFor(t, c, func(s agio.State) bool { return s.Ready() })
+
+	id, err := c.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(id, agio.Message{Text: "wait"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, c, func(s agio.State) bool {
+		conv := s.Conversation(id)
+		return conv != nil && conv.Running && len(conv.Turns) == 1 && len(conv.Turns[0].Segments) == 1
+	})
+	if err := c.Send(id, agio.Message{Text: "q1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(id, agio.Message{Text: "q2"}); err != nil {
+		t.Fatal(err)
+	}
+	s := waitFor(t, c, func(s agio.State) bool { return len(s.Conversation(id).Queued) == 2 })
+	q1 := s.Conversation(id).Queued[0]
+	if q1.Text != "q1" || s.Conversation(id).Queued[1].Text != "q2" {
+		t.Fatalf("queued = %+v", s.Conversation(id).Queued)
+	}
+	if err := c.CancelQueued(id, q1.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, c, func(s agio.State) bool {
+		q := s.Conversation(id).Queued
+		return len(q) == 1 && q[0].Text == "q2"
+	})
+	close(hold)
+	s = waitFor(t, c, func(s agio.State) bool {
+		conv := s.Conversation(id)
+		return !conv.Running && len(conv.Queued) == 0 && len(conv.Turns) == 2 && conv.Turns[1].Status == transcript.Completed
+	})
+	if s.Conversation(id).Turns[1].Final().Text != "echo: q2" {
+		t.Fatalf("turn 2 = %+v", s.Conversation(id).Turns[1])
+	}
+}

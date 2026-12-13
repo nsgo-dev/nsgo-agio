@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -618,5 +619,202 @@ func TestStreamOptionsAndReasoningEffortFallback(t *testing.T) {
 	}
 	if resp.Text != "ok" || attempts.Load() != 3 || !cli.noStreamOptions || !cli.noReasoningEffort {
 		t.Fatalf("resp=%+v attempts=%d flags=%v/%v", resp, attempts.Load(), cli.noStreamOptions, cli.noReasoningEffort)
+	}
+}
+
+func TestMidTurnSteerDuringToolBatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell script")
+	}
+
+	workDir := t.TempDir()
+	gateFile := filepath.Join(workDir, "release")
+
+	var (
+		mu   sync.Mutex
+		reqs []recordedReq
+		call atomic.Int32
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req recordedReq
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		reqs = append(reqs, req)
+		mu.Unlock()
+
+		switch call.Add(1) {
+		case 1:
+			cmd := fmt.Sprintf(`while [ ! -f %q ]; do sleep 0.02; done; echo tool-finished`, gateFile)
+			argsJSON, _ := json.Marshal(fmt.Sprintf(`{"command":%q,"description":"Wait for gate"}`, cmd))
+			writeSSE(w,
+				fmt.Sprintf(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"bash","arguments":%s}}]}}]}`, string(argsJSON)),
+				`{"choices":[{"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":100,"completion_tokens":10}}`,
+			)
+		default:
+			writeSSE(w,
+				`{"choices":[{"delta":{"content":"steered reply"}}]}`,
+				`{"choices":[{"finish_reason":"stop"}],"usage":{"prompt_tokens":180,"completion_tokens":8}}`,
+			)
+		}
+	}))
+	defer srv.Close()
+
+	d := &Driver{
+		SessionsDir: t.TempDir(),
+		Client:      srv.Client(),
+		Models: func() []ModelConfig {
+			return []ModelConfig{{ID: "m1", BaseURL: srv.URL, Model: "m1"}}
+		},
+	}
+	ch := make(chan agent.Event, 64)
+	sess, info, err := d.Start(agent.StartOptions{Dir: workDir, Settings: agent.Settings{Model: "m1"}}, func(ev agent.Event) { ch <- ev }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close(time.Second)
+
+	steerer, ok := sess.(agent.Steerer)
+	if !ok {
+		t.Fatal("builtin session does not implement agent.Steerer")
+	}
+	// Steering while idle must report ErrSteerUnsupported.
+	if err := steerer.Steer(context.Background(), agent.Prompt{Text: "idle"}); !errors.Is(err, agent.ErrSteerUnsupported) {
+		t.Fatalf("idle Steer err = %v, want ErrSteerUnsupported", err)
+	}
+
+	if err := sess.Prompt(context.Background(), agent.Prompt{Text: "initial task"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var events []agent.Event
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ev := <-ch:
+			events = append(events, ev)
+			if ev.Type == agent.ToolStart {
+				goto steerNow
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for ToolStart")
+		}
+	}
+steerNow:
+	if err := steerer.Steer(context.Background(), agent.Prompt{Text: "focus on tests instead"}); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	// Release the in-flight bash tool so it completes naturally.
+	if err := os.WriteFile(gateFile, []byte("go"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	events = append(events, waitSettled(t, ch)...)
+
+	var toolEndIdx, steerMsgIdx, textDoneIdx int = -1, -1, -1
+	for i, ev := range events {
+		switch ev.Type {
+		case agent.ToolEnd:
+			if ev.Failed || !strings.Contains(ev.Text, "tool-finished") {
+				t.Fatalf("tool did not finish cleanly: %+v", ev)
+			}
+			toolEndIdx = i
+		case agent.UserMessage:
+			if ev.Text == "focus on tests instead" {
+				steerMsgIdx = i
+			}
+		case agent.TextDone:
+			if ev.Text == "steered reply" {
+				textDoneIdx = i
+			}
+		case agent.Settled:
+			if ev.Aborted {
+				t.Fatalf("steered run settled as aborted: %+v", ev)
+			}
+		}
+	}
+	if toolEndIdx < 0 || steerMsgIdx < 0 || textDoneIdx < 0 || !(toolEndIdx < steerMsgIdx && steerMsgIdx < textDoneIdx) {
+		t.Fatalf("unexpected event order (toolEnd=%d steer=%d textDone=%d): %+v", toolEndIdx, steerMsgIdx, textDoneIdx, events)
+	}
+
+	mu.Lock()
+	if len(reqs) != 2 {
+		mu.Unlock()
+		t.Fatalf("got %d model requests, want 2", len(reqs))
+	}
+	secondMsgs, _ := json.Marshal(reqs[1].Messages)
+	mu.Unlock()
+	if !strings.Contains(string(secondMsgs), "tool-finished") || !strings.Contains(string(secondMsgs), "focus on tests instead") {
+		t.Fatalf("second model call missing tool output or steered message: %s", secondMsgs)
+	}
+
+	// History replays both the initial turn and the steered turn.
+	hist, err := d.History(info.Cursor, workDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns := transcript.FromHistory(hist)
+	if len(turns) != 2 || turns[0].Prompt != "initial task" || turns[1].Prompt != "focus on tests instead" ||
+		turns[1].Final() == nil || turns[1].Final().Text != "steered reply" {
+		t.Fatalf("history turns = %+v", turns)
+	}
+}
+
+func TestMidTurnSteerContinuesWhenModelAboutToFinish(t *testing.T) {
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var call atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch call.Add(1) {
+		case 1:
+			close(firstStarted)
+			<-releaseFirst
+			writeSSE(w,
+				`{"choices":[{"delta":{"content":"first answer"}}]}`,
+				`{"choices":[{"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":5}}`,
+			)
+		default:
+			writeSSE(w,
+				`{"choices":[{"delta":{"content":"second answer"}}]}`,
+				`{"choices":[{"finish_reason":"stop"}],"usage":{"prompt_tokens":80,"completion_tokens":5}}`,
+			)
+		}
+	}))
+	defer srv.Close()
+
+	d := &Driver{
+		SessionsDir: t.TempDir(),
+		Client:      srv.Client(),
+		Models: func() []ModelConfig {
+			return []ModelConfig{{ID: "m1", BaseURL: srv.URL, Model: "m1"}}
+		},
+	}
+	ch := make(chan agent.Event, 64)
+	sess, _, err := d.Start(agent.StartOptions{Dir: t.TempDir(), Settings: agent.Settings{Model: "m1"}}, func(ev agent.Event) { ch <- ev }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close(time.Second)
+
+	if err := sess.Prompt(context.Background(), agent.Prompt{Text: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	<-firstStarted
+	if err := sess.(agent.Steerer).Steer(context.Background(), agent.Prompt{Text: "one more thing"}); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	close(releaseFirst)
+
+	events := waitSettled(t, ch)
+	var texts []string
+	var sawSteer bool
+	for _, ev := range events {
+		if ev.Type == agent.TextDone {
+			texts = append(texts, ev.Text)
+		}
+		if ev.Type == agent.UserMessage && ev.Text == "one more thing" {
+			sawSteer = true
+		}
+	}
+	if !sawSteer || strings.Join(texts, "|") != "first answer|second answer" {
+		t.Fatalf("sawSteer=%v texts=%q events=%+v", sawSteer, texts, events)
 	}
 }
