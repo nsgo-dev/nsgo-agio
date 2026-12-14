@@ -459,6 +459,310 @@ func TestSendSteersWhenSessionSupportsSteerer(t *testing.T) {
 	}
 }
 
+func TestSendQueueOnSteererQueuesAndDeliversOnSettle(t *testing.T) {
+	d := &steerDriver{
+		onSteer: func(*steerSession, agent.Prompt) error {
+			t.Error("Steer was called for an explicitly queued message")
+			return nil
+		},
+	}
+	h := newSteerHost(t, d)
+	id, _ := h.Create(agio.Create{Dir: t.TempDir()})
+
+	// On an idle conversation, Queue: true starts a new turn immediately.
+	if err := h.Send(id, agio.Message{Text: "idle", Queue: true}); err != nil {
+		t.Fatal(err)
+	}
+	s := waitFor(t, h, func(s agio.State) bool {
+		c := s.Conversation(id)
+		return !c.Running && len(c.Turns) == 1 && c.Turns[0].Status == transcript.Completed
+	})
+	if s.Conversation(id).Turns[0].Final().Text != "prompt: idle" || len(s.Conversation(id).Queued) != 0 {
+		t.Fatalf("idle queue send = %+v, turn = %+v", s.Conversation(id), s.Conversation(id).Turns[0])
+	}
+
+	// While running on a Steerer session, Queue: true skips Steer and appends to Queued.
+	if err := h.Send(id, agio.Message{Text: "wait"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, h, func(s agio.State) bool {
+		c := s.Conversation(id)
+		return c.Running && len(c.Turns) == 2 && len(c.Turns[1].Segments) == 1
+	})
+	if err := h.Send(id, agio.Message{Text: "q1", Queue: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Send(id, agio.Message{Text: "q2", Queue: true}); err != nil {
+		t.Fatal(err)
+	}
+	c := h.State().Conversation(id)
+	if !c.Running || len(c.Turns) != 2 || len(c.Queued) != 2 || c.Queued[0].Text != "q1" || c.Queued[1].Text != "q2" {
+		t.Fatalf("while running with Queue: true = %+v", c)
+	}
+
+	// Settling the active run delivers the queued messages in FIFO order.
+	d.sessions[0].finishToolAndSettle("waited")
+	s = waitFor(t, h, func(s agio.State) bool {
+		c := s.Conversation(id)
+		return !c.Running && len(c.Queued) == 0 && len(c.Turns) == 4 && c.Turns[3].Status == transcript.Completed
+	})
+	turns := s.Conversation(id).Turns
+	if turns[1].Final().Text != "waited" || turns[2].Final().Text != "prompt: q1" || turns[3].Final().Text != "prompt: q2" {
+		t.Fatalf("turns = %+v, %+v, %+v", turns[1], turns[2], turns[3])
+	}
+	d.mu.Lock()
+	aborts, prompts, steers := d.aborts, slices.Clone(d.prompts), len(d.steers)
+	d.mu.Unlock()
+	if aborts != 0 || steers != 0 || !slices.Equal(prompts, []string{"idle", "wait", "q1", "q2"}) {
+		t.Fatalf("aborts=%d steers=%d prompts=%q", aborts, steers, prompts)
+	}
+}
+
+func TestExplicitlyQueuedMessageSurvivesInFlightAndSubsequentSteers(t *testing.T) {
+	t.Run("in-flight steer completes then subsequent steer runs before settle", func(t *testing.T) {
+		steerEntered := make(chan struct{})
+		releaseSteer := make(chan struct{})
+		d := &steerDriver{
+			onSteer: func(s *steerSession, p agent.Prompt) error {
+				if p.Text == "steer-1" {
+					close(steerEntered)
+					<-releaseSteer
+				}
+				s.emit(agent.Event{Type: agent.UserMessage, Text: p.Message()})
+				s.emit(agent.Event{Type: agent.TextDone, Segment: "reply-" + p.Text, Text: "steered: " + p.Text})
+				return nil
+			},
+		}
+		h := newSteerHost(t, d)
+		id, _ := h.Create(agio.Create{Dir: t.TempDir()})
+		h.Send(id, agio.Message{Text: "wait"})
+		waitFor(t, h, func(s agio.State) bool {
+			c := s.Conversation(id)
+			return len(c.Turns) == 1 && len(c.Turns[0].Segments) == 1
+		})
+
+		if err := h.Send(id, agio.Message{Text: "steer-1"}); err != nil {
+			t.Fatal(err)
+		}
+		<-steerEntered
+
+		// Queue a follow-up while steer-1 is in flight.
+		if err := h.Send(id, agio.Message{Text: "after-turn", Queue: true}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, h, func(s agio.State) bool {
+			q := s.Conversation(id).Queued
+			return len(q) == 1 && q[0].Text == "after-turn"
+		})
+
+		// Completing steer-1 must not drain or steer after-turn.
+		close(releaseSteer)
+		waitFor(t, h, func(s agio.State) bool {
+			c := s.Conversation(id)
+			return len(c.Turns) == 2 && c.Turns[1].Final() != nil && c.Turns[1].Final().Text == "steered: steer-1"
+		})
+		time.Sleep(30 * time.Millisecond)
+		if c := h.State().Conversation(id); len(c.Queued) != 1 || c.Queued[0].Text != "after-turn" {
+			t.Fatalf("queued after steer-1 = %+v", c.Queued)
+		}
+
+		// A subsequent normal steer still steers immediately without losing after-turn.
+		if err := h.Send(id, agio.Message{Text: "steer-2"}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, h, func(s agio.State) bool {
+			c := s.Conversation(id)
+			return len(c.Turns) == 3 && c.Turns[2].Final() != nil && c.Turns[2].Final().Text == "steered: steer-2"
+		})
+		if c := h.State().Conversation(id); len(c.Queued) != 1 || c.Queued[0].Text != "after-turn" {
+			t.Fatalf("queued after steer-2 = %+v", c.Queued)
+		}
+
+		// Settling delivers after-turn as the next prompt.
+		d.sessions[0].finishToolAndSettle("")
+		s := waitFor(t, h, func(s agio.State) bool {
+			c := s.Conversation(id)
+			return !c.Running && len(c.Queued) == 0 && len(c.Turns) == 4 && c.Turns[3].Status == transcript.Completed
+		})
+		if s.Conversation(id).Turns[3].Prompt != "after-turn" || s.Conversation(id).Turns[3].Final().Text != "prompt: after-turn" {
+			t.Fatalf("turn 4 = %+v", s.Conversation(id).Turns[3])
+		}
+		d.mu.Lock()
+		prompts := slices.Clone(d.prompts)
+		var steeredTexts []string
+		for _, p := range d.steers {
+			steeredTexts = append(steeredTexts, p.Text)
+		}
+		d.mu.Unlock()
+		if !slices.Equal(steeredTexts, []string{"steer-1", "steer-2"}) || !slices.Equal(prompts, []string{"wait", "after-turn"}) {
+			t.Fatalf("steers=%q prompts=%q", steeredTexts, prompts)
+		}
+	})
+
+	t.Run("non-queue message arriving behind queued message during in-flight steer still steers", func(t *testing.T) {
+		steerEntered := make(chan struct{})
+		releaseSteer := make(chan struct{})
+		d := &steerDriver{
+			onSteer: func(s *steerSession, p agent.Prompt) error {
+				if p.Text == "steer-1" {
+					close(steerEntered)
+					<-releaseSteer
+				}
+				s.emit(agent.Event{Type: agent.UserMessage, Text: p.Message()})
+				s.emit(agent.Event{Type: agent.TextDone, Segment: "reply-" + p.Text, Text: "steered: " + p.Text})
+				return nil
+			},
+		}
+		h := newSteerHost(t, d)
+		id, _ := h.Create(agio.Create{Dir: t.TempDir()})
+		h.Send(id, agio.Message{Text: "wait"})
+		waitFor(t, h, func(s agio.State) bool {
+			c := s.Conversation(id)
+			return len(c.Turns) == 1 && len(c.Turns[0].Segments) == 1
+		})
+
+		h.Send(id, agio.Message{Text: "steer-1"})
+		<-steerEntered
+		h.Send(id, agio.Message{Text: "after-turn", Queue: true})
+		h.Send(id, agio.Message{Text: "steer-2"})
+		close(releaseSteer)
+
+		waitFor(t, h, func(s agio.State) bool {
+			c := s.Conversation(id)
+			return len(c.Turns) == 3 && c.Turns[2].Final() != nil && c.Turns[2].Final().Text == "steered: steer-2"
+		})
+		if c := h.State().Conversation(id); len(c.Queued) != 1 || c.Queued[0].Text != "after-turn" {
+			t.Fatalf("queued after concurrent steers = %+v", c.Queued)
+		}
+
+		d.sessions[0].finishToolAndSettle("")
+		s := waitFor(t, h, func(s agio.State) bool {
+			c := s.Conversation(id)
+			return !c.Running && len(c.Queued) == 0 && len(c.Turns) == 4 && c.Turns[3].Status == transcript.Completed
+		})
+		if s.Conversation(id).Turns[3].Final().Text != "prompt: after-turn" {
+			t.Fatalf("turn 4 = %+v", s.Conversation(id).Turns[3])
+		}
+	})
+}
+
+func TestSendInterruptTakesPrecedenceOverQueue(t *testing.T) {
+	d := &steerDriver{
+		onSteer: func(*steerSession, agent.Prompt) error {
+			t.Error("Steer was called for an interrupting message")
+			return nil
+		},
+	}
+	h := newSteerHost(t, d)
+	id, _ := h.Create(agio.Create{Dir: t.TempDir()})
+	h.Send(id, agio.Message{Text: "wait"})
+	waitFor(t, h, func(s agio.State) bool {
+		c := s.Conversation(id)
+		return len(c.Turns) == 1 && len(c.Turns[0].Segments) == 1
+	})
+	h.Send(id, agio.Message{Text: "queued", Queue: true})
+	waitFor(t, h, func(s agio.State) bool { return len(s.Conversation(id).Queued) == 1 })
+
+	if err := h.Send(id, agio.Message{Text: "urgent", Interrupt: true, Queue: true}); err != nil {
+		t.Fatal(err)
+	}
+	s := waitFor(t, h, func(s agio.State) bool {
+		c := s.Conversation(id)
+		return !c.Running && len(c.Turns) == 2 && c.Turns[1].Status == transcript.Completed
+	})
+	c := s.Conversation(id)
+	if len(c.Queued) != 0 || c.Turns[0].Status != transcript.Cancelled || c.Turns[1].Final().Text != "prompt: urgent" {
+		t.Fatalf("after interrupt+queue: queued=%+v turns=%+v, %+v", c.Queued, c.Turns[0], c.Turns[1])
+	}
+	d.mu.Lock()
+	aborts, prompts, steers := d.aborts, slices.Clone(d.prompts), len(d.steers)
+	d.mu.Unlock()
+	if aborts != 1 || steers != 0 || !slices.Equal(prompts, []string{"wait", "urgent"}) {
+		t.Fatalf("aborts=%d steers=%d prompts=%q", aborts, steers, prompts)
+	}
+}
+
+func TestStopAndCancelQueuedClearExplicitlyQueuedMessages(t *testing.T) {
+	t.Run("CancelQueued removes explicitly queued messages", func(t *testing.T) {
+		d := &steerDriver{
+			onSteer: func(*steerSession, agent.Prompt) error {
+				t.Error("Steer was called for an explicitly queued message")
+				return nil
+			},
+		}
+		h := newSteerHost(t, d)
+		id, _ := h.Create(agio.Create{Dir: t.TempDir()})
+		h.Send(id, agio.Message{Text: "wait"})
+		waitFor(t, h, func(s agio.State) bool {
+			c := s.Conversation(id)
+			return len(c.Turns) == 1 && len(c.Turns[0].Segments) == 1
+		})
+		h.Send(id, agio.Message{Text: "q1", Queue: true})
+		h.Send(id, agio.Message{Text: "q2", Queue: true})
+		h.Send(id, agio.Message{Text: "q3", Queue: true})
+		queued := h.State().Conversation(id).Queued
+		if len(queued) != 3 {
+			t.Fatalf("queued = %+v", queued)
+		}
+		if err := h.CancelQueued(id, queued[1].ID); err != nil {
+			t.Fatal(err)
+		}
+		queued = h.State().Conversation(id).Queued
+		if len(queued) != 2 || queued[0].Text != "q1" || queued[1].Text != "q3" {
+			t.Fatalf("after removing one: %+v", queued)
+		}
+		if err := h.CancelQueued(id, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.State().Conversation(id).Queued; len(got) != 0 {
+			t.Fatalf("after clearing all: %+v", got)
+		}
+		d.sessions[0].finishToolAndSettle("done")
+		waitFor(t, h, func(s agio.State) bool {
+			c := s.Conversation(id)
+			return !c.Running && len(c.Turns) == 1 && c.Turns[0].Status == transcript.Completed
+		})
+		d.mu.Lock()
+		prompts, steers := slices.Clone(d.prompts), len(d.steers)
+		d.mu.Unlock()
+		if steers != 0 || !slices.Equal(prompts, []string{"wait"}) {
+			t.Fatalf("steers=%d prompts=%q", steers, prompts)
+		}
+	})
+
+	t.Run("Stop discards explicitly queued messages", func(t *testing.T) {
+		d := &steerDriver{
+			onSteer: func(*steerSession, agent.Prompt) error {
+				t.Error("Steer was called for an explicitly queued message")
+				return nil
+			},
+		}
+		h := newSteerHost(t, d)
+		id, _ := h.Create(agio.Create{Dir: t.TempDir()})
+		h.Send(id, agio.Message{Text: "wait"})
+		waitFor(t, h, func(s agio.State) bool {
+			c := s.Conversation(id)
+			return len(c.Turns) == 1 && len(c.Turns[0].Segments) == 1
+		})
+		h.Send(id, agio.Message{Text: "q1", Queue: true})
+		h.Send(id, agio.Message{Text: "q2", Queue: true})
+		if err := h.Stop(id); err != nil {
+			t.Fatal(err)
+		}
+		c := h.State().Conversation(id)
+		if c.Running || len(c.Queued) != 0 || c.Turns[0].Status != transcript.Cancelled {
+			t.Fatalf("after Stop: running=%v queued=%+v status=%v", c.Running, c.Queued, c.Turns[0].Status)
+		}
+		time.Sleep(80 * time.Millisecond)
+		d.mu.Lock()
+		prompts, steers := slices.Clone(d.prompts), len(d.steers)
+		d.mu.Unlock()
+		if steers != 0 || !slices.Equal(prompts, []string{"wait"}) {
+			t.Fatalf("steers=%d prompts=%q", steers, prompts)
+		}
+	})
+}
+
 func TestSteerUnsupportedFallsBackToQueueAndHandlesSettleRace(t *testing.T) {
 	t.Run("falls back to queue while active", func(t *testing.T) {
 		d := &steerDriver{
@@ -476,13 +780,26 @@ func TestSteerUnsupportedFallsBackToQueueAndHandlesSettleRace(t *testing.T) {
 			c := s.Conversation(id)
 			return len(c.Queued) == 1 && c.Queued[0].Text == "follow-up"
 		})
+		// A subsequent non-queue send appends behind the unsupported steer fallback
+		// instead of invoking Steer again.
+		h.Send(id, agio.Message{Text: "follow-up-2"})
+		waitFor(t, h, func(s agio.State) bool {
+			c := s.Conversation(id)
+			return len(c.Queued) == 2 && c.Queued[1].Text == "follow-up-2"
+		})
 		d.sessions[0].finishToolAndSettle("first done")
 		s := waitFor(t, h, func(s agio.State) bool {
 			c := s.Conversation(id)
-			return !c.Running && len(c.Queued) == 0 && len(c.Turns) == 2 && c.Turns[1].Status == transcript.Completed
+			return !c.Running && len(c.Queued) == 0 && len(c.Turns) == 3 && c.Turns[2].Status == transcript.Completed
 		})
-		if s.Conversation(id).Turns[1].Final().Text != "prompt: follow-up" {
-			t.Fatalf("turn 2 = %+v", s.Conversation(id).Turns[1])
+		if s.Conversation(id).Turns[1].Final().Text != "prompt: follow-up" || s.Conversation(id).Turns[2].Final().Text != "prompt: follow-up-2" {
+			t.Fatalf("turns = %+v, %+v", s.Conversation(id).Turns[1], s.Conversation(id).Turns[2])
+		}
+		d.mu.Lock()
+		steers := len(d.steers)
+		d.mu.Unlock()
+		if steers != 1 {
+			t.Fatalf("steers = %d, want 1", steers)
 		}
 	})
 

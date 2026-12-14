@@ -84,6 +84,7 @@ type pendingMessage struct {
 	id    string
 	text  string
 	files []string
+	queue bool
 }
 
 var _ agio.QueueController = (*Host)(nil)
@@ -261,10 +262,12 @@ func (h *Host) Send(id string, m agio.Message) error {
 			return nil
 		}
 		if !m.Interrupt && c.session != nil && c.running && !c.aborting {
-			msg := pendingMessage{id: newID(), text: text, files: files}
-			if steerer, ok := c.session.(agent.Steerer); ok && len(c.pending) == 0 && c.steering == 0 {
-				h.steer(c, c.session, steerer, msg)
-				return nil
+			msg := pendingMessage{id: newID(), text: text, files: files, queue: m.Queue}
+			if !m.Queue {
+				if steerer, ok := c.session.(agent.Steerer); ok && c.steering == 0 && !hasSteerablePending(c.pending) {
+					h.steer(c, c.session, steerer, msg)
+					return nil
+				}
 			}
 			c.pending = append(c.pending, msg)
 			return nil
@@ -281,12 +284,12 @@ func (h *Host) Send(id string, m agio.Message) error {
 				h.interrupt(c, t, text, files)
 				return nil
 			}
-			c.pending = append(c.pending, pendingMessage{id: newID(), text: text, files: files})
+			c.pending = append(c.pending, pendingMessage{id: newID(), text: text, files: files, queue: m.Queue})
 			return nil
 		}
 		if prev := c.current; prev != nil {
 			if !m.Interrupt {
-				c.pending = append(c.pending, pendingMessage{id: newID(), text: text, files: files})
+				c.pending = append(c.pending, pendingMessage{id: newID(), text: text, files: files, queue: m.Queue})
 				return nil
 			}
 			// The agent is still starting: the earlier prompt never reached it.
@@ -512,11 +515,13 @@ func (h *Host) steer(c *conversation, s agent.Session, steerer agent.Steerer, ms
 				return
 			}
 			if err == nil {
-				if c.running && !c.aborting && len(c.pending) > 0 {
-					next := c.pending[0]
-					c.pending = c.pending[1:]
-					h.steer(c, s, steerer, next)
-					return
+				if c.running && !c.aborting {
+					if i := slices.IndexFunc(c.pending, func(m pendingMessage) bool { return !m.queue }); i >= 0 {
+						next := c.pending[i]
+						c.pending = slices.Delete(c.pending, i, i+1)
+						h.steer(c, s, steerer, next)
+						return
+					}
 				}
 				if !c.running && !c.aborting && c.steering == 0 {
 					c.steered = nil
@@ -538,6 +543,10 @@ func (h *Host) steer(c *conversation, s agent.Session, steerer agent.Steerer, ms
 			}
 		})
 	})
+}
+
+func hasSteerablePending(pending []pendingMessage) bool {
+	return slices.ContainsFunc(pending, func(m pendingMessage) bool { return !m.queue })
 }
 
 // deliverNext starts the oldest queued follow-up message once the

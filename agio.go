@@ -30,7 +30,8 @@ type Backend interface {
 	// Send sends a message, starting the conversation's agent when needed.
 	// While the conversation is running, Send steers the active agent when it
 	// supports mid-turn steering and otherwise queues the message to deliver
-	// once the current run settles; set Message.Interrupt to abort the active
+	// once the current run settles; set Message.Queue to skip steering and
+	// queue behind the active run, or Message.Interrupt to abort the active
 	// run first.
 	Send(id string, m Message) error
 	// Stop aborts the conversation's current run. State shows it ended
@@ -268,11 +269,15 @@ type QueuedMessage struct {
 // Message is what the user sends. Files are paths on the backend's
 // computer; images among them go inline to models that accept them.
 // Interrupt aborts an active run before delivering the message instead of
-// steering or queueing it.
+// steering or queueing it, taking precedence over Queue. Queue skips
+// mid-turn steering while a run is active and appends the message to the
+// follow-up queue to deliver once the current run settles; when the
+// conversation is idle, it starts a new turn immediately.
 type Message struct {
 	Text      string   `json:"text"`
 	Files     []string `json:"files,omitempty"`
 	Interrupt bool     `json:"interrupt,omitempty"`
+	Queue     bool     `json:"queue,omitempty"`
 }
 
 // Choice changes what its set fields name. Dir is a directory on the
