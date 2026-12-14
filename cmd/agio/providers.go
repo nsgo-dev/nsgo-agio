@@ -254,6 +254,7 @@ func (s *settings) addProvider(kind, name string) string {
 
 func (s *settings) removeProvider(id string) {
 	s.Providers = slices.DeleteFunc(slices.Clone(s.Providers), func(p modelProvider) bool { return p.ID == id })
+	s.Quotas.Services = slices.DeleteFunc(slices.Clone(s.Quotas.Services), func(sid string) bool { return sid == id })
 	if s.NamingModel.Provider == id {
 		s.NamingModel = modelReference{}
 	}

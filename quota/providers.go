@@ -447,17 +447,24 @@ func periodMinutes(start, end time.Time) int {
 
 // deepSeek reads the account balance.
 func (s Source) deepSeek(ctx context.Context) (Usage, error) {
-	key := s.deepSeekKey()
+	return s.DeepSeekBalance(ctx, s.url(DeepSeek, deepSeekOrigin, ""), s.deepSeekKey())
+}
+
+// DeepSeekBalance reads a DeepSeek account balance with an explicit base URL
+// and API key. It never reads local credential files or environment variables.
+func (s Source) DeepSeekBalance(ctx context.Context, baseURL, apiKey string) (Usage, error) {
+	key := strings.TrimSpace(apiKey)
 	if key == "" {
 		return Usage{}, ErrNoCredentials
 	}
+	base := cleanBaseURL(baseURL, deepSeekOrigin)
 	var body struct {
 		Balances []struct {
 			Currency string `json:"currency"`
 			Total    string `json:"total_balance"`
 		} `json:"balance_infos"`
 	}
-	if err := s.get(ctx, s.url(DeepSeek, deepSeekOrigin, "/user/balance"), map[string]string{"Authorization": "Bearer " + key}, &body); err != nil {
+	if err := s.get(ctx, base+"/user/balance", map[string]string{"Authorization": "Bearer " + key}, &body); err != nil {
 		return Usage{}, err
 	}
 	var u Usage
@@ -558,35 +565,47 @@ func (s Source) everyAPI(ctx context.Context) (Usage, error) {
 		// The gateway answers an ended session with 200 and success false.
 		return Usage{}, &StatusError{Status: http.StatusUnauthorized, Message: self.Message}
 	}
-	amount := strconv.FormatFloat(float64(self.Data.Quota)/status.Data.QuotaPerUnit, 'f', 2, 64)
+	amount := formatUSD(float64(self.Data.Quota) / status.Data.QuotaPerUnit)
 	return Usage{Balances: []Balance{{Currency: "USD", Amount: amount}}}, nil
 }
 
 // everyAPIUnlimited is the limit the gateway reports for a key without one.
 const everyAPIUnlimited = 100_000_000
 
-// everyAPIKey reads an API key's credit from the gateway's OpenAI-style billing endpoints: what is left of a key's limit, or what a key without one spent. Usage is in US cents.
-func (s Source) everyAPIKey(ctx context.Context, key string) (Usage, error) {
-	base := everyAPIOrigin + "/v1"
+// Billing reads an API key's credit from an OpenAI-style billing API (such as
+// EveryAPI or compatible gateways): what is left of the key's limit, or what
+// an unlimited key spent. Usage is in US cents. It never reads local
+// credential files or environment variables.
+func (s Source) Billing(ctx context.Context, baseURL, apiKey string) (Usage, error) {
+	key := strings.TrimSpace(apiKey)
+	if key == "" {
+		return Usage{}, ErrNoCredentials
+	}
+	base := cleanBaseURL(baseURL, everyAPIOrigin+"/v1")
 	headers := map[string]string{"Authorization": "Bearer " + key}
 	var subscription struct {
 		HardLimitUSD float64 `json:"hard_limit_usd"`
 	}
-	if err := s.get(ctx, s.url(EveryAPI, base, "/dashboard/billing/subscription"), headers, &subscription); err != nil {
+	if err := s.get(ctx, base+"/dashboard/billing/subscription", headers, &subscription); err != nil {
 		return Usage{}, err
 	}
 	var usage struct {
 		TotalUsage float64 `json:"total_usage"`
 	}
-	if err := s.get(ctx, s.url(EveryAPI, base, "/dashboard/billing/usage"), headers, &usage); err != nil {
+	if err := s.get(ctx, base+"/dashboard/billing/usage", headers, &usage); err != nil {
 		return Usage{}, err
 	}
 	spent := usage.TotalUsage / 100
 	if subscription.HardLimitUSD >= everyAPIUnlimited {
-		return Usage{Balances: []Balance{{Currency: "USD", Amount: strconv.FormatFloat(spent, 'f', 2, 64), Spent: true}}}, nil
+		return Usage{Balances: []Balance{{Currency: "USD", Amount: formatUSD(spent), Spent: true}}}, nil
 	}
 	left := max(subscription.HardLimitUSD-spent, 0)
-	return Usage{Balances: []Balance{{Currency: "USD", Amount: strconv.FormatFloat(left, 'f', 2, 64)}}}, nil
+	return Usage{Balances: []Balance{{Currency: "USD", Amount: formatUSD(left)}}}, nil
+}
+
+// everyAPIKey reads an API key's credit from the gateway's OpenAI-style billing endpoints.
+func (s Source) everyAPIKey(ctx context.Context, key string) (Usage, error) {
+	return s.Billing(ctx, s.url(EveryAPI, everyAPIOrigin+"/v1", ""), key)
 }
 
 // antigravity reads the weekly and five-hour limits each group of models

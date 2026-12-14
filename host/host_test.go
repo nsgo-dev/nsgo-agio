@@ -1056,9 +1056,11 @@ func TestQuotasAreReadAndRefreshed(t *testing.T) {
 		return quota.Usage{Plan: "Max", Windows: []quota.Window{{Minutes: 300, Percent: float64(10 * reads[p])}}}, nil
 	}
 	h := New(Options{Env: []string{}, Tools: []agent.Tool{agent.Claude}, Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}},
-		Home: t.TempDir(), ReadQuota: read})
+		Home: t.TempDir(), ReadQuota: read, Quotas: []quota.Provider{quota.Claude}})
 	t.Cleanup(func() { h.Close() })
-	s := waitFor(t, h, func(s agio.State) bool { return len(s.Quotas) == 1 && !s.Quotas[0].Checking })
+	s := waitFor(t, h, func(s agio.State) bool {
+		return len(s.Quotas) == 1 && !s.Quotas[0].Checking && s.Quotas[0].Usage != nil
+	})
 	q := s.Quotas[0]
 	if q.Provider != quota.Claude || q.Usage.Windows[0].Percent != 10 || !q.Next.After(q.Checked) {
 		t.Fatalf("quota = %+v", q)
@@ -1067,7 +1069,9 @@ func TestQuotasAreReadAndRefreshed(t *testing.T) {
 		t.Fatal("the model's account has no quota")
 	}
 	h.RefreshQuota(quota.Claude)
-	waitFor(t, h, func(s agio.State) bool { return len(s.Quotas) == 1 && s.Quotas[0].Usage.Windows[0].Percent == 20 })
+	waitFor(t, h, func(s agio.State) bool {
+		return len(s.Quotas) == 1 && s.Quotas[0].Usage != nil && s.Quotas[0].Usage.Windows[0].Percent == 20
+	})
 }
 
 // TestQuotasAreReadWithNoToolToLookFor reads accounts, such as a wallet
@@ -1080,11 +1084,113 @@ func TestQuotasAreReadWithNoToolToLookFor(t *testing.T) {
 		return quota.Usage{Balances: []quota.Balance{{Currency: "USD", Amount: "1.00"}}}, nil
 	}
 	h := New(Options{Env: []string{}, Tools: []agent.Tool{agent.Claude}, Disabled: []agent.Tool{agent.Claude},
-		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir(), ReadQuota: read})
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir(),
+		ReadQuota: read, Quotas: []quota.Provider{quota.EveryAPI}})
 	t.Cleanup(func() { h.Close() })
 	waitFor(t, h, func(s agio.State) bool {
 		return len(s.Quotas) == 1 && s.Quotas[0].Provider == quota.EveryAPI && s.Quotas[0].Usage != nil
 	})
+}
+
+func TestQuotasAreOptInAndEmitEveryEnabledState(t *testing.T) {
+	var mu sync.Mutex
+	polled := map[quota.Provider]int{}
+	release := make(chan struct{})
+	const customA quota.Provider = "service:alpha"
+	const customB quota.Provider = "service:beta"
+	read := func(_ context.Context, _ []string, p quota.Provider) (quota.Usage, error) {
+		mu.Lock()
+		polled[p]++
+		mu.Unlock()
+		<-release
+		switch p {
+		case quota.Claude:
+			return quota.Usage{Plan: "Max", Windows: []quota.Window{{Minutes: 300, Percent: 20}}}, nil
+		case quota.Codex:
+			return quota.Usage{}, quota.ErrNoCredentials
+		case quota.Grok:
+			return quota.Usage{}, quota.ErrExpired
+		case customA:
+			return quota.Usage{}, &quota.StatusError{Status: 401, Message: "bad key"}
+		case customB:
+			return quota.Usage{Balances: []quota.Balance{{Currency: "USD", Amount: "5.00"}}}, nil
+		}
+		return quota.Usage{}, quota.ErrNoCredentials
+	}
+	// Empty Quotas polls nothing and emits nothing.
+	h := New(Options{Env: []string{}, Tools: []agent.Tool{}, Home: t.TempDir(), ReadQuota: read})
+	t.Cleanup(func() { h.Close() })
+	h.RefreshQuota(quota.Claude)
+	time.Sleep(50 * time.Millisecond)
+	if qs := h.State().Quotas; len(qs) != 0 {
+		t.Fatalf("unconfigured quotas = %+v, want empty", qs)
+	}
+	mu.Lock()
+	if len(polled) != 0 {
+		t.Fatalf("unconfigured host polled %v", polled)
+	}
+	mu.Unlock()
+
+	// SetQuotas deduplicates, orders known providers canonically, keeps unknown
+	// providers after, and immediately emits loading entries before reads finish.
+	h.SetQuotas([]quota.Provider{customB, quota.Grok, customA, quota.Claude, quota.Codex, quota.Claude, customA, ""})
+	s := waitFor(t, h, func(s agio.State) bool { return len(s.Quotas) == 5 })
+	wantOrder := []quota.Provider{quota.Claude, quota.Codex, quota.Grok, customB, customA}
+	for i, want := range wantOrder {
+		if s.Quotas[i].Provider != want {
+			t.Fatalf("quota %d = %q, want %q (all=%+v)", i, s.Quotas[i].Provider, want, s.Quotas)
+		}
+		if !s.Quotas[i].Checking {
+			t.Fatalf("quota %q should report Checking=true while loading: %+v", want, s.Quotas[i])
+		}
+	}
+
+	// Once reads finish, all enabled entries remain emitted with their statuses.
+	close(release)
+	s = waitFor(t, h, func(s agio.State) bool {
+		if len(s.Quotas) != 5 {
+			return false
+		}
+		for _, q := range s.Quotas {
+			if q.Checking {
+				return false
+			}
+		}
+		return true
+	})
+	if s.Quotas[0].Usage == nil || s.Quotas[0].Usage.Plan != "Max" {
+		t.Fatalf("claude = %+v", s.Quotas[0])
+	}
+	if !s.Quotas[1].NoCredentials || s.Quotas[1].Usage != nil || s.Quotas[1].Err == "" {
+		t.Fatalf("codex (ErrNoCredentials) = %+v", s.Quotas[1])
+	}
+	if !s.Quotas[2].Expired || s.Quotas[2].Err == "" {
+		t.Fatalf("grok (ErrExpired) = %+v", s.Quotas[2])
+	}
+	if s.Quotas[3].Usage == nil || len(s.Quotas[3].Usage.Balances) != 1 || s.Quotas[3].Usage.Balances[0].Amount != "5.00" {
+		t.Fatalf("customB = %+v", s.Quotas[3])
+	}
+	if s.Quotas[4].Status != 401 || s.Quotas[4].Message != "bad key" {
+		t.Fatalf("customA (401) = %+v", s.Quotas[4])
+	}
+
+	// Disabling accounts drops them immediately from State.Quotas and h.quotas.
+	h.SetQuotas([]quota.Provider{quota.Claude})
+	s = h.State()
+	if len(s.Quotas) != 1 || s.Quotas[0].Provider != quota.Claude {
+		t.Fatalf("after shrinking quotas = %+v", s.Quotas)
+	}
+	h.mu.Lock()
+	quotaCount := len(h.quotas)
+	h.mu.Unlock()
+	if quotaCount != 1 {
+		t.Fatalf("h.quotas retained disabled accounts: %d", quotaCount)
+	}
+	// Clearing all quotas hides everything again.
+	h.SetQuotas(nil)
+	if qs := h.State().Quotas; len(qs) != 0 {
+		t.Fatalf("after clearing quotas = %+v, want empty", qs)
+	}
 }
 
 // slowDriver is found only once found is closed.

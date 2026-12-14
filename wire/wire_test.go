@@ -11,6 +11,7 @@ import (
 	"github.com/oneo-me/nsgo-agio/agent"
 	"github.com/oneo-me/nsgo-agio/host"
 	"github.com/oneo-me/nsgo-agio/internal/fakeagent"
+	"github.com/oneo-me/nsgo-agio/quota"
 	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
@@ -246,5 +247,27 @@ func TestClientPassesQueueFlagOverWire(t *testing.T) {
 	})
 	if s.Conversation(id).Turns[1].Final().Text != "echo: queued over wire" || d.steers.Load() != 0 {
 		t.Fatalf("turn 2 = %+v, steers = %d", s.Conversation(id).Turns[1], d.steers.Load())
+	}
+}
+
+func TestClientMirrorsQuotaNoCredentials(t *testing.T) {
+	read := func(_ context.Context, _ []string, p quota.Provider) (quota.Usage, error) {
+		return quota.Usage{}, quota.ErrNoCredentials
+	}
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{}, Home: t.TempDir(),
+		ReadQuota: read, Quotas: []quota.Provider{quota.Claude}})
+	t.Cleanup(func() { h.Close() })
+	server, conn := net.Pipe()
+	go Serve(h, server, "secret")
+	c, err := Connect(conn, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	s := waitFor(t, c, func(s agio.State) bool {
+		return len(s.Quotas) == 1 && !s.Quotas[0].Checking
+	})
+	if s.Quotas[0].Provider != quota.Claude || !s.Quotas[0].NoCredentials || s.Quotas[0].Err == "" {
+		t.Fatalf("mirrored quota = %+v", s.Quotas[0])
 	}
 }

@@ -29,7 +29,8 @@ func openBackend(dir, home, lastModel string, st *store[settings]) (agio.Backend
 		Disabled:       s.disabledAgents(),
 		DisabledModels: s.DisabledModels,
 		LastModel:      lastModel,
-		ReadQuota:      quotaReader(func() []modelProvider { return st.get().allProviders() }, quota.Reader(home)),
+		ReadQuota:      quotaReader(home, st.get, quota.Reader(home)),
+		Quotas:         s.enabledQuotas(),
 	}
 	var sessionsDir, piDir, userPi string
 	if config, err := os.UserConfigDir(); err == nil {
@@ -62,6 +63,7 @@ func openBackend(dir, home, lastModel string, st *store[settings]) (agio.Backend
 	return h, piSync
 }
 
-// quotaFilter limits the sidebar's quota rings to the providers added in
-// settings; a demo build shows every scripted account instead (demo.go).
+// quotaFilter limits the sidebar's quota rings to the accounts and model
+// services enabled in settings; a demo build shows every scripted account
+// instead (demo.go).
 func quotaFilter(a *app) func(quota.Provider) bool { return a.quotaEnabled }

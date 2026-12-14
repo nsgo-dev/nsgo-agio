@@ -75,8 +75,7 @@ type State struct {
 	// Tools are every agent CLI the backend knows, usable or not; one
 	// never found has neither Path, Catalog nor Err.
 	Tools []Tool `json:"tools,omitempty"`
-	// Quotas are the limits of the accounts signed in, in quota.Providers'
-	// order, once read.
+	// Quotas are the limits of the enabled accounts, in canonical order.
 	Quotas []Quota `json:"quotas,omitempty"`
 	// LastModel is the model key (agent.Key) last chosen or sent with,
 	// which new conversations start on while it is offered.
@@ -112,11 +111,12 @@ type Quota struct {
 	Provider quota.Provider `json:"provider"`
 	Usage    *quota.Usage   `json:"usage,omitempty"`
 	Err      string         `json:"err,omitempty"`
-	// Expired is set when the stored access token expired, which the agent's CLI refreshes as it runs, so the account is likely still signed in; Status is the HTTP status of a failed request, with the provider's Message.
-	Expired  bool   `json:"expired,omitempty"`
-	Status   int    `json:"status,omitempty"`
-	Message  string `json:"message,omitempty"`
-	Checking bool   `json:"checking,omitempty"`
+	// Expired is set when the stored access token expired, which the agent's CLI refreshes as it runs, so the account is likely still signed in; NoCredentials is set when no credential was found for an enabled account; Status is the HTTP status of a failed request, with the provider's Message.
+	Expired       bool   `json:"expired,omitempty"`
+	NoCredentials bool   `json:"noCredentials,omitempty"`
+	Status        int    `json:"status,omitempty"`
+	Message       string `json:"message,omitempty"`
+	Checking      bool   `json:"checking,omitempty"`
 	// Checked is when it was last read and Next when it is read again.
 	Checked time.Time `json:"checked,omitzero"`
 	Next    time.Time `json:"next,omitzero"`
