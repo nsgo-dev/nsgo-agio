@@ -1,7 +1,9 @@
 package wire
 
 import (
+	"context"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -175,5 +177,74 @@ func TestClientMirrorsQueuedMessagesAndCancelsThem(t *testing.T) {
 	})
 	if s.Conversation(id).Turns[1].Final().Text != "echo: q2" {
 		t.Fatalf("turn 2 = %+v", s.Conversation(id).Turns[1])
+	}
+}
+
+type wireSteerDriver struct {
+	*fakeagent.Driver
+	steers atomic.Int32
+}
+
+func (d *wireSteerDriver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit func(error)) (agent.Session, agent.Info, error) {
+	s, info, err := d.Driver.Start(o, onEvent, onExit)
+	if err != nil {
+		return nil, info, err
+	}
+	return &wireSteerSession{Session: s, steers: &d.steers}, info, nil
+}
+
+type wireSteerSession struct {
+	agent.Session
+	steers *atomic.Int32
+}
+
+func (s *wireSteerSession) Steer(context.Context, agent.Prompt) error {
+	s.steers.Add(1)
+	return nil
+}
+
+func TestClientPassesQueueFlagOverWire(t *testing.T) {
+	hold := make(chan struct{})
+	d := &wireSteerDriver{Driver: &fakeagent.Driver{HoldWait: hold}}
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: d}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	server, conn := net.Pipe()
+	go Serve(h, server, "secret")
+	c, err := Connect(conn, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	waitFor(t, c, func(s agio.State) bool { return s.Ready() })
+
+	id, err := c.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(id, agio.Message{Text: "wait"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, c, func(s agio.State) bool {
+		conv := s.Conversation(id)
+		return conv != nil && conv.Running && len(conv.Turns) == 1 && len(conv.Turns[0].Segments) == 1
+	})
+	if err := c.Send(id, agio.Message{Text: "queued over wire", Queue: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, c, func(s agio.State) bool {
+		q := s.Conversation(id).Queued
+		return len(q) == 1 && q[0].Text == "queued over wire"
+	})
+	if got := d.steers.Load(); got != 0 {
+		t.Fatalf("steers = %d, want 0", got)
+	}
+	close(hold)
+	s := waitFor(t, c, func(s agio.State) bool {
+		conv := s.Conversation(id)
+		return !conv.Running && len(conv.Queued) == 0 && len(conv.Turns) == 2 && conv.Turns[1].Status == transcript.Completed
+	})
+	if s.Conversation(id).Turns[1].Final().Text != "echo: queued over wire" || d.steers.Load() != 0 {
+		t.Fatalf("turn 2 = %+v, steers = %d", s.Conversation(id).Turns[1], d.steers.Load())
 	}
 }
