@@ -127,6 +127,16 @@ func modelIcon(m agent.Model) func() *core.SVG {
 	return toolIcon(m.Tool)
 }
 
+// QuotaIcon is an account's mark for settings and menus, where monochrome
+// marks stay black or white in dark appearance.
+func QuotaIcon(cx *core.Scope, p quota.Provider) func() *core.SVG {
+	if p == quota.Grok || p == quota.PiXAI {
+		dark := cx.Dark
+		return func() *core.SVG { return xaiMonoIcon(dark()) }
+	}
+	return quotaIcon(p)
+}
+
 // quotaIcon is the mark of an account.
 func quotaIcon(p quota.Provider) func() *core.SVG {
 	switch p {

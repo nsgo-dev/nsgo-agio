@@ -404,6 +404,20 @@ func formatAmount(v string) string {
 	return v
 }
 
+func formatUSD(v float64) string {
+	return strconv.FormatFloat(v, 'f', 2, 64)
+}
+
+func cleanBaseURL(baseURL, fallback string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	base = strings.TrimSuffix(base, "/chat/completions")
+	base = strings.TrimRight(base, "/")
+	if base == "" {
+		return fallback
+	}
+	return base
+}
+
 // For maps a model to the account whose limits it uses.
 func For(m agent.Model) (Provider, bool) {
 	switch m.Tool {

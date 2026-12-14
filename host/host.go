@@ -48,6 +48,9 @@ type Options struct {
 	// ReadQuota reads an account's limits, such as quota.Reader; nil reads
 	// none.
 	ReadQuota func(ctx context.Context, env []string, p quota.Provider) (quota.Usage, error)
+	// Quotas are the accounts whose limits are polled and emitted in
+	// State.Quotas. When empty, no quota accounts are polled or emitted.
+	Quotas []quota.Provider
 	// Drivers replace looking for a tool's CLI, such as for tests or a
 	// driver of the application's own.
 	Drivers map[agent.Tool]agent.Driver
@@ -94,6 +97,7 @@ type Host struct {
 	lastModel   string
 	// env is the login environment once read.
 	env           []string
+	enabledQuotas []quota.Provider
 	quotas        map[quota.Provider]*quotaState
 	conversations []*conversation
 	closed        bool
@@ -121,7 +125,7 @@ func New(o Options) *Host {
 		o.Home, _ = os.UserHomeDir()
 	}
 	h := &Host{opts: o, tools: map[agent.Tool]*toolInfo{}, disabled: map[agent.Tool]bool{},
-		models: map[string]bool{}, lastModel: o.LastModel, quotas: map[quota.Provider]*quotaState{}, wake: make(chan struct{}, 1),
+		models: map[string]bool{}, lastModel: o.LastModel, enabledQuotas: canonicalQuotas(o.Quotas), quotas: map[quota.Provider]*quotaState{}, wake: make(chan struct{}, 1),
 		watchers: map[int]func(){}, kick: make(chan struct{}, 1), done: make(chan struct{})}
 	if o.StateDir != "" {
 		// Without the directory agents still run; only a crash's leftovers

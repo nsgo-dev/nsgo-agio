@@ -2,109 +2,232 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"strings"
+	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/oneo-me/nsgo-agio/chatview"
 	"github.com/oneo-me/nsgo-agio/quota"
 )
 
-// providerQuotas returns the quota accounts associated with a provider.
-func providerQuotas(p modelProvider) []quota.Provider {
-	switch {
-	case p.Agent == agent.Claude:
-		return []quota.Provider{quota.Claude}
-	case p.Agent == agent.Codex:
-		return []quota.Provider{quota.Codex}
-	case p.Agent == agent.Grok:
-		return []quota.Provider{quota.Grok}
-	case p.Agent == agent.Antigravity:
-		return []quota.Provider{quota.Antigravity}
-	case p.Agent == agent.Pi:
-		return []quota.Provider{quota.Claude, quota.PiCodex, quota.PiXAI, quota.DeepSeek}
-	case p.Kind == deepseekKind:
-		return []quota.Provider{quota.DeepSeek}
-	case p.Kind == everyAPIKind:
-		return []quota.Provider{quota.EveryAPI}
-	}
-	return nil
+// quotaSettings records the CLI accounts and model services the user
+// explicitly chose to show in the sidebar's quota rings. Empty shows none.
+type quotaSettings struct {
+	Accounts []quota.Provider `yaml:"accounts,omitempty"`
+	Services []string         `yaml:"services,omitempty"`
 }
 
-// quotaEnabled reports whether p belongs to a provider currently added in
-// settings, reading a.get so the sidebar's quota rings follow changes.
+// quotaAccounts are the CLI accounts offered on the Quotas settings page.
+var quotaAccounts = []quota.Provider{
+	quota.Claude,
+	quota.Codex,
+	quota.PiCodex,
+	quota.Grok,
+	quota.PiXAI,
+	quota.Antigravity,
+	quota.EveryAPI,
+}
+
+const serviceQuotaPrefix = "service:"
+
+func serviceQuotaProvider(id string) quota.Provider {
+	return quota.Provider(serviceQuotaPrefix + id)
+}
+
+func serviceQuotaID(p quota.Provider) (string, bool) {
+	return strings.CutPrefix(string(p), serviceQuotaPrefix)
+}
+
+// enabledQuotas returns the quota providers active in settings: enabled CLI
+// accounts followed by enabled configured model services.
+func (s settings) enabledQuotas() []quota.Provider {
+	var out []quota.Provider
+	for _, p := range quotaAccounts {
+		if slices.Contains(s.Quotas.Accounts, p) {
+			out = append(out, p)
+		}
+	}
+	for _, svc := range s.services() {
+		if slices.Contains(s.Quotas.Services, svc.ID) {
+			out = append(out, serviceQuotaProvider(svc.ID))
+		}
+	}
+	return out
+}
+
+func (s *settings) setQuotaAccount(p quota.Provider, on bool) {
+	accounts := slices.DeleteFunc(slices.Clone(s.Quotas.Accounts), func(a quota.Provider) bool { return a == p })
+	if on {
+		accounts = append(accounts, p)
+	}
+	s.Quotas.Accounts = accounts
+}
+
+func (s *settings) setQuotaService(id string, on bool) {
+	services := slices.DeleteFunc(slices.Clone(s.Quotas.Services), func(sid string) bool { return sid == id })
+	if on {
+		services = append(services, id)
+	}
+	s.Quotas.Services = services
+}
+
+// quotaEnabled reports whether p is enabled in settings, reading a.get so
+// the sidebar's quota rings follow changes.
 func (a *app) quotaEnabled(p quota.Provider) bool {
-	return quotaEnabled(a.get().allProviders(), p)
+	return slices.Contains(a.get().enabledQuotas(), p)
 }
 
-// quotaEnabled reports whether any of providers uses the quota account p.
-// EveryAPI's wallet balance comes from its CLI sign-in rather than a
-// provider entry, so it remains enabled whenever signed in; without one,
-// an EveryAPI service's key reads its own credit.
-func quotaEnabled(providers []modelProvider, p quota.Provider) bool {
-	if p == quota.EveryAPI {
-		return true
+// quotaInfo supplies display metadata for configured model service quotas.
+func (a *app) quotaInfo(p quota.Provider) chatview.QuotaInfo {
+	id, ok := serviceQuotaID(p)
+	if !ok {
+		return chatview.QuotaInfo{}
 	}
-	for _, pr := range providers {
-		if slices.Contains(providerQuotas(pr), p) {
-			return true
+	svc, ok := a.provider(id)
+	if !ok || svc.Agent != "" {
+		return chatview.QuotaInfo{}
+	}
+	info := chatview.QuotaInfo{
+		Name: a.providerName(svc),
+		Icon: a.providerMark(a.cx, svc),
+	}
+	switch svc.Kind {
+	case deepseekKind:
+		info.UsagePage = quota.DeepSeek.UsagePage()
+	case everyAPIKind:
+		info.UsagePage = quota.EveryAPI.UsagePage()
+	}
+	return info
+}
+
+// quotaSettings builds the independent Quotas settings page with switches
+// for CLI accounts and configured model services.
+func (a *app) quotaSettings() ui.SettingsCategory {
+	m := a.msgs()
+	colors := ui.ColorsOf(a.cx)
+	leadingIcon := func(icon func() *core.SVG) core.Node {
+		return core.Icon{
+			SVGFunc:   icon,
+			Style:     core.Style{Width: core.Pt(16), Height: core.Pt(16), FlexShrink: core.NoShrink},
+			StyleFunc: ui.Colored(colors.Text),
 		}
 	}
-	return false
-}
-
-// deepSeekAPIKey returns the first non-empty API key configured on a
-// DeepSeek service among providers.
-func deepSeekAPIKey(providers []modelProvider) string { return serviceKey(providers, deepseekKind) }
-
-// everyAPIKey returns the first non-empty API key written on an EveryAPI
-// service among providers.
-func everyAPIKey(providers []modelProvider) string { return serviceKey(providers, everyAPIKind) }
-
-func serviceKey(providers []modelProvider, kind string) string {
-	for _, p := range providers {
-		if p.Agent == "" && p.Kind == kind {
-			if key := strings.TrimSpace(p.APIKey); key != "" {
-				return key
+	accountItems := make([]ui.SettingsItem, 0, len(quotaAccounts))
+	for _, p := range quotaAccounts {
+		accountItems = append(accountItems, ui.SettingsItem{
+			ID:       "account-" + string(p),
+			Title:    p.Name(),
+			Leading:  leadingIcon(chatview.QuotaIcon(a.cx, p)),
+			Keywords: []string{"quota", "limit", "usage", "account", "额度", "配额", "限额", p.Name()},
+			Control: ui.Switch{
+				Label:   p.Name(),
+				TestID:  "quota-switch-" + string(p),
+				Checked: func() bool { return slices.Contains(a.get().Quotas.Accounts, p) },
+				OnChange: func(on bool) {
+					a.change(func(s *settings) { s.setQuotaAccount(p, on) })
+				},
+			},
+		})
+	}
+	services := a.st.get().services()
+	var serviceItems []ui.SettingsItem
+	if len(services) == 0 {
+		serviceItems = []ui.SettingsItem{{
+			ID:       "no-services",
+			Title:    m.QuotaServicesEmpty(),
+			Keywords: []string{"quota", "balance", "billing", "service", "额度", "余额", "服务"},
+		}}
+	} else {
+		serviceItems = make([]ui.SettingsItem, 0, len(services))
+		for _, svc := range services {
+			name := a.providerName(svc)
+			desc := ""
+			if svc.Kind == "" {
+				desc = svc.url()
 			}
+			serviceItems = append(serviceItems, ui.SettingsItem{
+				ID:          "service-" + svc.ID,
+				Title:       name,
+				Description: desc,
+				Leading:     leadingIcon(a.providerMark(a.cx, svc)),
+				Keywords:    []string{"quota", "balance", "billing", "service", "额度", "余额", "服务", name, desc},
+				Control: ui.Switch{
+					Label:   name,
+					TestID:  "quota-switch-service-" + svc.ID,
+					Checked: func() bool { return slices.Contains(a.get().Quotas.Services, svc.ID) },
+					OnChange: func(on bool) {
+						a.change(func(s *settings) { s.setQuotaService(svc.ID, on) })
+					},
+				},
+			})
 		}
 	}
-	return ""
+	return ui.SettingsCategory{
+		ID:    "quotas",
+		Title: m.Quotas(),
+		Icon:  lucide.Gauge,
+		Groups: []ui.SettingsGroup{
+			{ID: "cli-accounts", Title: m.QuotaAccounts(), Items: accountItems},
+			{ID: "model-services", Title: m.QuotaServices(), Items: serviceItems},
+		},
+	}
 }
 
-// quotaReader wraps read so only quota accounts belonging to an added
-// provider are fetched; others report ErrNoCredentials without touching
-// credentials or the network.
-func quotaReader(get func() []modelProvider, read func(context.Context, []string, quota.Provider) (quota.Usage, error)) func(context.Context, []string, quota.Provider) (quota.Usage, error) {
+// quotaReader reads CLI accounts through read and configured model services
+// directly through quota.Source.DeepSeekBalance or quota.Source.Billing.
+func quotaReader(home string, get func() settings, read func(context.Context, []string, quota.Provider) (quota.Usage, error)) func(context.Context, []string, quota.Provider) (quota.Usage, error) {
 	return func(ctx context.Context, env []string, p quota.Provider) (quota.Usage, error) {
-		providers := get()
-		if !quotaEnabled(providers, p) {
-			return quota.Usage{}, quota.ErrNoCredentials
-		}
-		switch p {
-		case quota.DeepSeek:
-			if key := deepSeekAPIKey(providers); key != "" {
-				env = append(slices.Clone(env), "DEEPSEEK_API_KEY="+key)
+		if id, ok := serviceQuotaID(p); ok {
+			s := get()
+			i := slices.IndexFunc(s.Providers, func(pr modelProvider) bool { return pr.ID == id && pr.Agent == "" })
+			if i < 0 {
+				return quota.Usage{}, quota.ErrNoCredentials
 			}
-		case quota.EveryAPI:
-			if key := everyAPIKey(providers); key != "" {
-				env = append(slices.Clone(env), "EVERYAPI_API_KEY="+key)
+			svc := s.Providers[i]
+			src := quota.Source{Home: home, Env: env, Client: &http.Client{Timeout: 20 * time.Second}}
+			switch svc.Kind {
+			case deepseekKind:
+				return src.DeepSeekBalance(ctx, svc.url(), svc.APIKey)
+			case everyAPIKind:
+				baseURL, apiKey := svc.url(), strings.TrimSpace(svc.APIKey)
+				if cliBase, cliKey := src.EveryAPIRelay(); cliBase != "" {
+					baseURL = cliBase
+					if apiKey == "" {
+						apiKey = cliKey
+					}
+				}
+				return src.Billing(ctx, baseURL, apiKey)
+			default:
+				return src.Billing(ctx, svc.url(), svc.APIKey)
 			}
 		}
 		return read(ctx, env, p)
 	}
 }
 
-// changedQuotas are the quota accounts before and after use differently:
-// one used by either alone, and DeepSeek's or EveryAPI's when its key
-// changed.
-func changedQuotas(before, after []modelProvider) []quota.Provider {
+// changedServiceQuotas returns enabled model services whose connection
+// details changed so their balances refresh immediately.
+func changedServiceQuotas(before, after settings) []quota.Provider {
+	find := func(s settings, id string) (modelProvider, bool) {
+		i := slices.IndexFunc(s.Providers, func(p modelProvider) bool { return p.ID == id && p.Agent == "" })
+		if i < 0 {
+			return modelProvider{}, false
+		}
+		return s.Providers[i], true
+	}
 	var out []quota.Provider
-	for _, p := range quota.Providers {
-		was, is := quotaEnabled(before, p), quotaEnabled(after, p)
-		keyChanged := p == quota.DeepSeek && deepSeekAPIKey(before) != deepSeekAPIKey(after) ||
-			p == quota.EveryAPI && everyAPIKey(before) != everyAPIKey(after)
-		if was != is || is && keyChanged {
-			out = append(out, p)
+	for _, id := range after.Quotas.Services {
+		if !slices.Contains(before.Quotas.Services, id) {
+			continue
+		}
+		b, bok := find(before, id)
+		a, aok := find(after, id)
+		if bok && aok && (b.Kind != a.Kind || strings.TrimSpace(b.BaseURL) != strings.TrimSpace(a.BaseURL) || strings.TrimSpace(b.APIKey) != strings.TrimSpace(a.APIKey)) {
+			out = append(out, serviceQuotaProvider(id))
 		}
 	}
 	return out

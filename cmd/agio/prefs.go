@@ -14,18 +14,20 @@ import (
 	"github.com/oneo-me/nsgo-agio/chatview"
 	"github.com/oneo-me/nsgo-agio/cmd/agio/locales"
 	"github.com/oneo-me/nsgo-agio/internal/launchers"
+	"github.com/oneo-me/nsgo-agio/quota"
 )
 
 // app is the window's side of the settings: their pages and what applies
 // them as they change.
 type app struct {
-	cx       *core.Scope
-	model    *chatview.Model
-	st       *store[settings]
-	aw       *awake
-	namer    *namer
-	discover func()
-	piSync   func(before, after settings)
+	cx        *core.Scope
+	model     *chatview.Model
+	st        *store[settings]
+	aw        *awake
+	namer     *namer
+	discover  func()
+	piSync    func(before, after settings)
+	setQuotas func([]quota.Provider)
 	// rev counts the changes made here, which the controls follow.
 	rev *core.Signal[int]
 	// category is the settings' page shown.
@@ -73,7 +75,11 @@ func (a *app) change(fn func(s *settings)) {
 	if a.discover != nil && before.builtinCatalogSignature() != after.builtinCatalogSignature() {
 		a.discover()
 	}
-	a.refreshQuotas(changedQuotas(before.allProviders(), after.allProviders()))
+	beforeQuotas, afterQuotas := before.enabledQuotas(), after.enabledQuotas()
+	if a.setQuotas != nil && !slices.Equal(beforeQuotas, afterQuotas) {
+		a.setQuotas(afterQuotas)
+	}
+	a.refreshQuotas(changedServiceQuotas(before, after))
 }
 
 // get reads the settings in a binding, which follows their changes.
@@ -243,7 +249,7 @@ func (a *app) settingsCategories(own []ui.SettingsCategory) []ui.SettingsCategor
 	}
 	// The application's own pages, then those of its tasks: how they are
 	// named, how they alert, power and the tools they open in.
-	application := []ui.SettingsCategory{general, theme}
+	application := []ui.SettingsCategory{general, theme, a.quotaSettings()}
 	tasks := []ui.SettingsCategory{a.namingSettings(), alerts, power, tools}
 	for i := range application {
 		application[i].Section = m.Application()

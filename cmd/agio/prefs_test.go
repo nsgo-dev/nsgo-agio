@@ -420,7 +420,7 @@ func TestSettingsSections(t *testing.T) {
 		sections[c.ID] = c.Section
 	}
 	for id, want := range map[string]string{
-		"general": "Application", "theme": "Application",
+		"general": "Application", "theme": "Application", "quotas": "Application",
 		"naming": "Tasks", "alerts": "Tasks", "power": "Tasks", "tools": "Tasks",
 		noProvidersCategory: "Providers",
 		"privacy":           "About", "updates": "About",
@@ -434,50 +434,119 @@ func TestSettingsSections(t *testing.T) {
 	}
 }
 
-// TestSidebarQuotaRingsFollowEnabledProviders checks that the sidebar footer
-// omits the appearance menu and shows quota rings only for enabled providers.
-func TestSidebarQuotaRingsFollowEnabledProviders(t *testing.T) {
-	read := func(_ context.Context, _ []string, p quota.Provider) (quota.Usage, error) {
+// TestSidebarQuotaRingsFollowExplicitQuotaSettings checks that unconfigured
+// quotas stay hidden even when agents are added, and that enabling CLI
+// accounts (including ones without credentials) or configured model services
+// on the Quotas settings page shows their rings and balances.
+func TestSidebarQuotaRingsFollowExplicitQuotaSettings(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-gw" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/dashboard/billing/subscription":
+			fmt.Fprint(w, `{"hard_limit_usd":25}`)
+		case "/v1/dashboard/billing/usage":
+			fmt.Fprint(w, `{"total_usage":750}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	home := t.TempDir()
+	var s settings
+	s.addAgent(agent.Claude)
+	svcID := s.addProvider("", "My Gateway")
+	s.editProvider(svcID, func(p *modelProvider) {
+		p.BaseURL = srv.URL + "/v1"
+		p.APIKey = "sk-gw"
+	})
+	st := &store[settings]{s: s}
+
+	cliRead := func(_ context.Context, _ []string, p quota.Provider) (quota.Usage, error) {
 		switch p {
-		case quota.Claude, quota.Antigravity:
+		case quota.Claude:
 			return quota.Usage{Plan: "Pro", Windows: []quota.Window{{Minutes: 300, Percent: 20}}}, nil
 		default:
 			return quota.Usage{}, quota.ErrNoCredentials
 		}
 	}
-	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude, agent.Antigravity},
-		Disabled: []agent.Tool{agent.Antigravity},
-		Drivers: map[agent.Tool]agent.Driver{
-			agent.Claude:      &fakeagent.Driver{},
-			agent.Antigravity: &fakeagent.Driver{As: agent.Antigravity},
-		}, Home: t.TempDir(), ReadQuota: read})
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers:   map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}},
+		Home:      home,
+		ReadQuota: quotaReader(home, st.get, cliRead),
+		Quotas:    st.get().enabledQuotas(),
+	})
 	t.Cleanup(func() { h.Close() })
-	var s settings
-	s.addAgent(agent.Claude)
-	st := &store[settings]{s: s}
+
 	var a *app
 	uiApp := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		m := chatview.Bind(cx, h)
 		a = newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "en" }))
-		return chatview.App{Model: m, Dir: t.TempDir(), QuotaEnabled: a.quotaEnabled}
+		a.setQuotas = h.SetQuotas
+		return chatview.App{Model: m, Dir: t.TempDir(),
+			Settings: a.settingsCategories, SettingsKey: a.settingsKey,
+			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category,
+			QuotaEnabled: a.quotaEnabled, QuotaInfo: a.quotaInfo}
 	}, nsgotest.Size(minWindowWidth, minWindowHeight))
-	uiApp.WaitFor("id:quota-claude", 5*time.Second)
+
+	// Unconfigured quotas show no rings even though Claude is added as a provider.
 	if uiApp.Exists("id:appearance") {
 		t.Fatal("sidebar footer still shows the appearance menu")
 	}
-	if uiApp.Exists("id:quota-antigravity") {
-		t.Fatal("disabled Antigravity quota ring should not show")
+	if uiApp.Exists("id:quota-claude") || uiApp.Exists("id:quota-everyapi") {
+		t.Fatal("unconfigured quotas should not show rings")
 	}
+
+	// Enable Claude, Codex (no credentials), and the OpenAI-compatible service
+	// from the independent Quotas settings page.
+	uiApp.Press("id:open-settings")
+	uiApp.Press("text:Quotas")
+	for _, id := range []string{
+		"id:quota-switch-claude",
+		"id:quota-switch-codex",
+		"id:quota-switch-pi-codex",
+		"id:quota-switch-grok",
+		"id:quota-switch-pi-xai",
+		"id:quota-switch-antigravity",
+		"id:quota-switch-everyapi",
+		"id:quota-switch-service-" + svcID,
+	} {
+		uiApp.WaitFor(id, 5*time.Second)
+	}
+	uiApp.Press("id:quota-switch-claude")
+	uiApp.Press("id:quota-switch-codex")
+	uiApp.Press("id:quota-switch-service-" + svcID)
+	uiApp.Press("id:settings-close")
+
+	svcRing := "id:quota-" + string(serviceQuotaProvider(svcID))
+	uiApp.WaitFor("id:quota-claude", 5*time.Second)
+	uiApp.WaitFor("id:quota-codex", 5*time.Second)
+	uiApp.WaitFor(svcRing, 5*time.Second)
+
+	// Codex has no credentials, yet its ring is visible and its popover asks to sign in.
+	uiApp.Press("id:quota-codex")
+	uiApp.WaitFor("text:Sign in again to read limits.", 5*time.Second)
+	uiApp.Press("id:quota-codex")
+
+	// The configured model service ring shows its display name and fetched billing balance.
+	uiApp.Press(svcRing)
+	uiApp.WaitFor("text:My Gateway", 5*time.Second)
+	uiApp.WaitFor("text:$17.50", 5*time.Second)
+	uiApp.Press(svcRing)
+
+	// Disabling Claude and the service hides their rings immediately.
 	uiApp.Post(func() {
 		a.change(func(s *settings) {
-			s.removeAgent(s.Providers[0].ID)
-			s.addAgent(agent.Antigravity)
+			s.setQuotaAccount(quota.Claude, false)
+			s.setQuotaService(svcID, false)
 		})
 	})
-	uiApp.WaitFor("id:quota-antigravity", 5*time.Second)
-	if uiApp.Exists("id:quota-claude") {
-		t.Fatal("removed Claude quota ring should hide")
-	}
+	uiApp.WaitUntil(5*time.Second, func() bool {
+		return !uiApp.Exists("id:quota-claude") && !uiApp.Exists(svcRing) && uiApp.Exists("id:quota-codex")
+	})
 }
 
 // drawsIcon reports whether v or a view in it draws an icon.

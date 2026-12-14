@@ -22,6 +22,7 @@ import (
 	"github.com/nsgo-dev/nsgo/i18n"
 	"github.com/oneo-me/nsgo-agio/agent"
 	"github.com/oneo-me/nsgo-agio/chatview"
+	"github.com/oneo-me/nsgo-agio/quota"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -58,6 +59,7 @@ type settings struct {
 	GitTool   string          `yaml:"git_tool,omitempty"`
 	Providers []modelProvider `yaml:"providers,omitempty"`
 	Pi        []piProvider    `yaml:"pi,omitempty"`
+	Quotas    quotaSettings   `yaml:"quotas,omitempty"`
 	// NamingModel is the providers' model titling new tasks, none to keep
 	// their first message, NamingEffort its reasoning effort, empty for the
 	// model's default; TitleLanguage "en" or "zh-Hans" is the titles'
@@ -215,6 +217,9 @@ func main() {
 		a := newApp(cx, model, st, aw, nm)
 		a.discover = h.Discover
 		a.piSync = piSync
+		if qs, ok := h.(interface{ SetQuotas([]quota.Provider) }); ok {
+			a.setQuotas = qs.SetQuotas
+		}
 		window = keepWindow(cx, ws)
 		cx.Effect(func() { lang.Store(i18n.Language(cx)) })
 		// Pressing an agent's notification shows its conversation.
@@ -224,7 +229,7 @@ func main() {
 			Projects: func() []string { return ws.get().Projects }, SidebarOpen: window.open, SidebarWidth: window.width, Selected: selected,
 			Header: a.launchButtons, Settings: a.settingsCategories, SettingsKey: a.settingsKey,
 			SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category,
-			QuotaEnabled: quotaFilter(a), AltShortcuts: a.altShortcuts, ChromeStyle: a.chrome, Backdrop: a.grain()}
+			QuotaEnabled: quotaFilter(a), QuotaInfo: a.quotaInfo, AltShortcuts: a.altShortcuts, ChromeStyle: a.chrome, Backdrop: a.grain()}
 	}, options...)
 	// The window closed: its place is kept, and its agents end with it.
 	if window != nil {

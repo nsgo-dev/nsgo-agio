@@ -275,20 +275,23 @@ func TestSidebarShowsTheAccountsLimits(t *testing.T) {
 		}}, nil
 	}
 	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
-		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir(), ReadQuota: read})
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir(),
+		ReadQuota: read, Quotas: []quota.Provider{quota.Claude, quota.Codex, quota.PiXAI, quota.DeepSeek}})
 	t.Cleanup(func() { h.Close() })
 	dir := t.TempDir()
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return App{Model: Bind(cx, h), Dir: dir} }, nsgotest.Size(900, 640))
 	app.WaitFor("id:quota-claude", 5*time.Second)
+	app.WaitFor("id:quota-codex", 5*time.Second)
+	app.WaitFor("id:quota-pi-xai", 5*time.Second)
 	app.WaitFor("id:quota-deepseek", 5*time.Second)
 	// The sidebar footer no longer shows an appearance menu.
 	if app.Exists("id:appearance") {
 		t.Fatal("appearance menu still shows in sidebar footer")
 	}
-	// Expired sign-ins do not show a ring in the footer.
-	if app.Exists("id:quota-pi-xai") {
-		t.Fatal("signed-out account should not show a quota ring")
-	}
+	// Accounts without credentials still show a ring and a sign-in note in their popover.
+	app.Press("id:quota-codex")
+	app.WaitFor("text:Sign in again to read limits.", 5*time.Second)
+	app.Press("id:quota-codex")
 	app.Press("id:quota-claude")
 	app.WaitUntil(5*time.Second, func() bool {
 		return hasText(app, "Claude · Max") && hasText(app, "75% left") && hasText(app, "Weekly limit") &&
@@ -317,20 +320,21 @@ func TestQuotasListOrdersFailedAccountsLast(t *testing.T) {
 		}
 	}
 	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
-		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir(), ReadQuota: read})
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir(),
+		ReadQuota: read, Quotas: []quota.Provider{quota.PiXAI, quota.DeepSeek}})
 	t.Cleanup(func() { h.Close() })
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return Quotas{Model: Bind(cx, h)} }, nsgotest.Size(360, 480))
 	app.WaitFor("id:quota-pi-xai", 5*time.Second)
 	app.WaitFor("id:quota-deepseek", 5*time.Second)
-	if !hasText(app, "Refreshes on next use") {
-		t.Fatalf("the stale sign-in is missing: %q", app.Texts())
-	}
+	app.WaitUntil(5*time.Second, func() bool {
+		return hasText(app, "Refreshes on next use") && hasText(app, "¥12.00")
+	})
 	if app.Find("id:quota-pi-xai").Frame.Origin.Y < app.Find("id:quota-deepseek").Frame.Origin.Y {
 		t.Fatal("the expired sign-in is listed before an account read")
 	}
 }
 
-func TestRingsShowSignedInAccountsAndBalancesUpTo500(t *testing.T) {
+func TestRingsShowBalancesUpTo500AndNotes(t *testing.T) {
 	m := locales.In("en")
 	now := time.Now()
 	window := &agio.Quota{Provider: quota.Claude, Usage: &quota.Usage{Windows: []quota.Window{{Minutes: 300, Percent: 18}, {Minutes: 7 * 24 * 60, Percent: 60}}}}
@@ -346,13 +350,8 @@ func TestRingsShowSignedInAccountsAndBalancesUpTo500(t *testing.T) {
 	if f, _ := ringFraction(m, &agio.Quota{Provider: quota.Codex}, now); f != -1 {
 		t.Fatalf("unread ring = %v, want none drawn", f)
 	}
-	for _, q := range []agio.Quota{{Expired: true}, {Status: 401, Err: "unauthorized"}, {Status: 403, Err: "forbidden"}} {
-		if !signedOut(&q) {
-			t.Fatalf("%+v shows a ring", q)
-		}
-	}
-	if signedOut(&agio.Quota{Err: "timeout"}) || signedOut(window) {
-		t.Fatal("a signed-in account shows no ring")
+	if got := quotaNote(m, &agio.Quota{Provider: quota.Codex, NoCredentials: true, Err: quota.ErrNoCredentials.Error()}); got != m.QuotaSignin() {
+		t.Fatalf("NoCredentials note = %q, want %q", got, m.QuotaSignin())
 	}
 }
 
@@ -416,7 +415,7 @@ func TestQuotaPanelClearsErrorAfterSuccess(t *testing.T) {
 		{Provider: quota.Antigravity, Err: "EOF"},
 	}}}
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		return quotaPanel(Bind(cx, b), locales.In("en"), quota.Antigravity)
+		return quotaPanel(Bind(cx, b), locales.In("en"), quota.Antigravity, nil)
 	})
 	app.WaitFor("text:Couldn't read limits: EOF", 5*time.Second)
 
@@ -450,6 +449,30 @@ func TestQuotaRingsFilterEnabledAccounts(t *testing.T) {
 	if app.Exists("id:quota-claude") {
 		t.Fatal("removed Claude quota ring should hide")
 	}
+}
+
+func TestQuotaRingsAlwaysShowLoadingAndErrorEntries(t *testing.T) {
+	const customSvc quota.Provider = "service:gw1"
+	b := &stubQuotaBackend{state: agio.State{Quotas: []agio.Quota{
+		{Provider: quota.Claude, Checking: true},
+		{Provider: quota.Codex, NoCredentials: true, Err: quota.ErrNoCredentials.Error()},
+		{Provider: quota.Grok, Expired: true, Err: quota.ErrExpired.Error()},
+		{Provider: customSvc, Status: 401, Err: "HTTP 401"},
+	}}}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return QuotaRings{Model: Bind(cx, b), Info: func(p quota.Provider) QuotaInfo {
+			if p == customSvc {
+				return QuotaInfo{Name: "My Gateway"}
+			}
+			return QuotaInfo{}
+		}}
+	}, nsgotest.Size(400, 300))
+	for _, id := range []string{"id:quota-claude", "id:quota-codex", "id:quota-grok", "id:quota-service:gw1"} {
+		app.WaitFor(id, 5*time.Second)
+	}
+	app.Press("id:quota-service:gw1")
+	app.WaitFor("text:My Gateway", 5*time.Second)
+	app.WaitFor("text:Sign in again to read limits.", 5*time.Second)
 }
 
 func TestAppMenuChecksForUpdatesOnlyWhenAsked(t *testing.T) {

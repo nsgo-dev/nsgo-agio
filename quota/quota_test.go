@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -635,5 +636,98 @@ func TestAntigravityReportsMissingAndExpiredLogins(t *testing.T) {
 func TestAntigravityModelsUseItsAccount(t *testing.T) {
 	if p, ok := For(agent.Model{Tool: agent.Antigravity, ID: "claude-opus-5-5-low"}); !ok || p != Antigravity {
 		t.Fatalf("For = %q, %v", p, ok)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestBillingUsesExplicitEndpointAndKeyOnly(t *testing.T) {
+	routes := map[string]func(http.ResponseWriter){
+		"/v1/dashboard/billing/subscription": reply(200, `{"hard_limit_usd":30}`),
+		"/v1/dashboard/billing/usage":        reply(200, `{"total_usage":1250}`),
+	}
+	base, headers := server(t, routes)
+	home := t.TempDir()
+	// Local CLI credentials and env vars must never be read by Billing.
+	write(t, filepath.Join(home, ".config", "everyapi", "credentials.json"), `{"api_base":"`+base+`","access_token":"cli-token","user_id":7}`)
+	s := Source{Home: home, Env: []string{"EVERYAPI_API_KEY=env-key"}}
+	if _, err := s.Billing(context.Background(), base+"/v1", "   "); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("empty key err = %v, want ErrNoCredentials", err)
+	}
+	// Trims whitespace, trailing slashes and /chat/completions.
+	u, err := s.Billing(context.Background(), "  "+base+"/v1/chat/completions/  ", " sk-direct ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headers.Get("Authorization") != "Bearer sk-direct" {
+		t.Fatalf("authorization %q", headers.Get("Authorization"))
+	}
+	if len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "17.50"}) {
+		t.Fatalf("limited balance = %+v", u.Balances)
+	}
+	// Overspent clamps remaining balance to 0.00.
+	routes["/v1/dashboard/billing/usage"] = reply(200, `{"total_usage":4500}`)
+	u, err = s.Billing(context.Background(), base+"/v1/", "sk-direct")
+	if err != nil || len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "0.00"}) {
+		t.Fatalf("overspent balance = %+v, %v", u.Balances, err)
+	}
+	// Unlimited limit reports amount spent.
+	routes["/v1/dashboard/billing/subscription"] = reply(200, `{"hard_limit_usd":100000000}`)
+	routes["/v1/dashboard/billing/usage"] = reply(200, `{"total_usage":4215}`)
+	u, err = s.Billing(context.Background(), base+"/v1", "sk-direct")
+	if err != nil || len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "42.15", Spent: true}) {
+		t.Fatalf("unlimited balance = %+v, %v", u.Balances, err)
+	}
+	// Default base URL is https://api.everyapi.ai/v1 when empty.
+	var seen []string
+	s.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		seen = append(seen, r.URL.String())
+		body := `{"hard_limit_usd":10}`
+		if strings.HasSuffix(r.URL.Path, "/usage") {
+			body = `{"total_usage":250}`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
+	})}
+	u, err = s.Billing(context.Background(), "", "sk-default")
+	if err != nil || len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "7.50"}) {
+		t.Fatalf("default base balance = %+v, %v", u.Balances, err)
+	}
+	if len(seen) != 2 || seen[0] != "https://api.everyapi.ai/v1/dashboard/billing/subscription" || seen[1] != "https://api.everyapi.ai/v1/dashboard/billing/usage" {
+		t.Fatalf("default URLs = %v", seen)
+	}
+}
+
+func TestDeepSeekBalanceUsesExplicitEndpointAndKeyOnly(t *testing.T) {
+	base, headers := server(t, map[string]func(http.ResponseWriter){
+		"/user/balance": reply(200, `{"balance_infos":[{"currency":"CNY","total_balance":"42.5"}]}`),
+	})
+	home := t.TempDir()
+	// Local pi auth and env vars must never be read by DeepSeekBalance.
+	write(t, filepath.Join(home, ".pi", "agent", "auth.json"), `{"deepseek":{"type":"api_key","key":"pi-key"}}`)
+	s := Source{Home: home, Env: []string{"DEEPSEEK_API_KEY=env-key"}}
+	if _, err := s.DeepSeekBalance(context.Background(), base, " \t "); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("empty key err = %v, want ErrNoCredentials", err)
+	}
+	u, err := s.DeepSeekBalance(context.Background(), " "+base+"/chat/completions/ ", " sk-ds ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headers.Get("Authorization") != "Bearer sk-ds" {
+		t.Fatalf("authorization %q", headers.Get("Authorization"))
+	}
+	if len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "CNY", Amount: "42.50"}) {
+		t.Fatalf("balances = %+v", u.Balances)
+	}
+	// Default base URL is https://api.deepseek.com when empty.
+	var gotURL string
+	s.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		gotURL = r.URL.String()
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"balance_infos":[{"currency":"USD","total_balance":"5"}]}`)), Header: http.Header{}}, nil
+	})}
+	u, err = s.DeepSeekBalance(context.Background(), "", "sk-ds")
+	if err != nil || gotURL != "https://api.deepseek.com/user/balance" || len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "5.00"}) {
+		t.Fatalf("default deepseek = %+v, url=%q, err=%v", u.Balances, gotURL, err)
 	}
 }

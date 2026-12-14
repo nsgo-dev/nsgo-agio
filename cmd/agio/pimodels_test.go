@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 
-	"github.com/oneo-me/nsgo-agio/agent"
 	"github.com/oneo-me/nsgo-agio/quota"
 )
 
@@ -94,40 +95,60 @@ func TestWritePiDir(t *testing.T) {
 	}
 }
 
-func TestQuotaReaderAndDeepSeekKey(t *testing.T) {
-	providers := []modelProvider{
-		{ID: "a1", Agent: agent.Claude},
-		{ID: "s1", Kind: deepseekKind, APIKey: " sk-ds "},
+func TestQuotaReaderAndChangedServiceQuotas(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-svc" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/dashboard/billing/subscription":
+			fmt.Fprint(w, `{"hard_limit_usd":40}`)
+		case "/v1/dashboard/billing/usage":
+			fmt.Fprint(w, `{"total_usage":1000}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	s := settings{
+		Providers: []modelProvider{
+			{ID: "s1", Kind: deepseekKind, APIKey: ""},
+			{ID: "s2", BaseURL: srv.URL + "/v1", APIKey: " sk-svc "},
+		},
 	}
-	var gotEnv []string
-	read := quotaReader(func() []modelProvider { return providers }, func(_ context.Context, env []string, p quota.Provider) (quota.Usage, error) {
-		gotEnv = env
+	read := quotaReader(t.TempDir(), func() settings { return s }, func(_ context.Context, _ []string, p quota.Provider) (quota.Usage, error) {
 		return quota.Usage{Plan: string(p)}, nil
 	})
-	if _, err := read(context.Background(), nil, quota.Codex); !errors.Is(err, quota.ErrNoCredentials) {
-		t.Fatalf("unadded Codex err = %v, want ErrNoCredentials", err)
-	}
+	// CLI accounts delegate directly to the CLI reader.
 	if u, err := read(context.Background(), nil, quota.Claude); err != nil || u.Plan != string(quota.Claude) {
-		t.Fatalf("added Claude = %+v, %v", u, err)
+		t.Fatalf("Claude = %+v, %v", u, err)
 	}
-	if u, err := read(context.Background(), nil, quota.DeepSeek); err != nil || u.Plan != string(quota.DeepSeek) {
-		t.Fatalf("DeepSeek = %+v, %v", u, err)
+	// DeepSeek service with empty key returns ErrNoCredentials even when env has DEEPSEEK_API_KEY.
+	if _, err := read(context.Background(), []string{"DEEPSEEK_API_KEY=env-key"}, serviceQuotaProvider("s1")); !errors.Is(err, quota.ErrNoCredentials) {
+		t.Fatalf("DeepSeek empty key err = %v, want ErrNoCredentials", err)
 	}
-	if !slices.Contains(gotEnv, "DEEPSEEK_API_KEY=sk-ds") {
-		t.Fatalf("DeepSeek env = %v, want DEEPSEEK_API_KEY=sk-ds", gotEnv)
+	// OpenAI-compatible service queries its billing endpoint directly.
+	u, err := read(context.Background(), nil, serviceQuotaProvider("s2"))
+	if err != nil || len(u.Balances) != 1 || u.Balances[0] != (quota.Balance{Currency: "USD", Amount: "30.00"}) {
+		t.Fatalf("service billing = %+v, %v", u, err)
 	}
-	if u, err := read(context.Background(), nil, quota.EveryAPI); err != nil || u.Plan != string(quota.EveryAPI) || slices.ContainsFunc(gotEnv, func(v string) bool { return strings.HasPrefix(v, "EVERYAPI_API_KEY=") }) {
-		t.Fatalf("EveryAPI without a service = %+v, %v, env %v", u, err, gotEnv)
+	// Missing service returns ErrNoCredentials.
+	if _, err := read(context.Background(), nil, serviceQuotaProvider("missing")); !errors.Is(err, quota.ErrNoCredentials) {
+		t.Fatalf("missing service err = %v, want ErrNoCredentials", err)
 	}
-	providers = append(providers, modelProvider{ID: "s2", Kind: everyAPIKind}, modelProvider{ID: "s3", Kind: everyAPIKind, APIKey: " sk-everyapi "})
-	if _, err := read(context.Background(), nil, quota.EveryAPI); err != nil || !slices.Contains(gotEnv, "EVERYAPI_API_KEY=sk-everyapi") {
-		t.Fatalf("EveryAPI env = %v, %v, want EVERYAPI_API_KEY=sk-everyapi", gotEnv, err)
-	}
-	changed := changedQuotas(
-		[]modelProvider{{ID: "s1", Kind: deepseekKind, APIKey: "old"}, {ID: "s2", Kind: everyAPIKind}},
-		[]modelProvider{{ID: "s1", Kind: deepseekKind, APIKey: "new"}, {ID: "s2", Kind: everyAPIKind, APIKey: "sk-everyapi"}, {ID: "a1", Agent: agent.Codex}},
+	changed := changedServiceQuotas(
+		settings{
+			Providers: []modelProvider{{ID: "s1", Kind: deepseekKind, APIKey: "old"}, {ID: "s2", BaseURL: "https://a.example", APIKey: "k"}},
+			Quotas:    quotaSettings{Services: []string{"s1"}},
+		},
+		settings{
+			Providers: []modelProvider{{ID: "s1", Kind: deepseekKind, APIKey: "new"}, {ID: "s2", BaseURL: "https://b.example", APIKey: "k"}},
+			Quotas:    quotaSettings{Services: []string{"s1"}},
+		},
 	)
-	if !slices.Contains(changed, quota.DeepSeek) || !slices.Contains(changed, quota.Codex) || !slices.Contains(changed, quota.EveryAPI) {
-		t.Fatalf("changedQuotas = %v", changed)
+	if !slices.Equal(changed, []quota.Provider{serviceQuotaProvider("s1")}) {
+		t.Fatalf("changedServiceQuotas = %v, want [service:s1]", changed)
 	}
 }

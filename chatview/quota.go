@@ -44,24 +44,51 @@ func quotaRows(msgs locales.Messages, q *agio.Quota, now time.Time) []chat.Quota
 	return rows
 }
 
+// QuotaInfo describes how an account appears in quota rings and panels.
+// Empty fields fall back to the provider's defaults.
+type QuotaInfo struct {
+	Name      string
+	Icon      func() *core.SVG
+	UsagePage string
+}
+
+func resolveQuotaInfo(info func(quota.Provider) QuotaInfo, p quota.Provider) (name string, icon func() *core.SVG, page string) {
+	name, icon, page = p.Name(), quotaIcon(p), p.UsagePage()
+	if info != nil {
+		q := info(p)
+		if q.Name != "" {
+			name = q.Name
+		}
+		if q.Icon != nil {
+			icon = q.Icon
+		}
+		if q.UsagePage != "" {
+			page = q.UsagePage
+		}
+	}
+	return name, icon, page
+}
+
 // quotaPanel is an account's limits with the time to its next read, a
 // refresh and a link to its usage page. It rebuilds when the note or
 // plan changes so a cleared error disappears without closing its popover.
-func quotaPanel(m *Model, msgs locales.Messages, p quota.Provider) core.Node {
+func quotaPanel(m *Model, msgs locales.Messages, p quota.Provider, info func(quota.Provider) QuotaInfo) core.Node {
 	find := func() *agio.Quota { return providerQuota(m.State(), p) }
 	key := func() string {
 		q := find()
+		name, _, page := resolveQuotaInfo(info, p)
 		plan := ""
 		if q.Usage != nil {
 			plan = q.Usage.Plan
 		}
-		return plan + "\x00" + quotaNote(msgs, q)
+		return name + "\x00" + page + "\x00" + plan + "\x00" + quotaNote(msgs, q)
 	}
 	return region(m, key, func(*core.Scope) core.Node {
 		q := find()
-		o := chat.Quota{ID: string(p), Title: p.Name(), Leading: leading(quotaIcon(p)), Note: quotaNote(msgs, q),
-			RefreshLabel: msgs.QuotaRefresh(p.Name()),
-			Loading:      live(m, func() bool { q := find(); return q.Usage == nil && q.Err == "" }),
+		name, icon, page := resolveQuotaInfo(info, p)
+		o := chat.Quota{ID: string(p), Title: name, Leading: leading(icon), Note: quotaNote(msgs, q),
+			RefreshLabel: msgs.QuotaRefresh(name),
+			Loading:      live(m, func() bool { q := find(); return q.Usage == nil && q.Err == "" && !q.NoCredentials && !q.Expired }),
 			Refreshing:   live(m, func() bool { return find().Checking }),
 			Rows:         live(m, func() []chat.QuotaRow { return quotaRows(msgs, find(), m.now()) }),
 			Countdown:    live(m, func() string { return quotaCountdown(msgs, find(), m.now()) }),
@@ -69,8 +96,8 @@ func quotaPanel(m *Model, msgs locales.Messages, p quota.Provider) core.Node {
 		if q.Usage != nil && q.Usage.Plan != "" {
 			o.Title += " · " + q.Usage.Plan
 		}
-		if page := p.UsagePage(); page != "" {
-			o.OpenLabel = msgs.QuotaOpenPage(p.Name())
+		if page != "" {
+			o.OpenLabel = msgs.QuotaOpenPage(name)
 			o.OnOpen = func() { m.cx.OpenURL(page, nil) }
 		}
 		return o
@@ -90,7 +117,7 @@ func providerQuota(s agio.State, p quota.Provider) *agio.Quota {
 // quotaFailed reports whether an account has no limits to show because
 // reading them failed.
 func quotaFailed(q *agio.Quota) int {
-	if q.Usage == nil && q.Err != "" {
+	if q.Usage == nil && (q.Err != "" || q.NoCredentials || q.Expired) {
 		return 1
 	}
 	return 0
@@ -102,7 +129,7 @@ func quotaStatus(msgs locales.Messages, q *agio.Quota) string {
 	switch {
 	case q.Expired:
 		return msgs.QuotaExpiredShort()
-	case q.Err != "":
+	case q.NoCredentials, q.Err != "":
 		return msgs.QuotaUnavailable()
 	}
 	return msgs.QuotaRefreshing()
@@ -112,6 +139,8 @@ func quotaStatus(msgs locales.Messages, q *agio.Quota) string {
 // the provider rate-limits reads, so that says nothing.
 func quotaNote(msgs locales.Messages, q *agio.Quota) string {
 	switch {
+	case q.NoCredentials:
+		return msgs.QuotaSignin()
 	case q.Err == "", q.Usage != nil && q.Status == http.StatusTooManyRequests:
 		return ""
 	case q.Expired:
@@ -260,26 +289,38 @@ func quotaResetsLater(a, b quota.Window) bool {
 	return a.ResetsAt.After(b.ResetsAt)
 }
 
-// Quotas list each account signed in on two lines: its mark, name and
+// Quotas list each enabled account on two lines: its mark, name and
 // what is left of its limit, then a bar of it, opening all of its limits.
 // A balance has no bar, nor an account whose limits could not be read,
-// which says why instead. An app with a window of its own places them
-// itself; App shows QuotaRings in its sidebar's footer instead.
-type Quotas struct{ Model *Model }
+// which says why instead. Enabled, when set, filters the accounts shown.
+// An app with a window of its own places them itself; App shows QuotaRings
+// in its sidebar's footer instead.
+type Quotas struct {
+	Model   *Model
+	Enabled func(quota.Provider) bool
+	Info    func(quota.Provider) QuotaInfo
+}
 
 // Render implements core.Node.
-func (q Quotas) Render(cx *core.Scope) core.Node { return quotas(cx, q.Model) }
+func (q Quotas) Render(cx *core.Scope) core.Node { return quotas(cx, q.Model, q.Enabled, q.Info) }
 
-func quotas(cx *core.Scope, m *Model) core.Node {
+func quotas(cx *core.Scope, m *Model, enabled func(quota.Provider) bool, info func(quota.Provider) QuotaInfo) core.Node {
+	visible := func(item *agio.Quota) bool {
+		return enabled == nil || enabled(item.Provider)
+	}
 	// The panels' titles and notes are fixed, so they rebuild the lines.
 	key := func() string {
 		msgs := locales.For(cx)
 		var b strings.Builder
 		fmt.Fprint(&b, i18n.Language(cx))
 		for _, q := range m.State().Quotas {
+			if !visible(&q) {
+				continue
+			}
+			name, _, _ := resolveQuotaInfo(info, q.Provider)
 			r, ok := quotaSummary(msgs, &q, time.Time{})
 			fmt.Fprint(&b, "\x01", quotaFailed(&q))
-			fmt.Fprint(&b, "\x00", q.Provider, "\x01", quotaNote(msgs, &q), "\x01", ok && r.Fraction >= 0)
+			fmt.Fprint(&b, "\x00", q.Provider, "\x01", name, "\x01", quotaNote(msgs, &q), "\x01", ok && r.Fraction >= 0)
 			if q.Usage != nil {
 				fmt.Fprint(&b, "\x01", q.Usage.Plan)
 			}
@@ -291,12 +332,17 @@ func quotas(cx *core.Scope, m *Model) core.Node {
 		var lines []core.Node
 		// Accounts whose limits cannot be read, such as an expired
 		// sign-in, go last.
-		quotas := slices.Clone(m.State().Quotas)
-		slices.SortStableFunc(quotas, func(a, b agio.Quota) int {
+		var items []agio.Quota
+		for _, q := range m.State().Quotas {
+			if visible(&q) {
+				items = append(items, q)
+			}
+		}
+		slices.SortStableFunc(items, func(a, b agio.Quota) int {
 			return cmp.Compare(quotaFailed(&a), quotaFailed(&b))
 		})
-		for _, q := range quotas {
-			lines = append(lines, quotaLine(cx, m, msgs, q.Provider))
+		for _, q := range items {
+			lines = append(lines, quotaLine(cx, m, msgs, q.Provider, info))
 		}
 		if len(lines) == 0 {
 			return core.Group(nil)
@@ -307,8 +353,9 @@ func quotas(cx *core.Scope, m *Model) core.Node {
 
 // quotaLine is an account's line in the sidebar. Its bar warns from 20%
 // left and alerts from 5%, as the limits' panel does.
-func quotaLine(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider) core.Node {
+func quotaLine(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider, info func(quota.Provider) QuotaInfo) core.Node {
 	colors := ui.ColorsOf(cx)
+	name, icon, _ := resolveQuotaInfo(info, p)
 	summary := live(m, func() chat.QuotaRow { r, _ := quotaSummary(msgs, providerQuota(m.State(), p), m.now()); return r })
 	value := ui.Textf(live(m, func() string {
 		q := providerQuota(m.State(), p)
@@ -318,7 +365,7 @@ func quotaLine(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider
 		return quotaStatus(msgs, q)
 	}), 12, ui.Regular, colors.Muted)
 	value.Style.FlexShrink = core.NoShrink
-	children := []core.Node{row(6, mark(cx, quotaIcon(p), 13), fillLine(p.Name(), 12.5, colors.Text), value)}
+	children := []core.Node{row(6, mark(cx, icon, 13), fillLine(name, 12.5, colors.Text), value)}
 	if r, ok := quotaSummary(msgs, providerQuota(m.State(), p), time.Time{}); ok && r.Fraction >= 0 {
 		children = append(children, core.View{Style: core.Style{Height: core.Pt(4), CornerRadius: 2, Overflow: core.Hidden}, StyleFunc: ui.Filled(colors.Track),
 			Children: []core.Node{core.View{Style: core.Style{Height: core.Pct(100), CornerRadius: 2}, StyleFunc: func() core.Style {
@@ -335,7 +382,7 @@ func quotaLine(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider
 	}
 	open := core.NewSignal(cx, false)
 	return base.Popover{Open: open.Get, OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) }, Placement: core.PlaceTop, Align: core.AlignStart, Offset: 4, Margin: 8,
-		Label: msgs.QuotaDetails(p.Name()), TestID: "quota-" + string(p),
+		Label: msgs.QuotaDetails(name), TestID: "quota-" + string(p),
 		Style: core.Style{Padding: core.Symmetric(6, 8), CornerRadius: 6, Gap: 6, MinWidth: core.Pt(0)},
 		StyleFunc: func() core.Style {
 			s := core.Style{Hover: &core.Style{Background: ui.Alpha(colors.Text(), .05)}, Focus: ui.FocusRing(cx, -2)}
@@ -349,18 +396,12 @@ func quotaLine(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider
 		PopupStyleFunc: func() core.Style {
 			return ui.FinOf(cx).Menu().Over(core.Style{CornerRadius: ui.RadiusCard, BorderWidth: 1, Color: colors.Text()})
 		},
-		Children: []core.Node{quotaPanel(m, msgs, p)}}
+		Children: []core.Node{quotaPanel(m, msgs, p, info)}}
 }
 
 // fullBalance is the balance a ring draws full: balances are amounts, not
 // shares, so a ring shows them against it, a full one above it.
 const fullBalance = 500
-
-// signedOut reports whether an account shows no ring: its limits could not
-// be read for want of a sign-in.
-func signedOut(q *agio.Quota) bool {
-	return q.Usage == nil && (q.Expired || q.Status == http.StatusUnauthorized || q.Status == http.StatusForbidden)
-}
 
 // ringFraction is the share of an account's ring drawn: what is left of
 // its tightest window, or its balance against fullBalance; -1 while
@@ -382,22 +423,22 @@ func ringFraction(msgs locales.Messages, q *agio.Quota, now time.Time) (fraction
 	return -1, 0
 }
 
-// QuotaRings end the sidebar's footer with a ring for each signed-in
-// account: what is left of its limit around its mark, opening all of its
-// limits. Enabled, when set, filters the accounts shown.
+// QuotaRings end the sidebar's footer with a ring for each enabled account:
+// what is left of its limit around its mark, opening all of its limits.
+// Enabled, when set, filters the accounts shown.
 type QuotaRings struct {
 	Model   *Model
 	Enabled func(quota.Provider) bool
+	Info    func(quota.Provider) QuotaInfo
 }
 
 // Render implements core.Node.
-func (q QuotaRings) Render(cx *core.Scope) core.Node { return quotaRings(cx, q.Model, q.Enabled) }
+func (q QuotaRings) Render(cx *core.Scope) core.Node {
+	return quotaRings(cx, q.Model, q.Enabled, q.Info)
+}
 
-func quotaRings(cx *core.Scope, m *Model, enabled func(quota.Provider) bool) core.Node {
+func quotaRings(cx *core.Scope, m *Model, enabled func(quota.Provider) bool, info func(quota.Provider) QuotaInfo) core.Node {
 	visible := func(item *agio.Quota) bool {
-		if signedOut(item) {
-			return false
-		}
 		return enabled == nil || enabled(item.Provider)
 	}
 	// The rings follow which accounts show; each draws its own share.
@@ -406,7 +447,8 @@ func quotaRings(cx *core.Scope, m *Model, enabled func(quota.Provider) bool) cor
 		fmt.Fprint(&b, i18n.Language(cx))
 		for _, item := range m.State().Quotas {
 			if visible(&item) {
-				fmt.Fprint(&b, "\x00", item.Provider)
+				name, _, _ := resolveQuotaInfo(info, item.Provider)
+				fmt.Fprint(&b, "\x00", item.Provider, "\x01", name)
 			}
 		}
 		return b.String()
@@ -416,7 +458,7 @@ func quotaRings(cx *core.Scope, m *Model, enabled func(quota.Provider) bool) cor
 		var rings []core.Node
 		for _, item := range m.State().Quotas {
 			if visible(&item) {
-				rings = append(rings, quotaRing(cx, m, msgs, item.Provider))
+				rings = append(rings, quotaRing(cx, m, msgs, item.Provider, info))
 			}
 		}
 		if len(rings) == 0 {
@@ -428,8 +470,9 @@ func quotaRings(cx *core.Scope, m *Model, enabled func(quota.Provider) bool) cor
 
 // quotaRing is an account's ring, warning from 20% left and alerting from
 // 5%, and marked across at its pace, as its limits' panel does.
-func quotaRing(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider) core.Node {
+func quotaRing(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider, info func(quota.Provider) QuotaInfo) core.Node {
 	colors := ui.ColorsOf(cx)
+	name, icon, _ := resolveQuotaInfo(info, p)
 	type share struct{ fraction, pace float64 }
 	ringShare := live(m, func() share {
 		f, pace := ringFraction(msgs, providerQuota(m.State(), p), m.now())
@@ -462,7 +505,7 @@ func quotaRing(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider
 		}}
 	open := core.NewSignal(cx, false)
 	return base.Popover{Open: open.Get, OnOpenChange: func(v bool, _ base.Reason) { open.Set(v) }, Placement: core.PlaceTop, Align: core.AlignEnd, Offset: 4, Margin: 8,
-		Label: msgs.QuotaDetails(p.Name()), TestID: "quota-" + string(p),
+		Label: msgs.QuotaDetails(name), TestID: "quota-" + string(p),
 		Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), CornerRadius: 8, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
 		StyleFunc: func() core.Style {
 			s := core.Style{Hover: &core.Style{Background: ui.Alpha(colors.Text(), .05)}, Focus: ui.FocusRing(cx, -2)}
@@ -471,10 +514,10 @@ func quotaRing(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider
 			}
 			return s
 		},
-		Trigger:    core.View{Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, Children: []core.Node{ring, mark(cx, quotaIcon(p), 10)}},
+		Trigger:    core.View{Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, Children: []core.Node{ring, mark(cx, icon, 10)}},
 		PopupStyle: core.Style{Width: core.Pt(320), MaxWidth: core.Pct(100), Padding: core.All(14), Gap: 14},
 		PopupStyleFunc: func() core.Style {
 			return ui.FinOf(cx).Menu().Over(core.Style{CornerRadius: ui.RadiusCard, BorderWidth: 1, Color: colors.Text()})
 		},
-		Children: []core.Node{quotaPanel(m, msgs, p)}}
+		Children: []core.Node{quotaPanel(m, msgs, p, info)}}
 }

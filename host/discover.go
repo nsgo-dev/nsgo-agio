@@ -119,6 +119,9 @@ func (h *Host) discover(tools []agent.Tool) {
 				h.post(func() {
 					if h.env == nil {
 						h.env = env
+						for _, p := range h.enabledQuotas {
+							h.readQuota(p, false)
+						}
 					}
 				})
 			}()
@@ -128,7 +131,12 @@ func (h *Host) discover(tools []agent.Tool) {
 	h.discovering += len(tools)
 	go func() {
 		env := h.loginEnv()
-		h.post(func() { h.env = env })
+		h.post(func() {
+			h.env = env
+			for _, p := range h.enabledQuotas {
+				h.readQuota(p, false)
+			}
+		})
 		for _, tool := range tools {
 			go func() {
 				info := h.discoverTool(tool, env)

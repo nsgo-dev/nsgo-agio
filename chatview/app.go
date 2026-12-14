@@ -62,9 +62,12 @@ type App struct {
 	// Backdrop is drawn over the chrome, behind the sidebar and the
 	// content, such as a texture.
 	Backdrop []core.Node
-	// QuotaEnabled, when set, says which signed-in accounts show in the
+	// QuotaEnabled, when set, says which enabled accounts show in the
 	// sidebar's footer; nil shows all of them.
 	QuotaEnabled func(quota.Provider) bool
+	// QuotaInfo, when set, supplies display metadata for custom quota
+	// accounts.
+	QuotaInfo func(quota.Provider) QuotaInfo
 	// AltShortcuts, when it reports true, moves the shortcuts outside macOS
 	// from Ctrl to Alt.
 	AltShortcuts func() bool
@@ -309,14 +312,14 @@ const (
 )
 
 // toolbar ends the sidebar with Settings, whose tooltip names its shortcut,
-// then a ring for each signed-in account.
+// then a ring for each enabled account.
 func (a App) toolbar(cx *core.Scope, msgs locales.Messages, openSettings func()) []core.Node {
 	gear := ui.Tooltip{Text: msgs.Settings() + " (" + a.shortcutHint(",") + ")",
 		Trigger: ui.IconButton{Icon: lucide.Settings, Label: msgs.Settings(), TestID: "open-settings", Size: toolSize, IconSize: toolGlyph, OnPress: openSettings}}
 	if a.Model == nil {
 		return []core.Node{gear}
 	}
-	return []core.Node{gear, ui.Spacer{}, quotaRings(cx, a.Model, a.QuotaEnabled)}
+	return []core.Node{gear, ui.Spacer{}, quotaRings(cx, a.Model, a.QuotaEnabled, a.QuotaInfo)}
 }
 
 // bindShortcuts binds the shortcuts the macOS menu bar has: with Command
@@ -371,16 +374,17 @@ func (a App) shortcutHint(key string) string {
 
 // Footer is the end of App's sidebar, for an app with a window of its own:
 // Settings, whose tooltip names its shortcut, then, with Model, a ring for
-// each signed-in account.
+// each enabled account.
 type Footer struct {
 	OpenSettings func()
 	Model        *Model
 	QuotaEnabled func(quota.Provider) bool
+	QuotaInfo    func(quota.Provider) QuotaInfo
 }
 
 // Render implements core.Node.
 func (f Footer) Render(cx *core.Scope) core.Node {
-	return core.Group(App{Model: f.Model, QuotaEnabled: f.QuotaEnabled}.toolbar(cx, locales.For(cx), f.OpenSettings))
+	return core.Group(App{Model: f.Model, QuotaEnabled: f.QuotaEnabled, QuotaInfo: f.QuotaInfo}.toolbar(cx, locales.For(cx), f.OpenSettings))
 }
 
 // AppMenu is App's macOS menu bar for an app with a window of its own: the
