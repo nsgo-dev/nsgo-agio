@@ -94,7 +94,7 @@ Pushing a tag `v<version>` matching `version` in `cmd/agio/nsgo.yaml`, such as `
 
 ## Documentation
 
-[ARCHITECTURE.md](ARCHITECTURE.md) maps the packages and the boundaries between them.
+The [docs](https://nsgo.dev/agio/docs/) guide using Agio and building with the library. [ARCHITECTURE.md](ARCHITECTURE.md) maps the packages and the boundaries between them.
 
 ## Development
 
