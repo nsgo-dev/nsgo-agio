@@ -17,9 +17,8 @@ import (
 	"github.com/oneo-me/nsgo-agio/agent"
 )
 
-// Agio counts its use in its site's Umami, as a page of the site under
-// /nsgo-agio/app/ tagged "app", as the site's own pages are "website": a
-// pageview when it opens, the event "message" with the agent for each
+// Agio counts its use in its Umami site, as a page under /nsgo-agio/app/
+// tagged "app": a pageview when it opens, the event "message" with the agent for each
 // message sent, and heartbeats while it is used. An install carries a
 // random ID kept in the settings, so that one install is one visitor.
 // Nothing about prompts, folders or models is sent. Builds of nsgo dev

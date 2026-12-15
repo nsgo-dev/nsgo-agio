@@ -1,9 +1,9 @@
 //go:build agiodemo
 
 // A demo build, go build -tags agiodemo ./cmd/agio, is Agio showing
-// scripted tasks instead of running agents, for the website's screenshots
-// and for reviewing the app without an agent CLI. It reports no use. The
-// website's screenshot script runs it with a HOME of its own, whose
+// scripted tasks instead of running agents, for the READMEs' screenshots
+// and for reviewing the app without an agent CLI. It reports no use.
+// .github/screenshots/screenshots.mjs runs it with a HOME of its own, whose
 // settings choose the language, appearance and color schemes.
 
 package main

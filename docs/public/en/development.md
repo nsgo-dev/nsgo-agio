@@ -28,7 +28,7 @@ go tool nsgo build cmd/agio
 
 It builds Agio for macOS, Windows and Linux, on arm64 and x64. A build updates itself from the latest GitHub release only when built with `NSGO_UPDATES_KEY`, the secret key of `updates.key` in `cmd/agio/nsgo.yaml`.
 
-`go build -tags agiodemo ./cmd/agio` builds a demo that shows scripted tasks instead of running agents, for screenshots.
+`go build -tags agiodemo ./cmd/agio` builds a demo that shows scripted tasks instead of running agents, for the READMEs' screenshots; `bun .github/screenshots/screenshots.mjs` retakes them on macOS.
 
 ## Release
 
