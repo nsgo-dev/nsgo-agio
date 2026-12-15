@@ -32,6 +32,6 @@ Release notes are on [GitHub Releases](https://github.com/nsgo-dev/nsgo-agio/rel
 
 ## Privacy
 
-Agio sends anonymous usage statistics to Umami: when it is open and used, and which agents messages go to, never prompts, folders or personal data. Turn them off under **Settings → Statistics**. Builds run with `nsgo dev` send nothing.
+Agio sends anonymous usage statistics to Umami: when it is open and used, and which agents messages go to, never prompts, folders or personal data. Turn them off under **Settings → Privacy**. Builds run with `nsgo dev` send nothing.
 
 Agio keeps its settings and tasks in an `Agio` folder in the user's configuration directory.

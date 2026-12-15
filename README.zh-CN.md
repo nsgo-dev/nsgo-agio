@@ -94,7 +94,7 @@ Agio 在单进程中运行智能体；示例以服务端和客户端运行：
 
 ## 文档
 
-[使用文档](https://nsgo.dev/agio/docs/)介绍如何使用 Agio 以及用库构建应用。[ARCHITECTURE.md](ARCHITECTURE.md) 说明各个包及它们之间的边界。
+[使用文档](https://nsgo.dev/zh/agio/docs/)介绍如何使用 Agio 以及用库构建应用。[ARCHITECTURE.md](ARCHITECTURE.md) 说明各个包及它们之间的边界。
 
 ## 开发
 
