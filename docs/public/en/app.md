@@ -35,7 +35,7 @@ Open them from the sidebar or with <kbd>⌘,</kbd> (<kbd>Ctrl</kbd>+<kbd>,</kbd>
 | Power | Keep the computer, or also the display, awake while agents work |
 | Tools | Terminal, development tool and Git client |
 | Providers | Agents and model services |
-| Statistics, Updates | Usage statistics and update checks |
+| Privacy, Updates | Usage statistics and update checks |
 
 ## Providers
 
