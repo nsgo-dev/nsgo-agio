@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://oneo-me.github.io/nsgo-agio/"><img alt="Website" src="https://img.shields.io/badge/Website-oneo--me.github.io-0969da?logo=astro&logoColor=white"></a>
+  <a href="https://nsgo.dev/agio/"><img alt="Website" src="https://img.shields.io/badge/Website-nsgo.dev%2Fagio-0969da"></a>
   <a href="https://github.com/oneo-me/nsgo-agio/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/oneo-me/nsgo-agio"></a>
   <a href="https://pkg.go.dev/github.com/oneo-me/nsgo-agio"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/oneo-me/nsgo-agio.svg"></a>
 </p>
@@ -29,8 +29,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="website/src/assets/screens/en/app-dark.png">
-    <img alt="Agio's window: a task with two turns beside the sidebar's tasks" src="website/src/assets/screens/en/app-light.png" width="860">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/screenshots/en/app-dark.png">
+    <img alt="Agio's window: a task with two turns beside the sidebar's tasks" src=".github/screenshots/en/app-light.png" width="860">
   </picture>
 </p>
 
@@ -88,7 +88,7 @@ Agio runs its agents in one process; the examples run as a server and its client
 | Server | `go run ./examples/server -token secret` |
 | Client | `AGIO_TOKEN=secret go tool nsgo dev examples/client` |
 
-`go tool nsgo build cmd/agio` builds Agio for macOS, Windows and Linux, on arm64 and x64. Releases update themselves from the latest GitHub release when built with `NSGO_UPDATES_KEY`, the secret key of `updates.key` in `cmd/agio/nsgo.yaml`. `go build -tags agiodemo ./cmd/agio` builds a demo that shows scripted tasks instead of running agents, which the website's screenshots use.
+`go tool nsgo build cmd/agio` builds Agio for macOS, Windows and Linux, on arm64 and x64. Releases update themselves from the latest GitHub release when built with `NSGO_UPDATES_KEY`, the secret key of `updates.key` in `cmd/agio/nsgo.yaml`. `go build -tags agiodemo ./cmd/agio` builds a demo that shows scripted tasks instead of running agents, which the screenshots above use: `bun .github/screenshots/screenshots.mjs` retakes them on macOS.
 
 Pushing a tag `v<version>` matching `version` in `cmd/agio/nsgo.yaml`, such as `v0.1.0`, publishes that version: the Go module, and a GitHub release of Agio built with the `NSGO_UPDATES_KEY` repository secret. Its notes are the version's `CHANGELOG.md` section, folded from the fragments in [changelog.d/](changelog.d/README.md).
 
@@ -98,7 +98,7 @@ The [docs](https://nsgo.dev/agio/docs/) guide using Agio and building with the l
 
 ## Development
 
-Run `go tool nsgo check` and `go tool nsgo test` from the repository root. See [AGENTS.md](AGENTS.md) for how changes are made. The website is in [website/](website/README.md).
+Run `go tool nsgo check` and `go tool nsgo test` from the repository root. See [AGENTS.md](AGENTS.md) for how changes are made.
 
 Release notes are on [GitHub Releases](https://github.com/oneo-me/nsgo-agio/releases), and bugs and plans in [GitHub Issues](https://github.com/oneo-me/nsgo-agio/issues).
 

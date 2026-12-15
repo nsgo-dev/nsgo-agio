@@ -28,7 +28,7 @@ go tool nsgo build cmd/agio
 
 它为 macOS、Windows 和 Linux 构建 Agio，支持 arm64 和 x64。只有用 `NSGO_UPDATES_KEY`（`cmd/agio/nsgo.yaml` 中 `updates.key` 对应的私钥）构建时，构建出的应用才会从 GitHub 最新版本自动更新。
 
-`go build -tags agiodemo ./cmd/agio` 构建一个演示版，展示脚本化的任务而不运行智能体，用于截图。
+`go build -tags agiodemo ./cmd/agio` 构建一个演示版，展示脚本化的任务而不运行智能体，用于 README 的截图；在 macOS 上运行 `bun .github/screenshots/screenshots.mjs` 即可重新截取。
 
 ## 发布
 

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://oneo-me.github.io/nsgo-agio/zh/"><img alt="官网" src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-oneo--me.github.io-0969da?logo=astro&logoColor=white"></a>
+  <a href="https://nsgo.dev/zh/agio/"><img alt="官网" src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-nsgo.dev%2Fagio-0969da"></a>
   <a href="https://github.com/oneo-me/nsgo-agio/releases/latest"><img alt="版本" src="https://img.shields.io/github/v/release/oneo-me/nsgo-agio"></a>
   <a href="https://pkg.go.dev/github.com/oneo-me/nsgo-agio"><img alt="Go 参考文档" src="https://pkg.go.dev/badge/github.com/oneo-me/nsgo-agio.svg"></a>
 </p>
@@ -29,8 +29,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="website/src/assets/screens/zh/app-dark.png">
-    <img alt="Agio 的窗口：一个有两个轮次的任务，旁边是侧边栏的任务" src="website/src/assets/screens/zh/app-light.png" width="860">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/screenshots/zh/app-dark.png">
+    <img alt="Agio 的窗口：一个有两个轮次的任务，旁边是侧边栏的任务" src=".github/screenshots/zh/app-light.png" width="860">
   </picture>
 </p>
 
@@ -88,7 +88,7 @@ Agio 在单进程中运行智能体；示例以服务端和客户端运行：
 | 服务端 | `go run ./examples/server -token secret` |
 | 客户端 | `AGIO_TOKEN=secret go tool nsgo dev examples/client` |
 
-`go tool nsgo build cmd/agio` 为 macOS、Windows 和 Linux 构建 arm64 与 x64 的 Agio。构建时设置 `NSGO_UPDATES_KEY`（`cmd/agio/nsgo.yaml` 中 `updates.key` 对应的私钥），发布的版本就会从最新的 GitHub Release 自动更新。`go build -tags agiodemo ./cmd/agio` 构建一个展示脚本化任务、不运行智能体的演示版，官网截图用的就是它。
+`go tool nsgo build cmd/agio` 为 macOS、Windows 和 Linux 构建 arm64 与 x64 的 Agio。构建时设置 `NSGO_UPDATES_KEY`（`cmd/agio/nsgo.yaml` 中 `updates.key` 对应的私钥），发布的版本就会从最新的 GitHub Release 自动更新。`go build -tags agiodemo ./cmd/agio` 构建一个展示脚本化任务、不运行智能体的演示版，上方的截图用的就是它：在 macOS 上运行 `bun .github/screenshots/screenshots.mjs` 即可重新截取。
 
 推送与 `cmd/agio/nsgo.yaml` 中 `version` 一致的 `v<版本>` 标签（如 `v0.1.0`）即发布该版本：Go 模块，以及使用仓库密钥 `NSGO_UPDATES_KEY` 构建的 Agio GitHub Release。发布说明取自 `CHANGELOG.md` 中该版本的一节，由 [changelog.d/](changelog.d/README.md) 中的片段汇总而成。
 
@@ -98,7 +98,7 @@ Agio 在单进程中运行智能体；示例以服务端和客户端运行：
 
 ## 开发
 
-在仓库根目录运行 `go tool nsgo check` 和 `go tool nsgo test`。修改方式见 [AGENTS.md](AGENTS.md)。官网位于 [website/](website/README.md)。
+在仓库根目录运行 `go tool nsgo check` 和 `go tool nsgo test`。修改方式见 [AGENTS.md](AGENTS.md)。
 
 发布说明见 [GitHub Releases](https://github.com/oneo-me/nsgo-agio/releases)，问题与计划见 [GitHub Issues](https://github.com/oneo-me/nsgo-agio/issues)。
 

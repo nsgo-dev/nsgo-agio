@@ -20,7 +20,7 @@ Agio is the agent core of NSGo apps: drivers that run coding agent CLIs and turn
 | `chatview` | NSGo views of any `Backend`, built from `ui/chat`: conversations shown as tasks, New task, agent settings, limits, update checks and the macOS menu bar, with their catalogs in `locales`; an app with a window of its own composes their parts, a conversation showing some of its turns or something in place of its composer |
 | `shellenv`, `internal/childproc` | The login shell's environment, and process groups started and stopped as a whole |
 | `internal/launchers` | The file manager, terminals, development tools and Git clients installed, which open a folder |
-| `cmd/agio` | Agio, the single-process app: its settings and their pages, the window, projects and tasks it resumes, naming new tasks, alerts, keeping awake, launchers and usage statistics; built with `agiodemo`, it shows scripted tasks for the website's screenshots |
+| `cmd/agio` | Agio, the single-process app: its settings and their pages, the window, projects and tasks it resumes, naming new tasks, alerts, keeping awake, launchers and usage statistics; built with `agiodemo`, it shows scripted tasks for the READMEs' screenshots |
 | `examples/` | A server and a client |
 
 ## Boundaries
