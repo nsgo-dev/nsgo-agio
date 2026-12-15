@@ -4,4 +4,4 @@
 
 ### Changed
 
-- Move the website to nsgo.dev/agio. (#43 by @oneo-me)
+- Move the website to nsgo.dev/agio. (#44 by @oneo-me)
