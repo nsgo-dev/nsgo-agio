@@ -48,6 +48,10 @@ func terminate(e *entry, grace time.Duration) {
 	}
 }
 
-// endExited does nothing: without groups, the tree of a root that has
-// exited cannot be found.
-func endExited(*entry) {}
+// finishWait marks e as reaping; without Unix process groups, the tree of a
+// root that has already exited cannot be found.
+func finishWait(e *entry, _ bool) {
+	mu.Lock()
+	e.reaping = true
+	mu.Unlock()
+}

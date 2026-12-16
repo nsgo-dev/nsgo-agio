@@ -354,3 +354,88 @@ func TestRecordKeepsRecordsItCannotLookUp(t *testing.T) {
 		t.Fatalf("record kept: %v", err)
 	}
 }
+
+func TestWaitLeaveGroupKeepsBackgroundChildAlive(t *testing.T) {
+	outFile := filepath.Join(t.TempDir(), "out.txt")
+	f, err := os.Create(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", "nohup sleep 60 >/dev/null 2>&1 & echo $!")
+	cmd.Stdout = f
+	cmd.Stderr = f
+	if err := Start(cmd); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- WaitLeaveGroup(cmd) }()
+	select {
+	case err := <-waited:
+		if err != nil {
+			f.Close()
+			t.Fatalf("WaitLeaveGroup: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		Terminate(cmd, 300*time.Millisecond)
+		f.Close()
+		t.Fatal("WaitLeaveGroup blocked waiting on background child")
+	}
+	f.Close()
+
+	raw, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf("parse pid from %q: %v", string(raw), err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	// Give the kernel a moment to confirm nothing killed the detached child.
+	time.Sleep(100 * time.Millisecond)
+	if !alive(pid) {
+		t.Fatalf("background child %d was killed by WaitLeaveGroup", pid)
+	}
+	// Terminate after WaitLeaveGroup must be a no-op.
+	Terminate(cmd, 100*time.Millisecond)
+	if !alive(pid) {
+		t.Fatalf("background child %d was killed by late Terminate", pid)
+	}
+}
+
+func TestWaitLeaveGroupTerminateStillStopsGroup(t *testing.T) {
+	// Leader exits on SIGTERM, while descendant traps SIGTERM: Terminate must
+	// still escalate to SIGKILL and stop the whole group.
+	cmd := exec.Command("/bin/sh", "-c", "(trap '' TERM; sleep 60 >/dev/null) & echo $!; wait")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Start(cmd); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	exited := make(chan error, 1)
+	go func() { exited <- WaitLeaveGroup(cmd) }()
+
+	Terminate(cmd, 250*time.Millisecond)
+	select {
+	case <-exited:
+	case <-time.After(3 * time.Second):
+		t.Fatal("WaitLeaveGroup did not finish after Terminate")
+	}
+	if !gone(pid) {
+		t.Fatalf("stubborn descendant %d survived Terminate", pid)
+	}
+}

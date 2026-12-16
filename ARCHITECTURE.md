@@ -8,7 +8,7 @@ Agio is the agent core of NSGo apps: drivers that run coding agent CLIs and turn
 | --- | --- |
 | `.` (`agio`) | `Backend`, the contract between what runs conversations and what shows them, and its state types |
 | `agent` | Tool-neutral driver, session, model catalog and event types, and child process plumbing shared by drivers |
-| `agent/builtin` | In-process minimalist driver talking to OpenAI-compatible Chat Completions endpoints: a single shell tool, model-editable `transcript.json`, per-turn status meters, automatic context compaction and MCP support |
+| `agent/builtin` | In-process minimalist driver talking to OpenAI Chat Completions, OpenAI Responses (HTTP/WebSocket) and Anthropic Messages endpoints: a single shell tool, model-editable `transcript.json` with frozen images, per-turn meters and progress reminders, automatic compaction, shell env policy, hooks, call tracing and eager/lazy MCP |
 | `agent/pi`, `agent/codex`, `agent/claude`, `agent/acp` | One driver per CLI; `acp` runs the CLIs speaking the Agent Client Protocol |
 | `agent/codebuddy`, `agent/acpcli` | How each ACP CLI is found and started: CodeBuddy Code, and in `acpcli` OpenCode, Grok Build, Antigravity, Kiro, Muse Code and fx, which reuse the sign-in their CLI keeps |
 | `quota` | Account limits read the way providers' CLIs read them, explicit API-key balance fetchers for DeepSeek, EveryAPI and OpenAI-compatible billing endpoints, which account a model uses, and the EveryAPI gateway and relay key its CLI signed in with |

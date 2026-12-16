@@ -5,6 +5,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
+)
+
+const (
+	defaultSummaryMaxChars = 120_000
+	minSummaryMaxChars     = 4_000
+	maxSummaryMaxChars     = 400_000
 )
 
 const (
@@ -49,6 +56,13 @@ func estimateItemsTokens(items []map[string]any) int64 {
 	return total
 }
 
+type compactionClassifier struct {
+	summaryText     func(item map[string]any) string
+	isUserStart     func(item map[string]any) bool
+	isAssistant     func(item map[string]any) bool
+	callsAndResults func(item map[string]any) (calls, results []string)
+}
+
 func isUserStart(item map[string]any) bool {
 	if item["role"] != "user" {
 		return false
@@ -75,16 +89,31 @@ func itemCallsAndResults(item map[string]any) (calls, results []string) {
 	return calls, results
 }
 
-// prepareCompaction chooses a safe cut point that preserves recent native
-// messages (about keepTokens) without splitting an assistant tool_calls turn
-// from its tool results.
+var chatCompactionClassifier = compactionClassifier{
+	summaryText: func(item map[string]any) string {
+		if item["role"] != "user" {
+			return ""
+		}
+		return contentText(item["content"])
+	},
+	isUserStart:     isUserStart,
+	isAssistant:     func(item map[string]any) bool { return item["role"] == "assistant" },
+	callsAndResults: itemCallsAndResults,
+}
+
+// prepareCompaction chooses a safe cut point for OpenAI Chat Completions
+// messages without splitting an assistant tool_calls turn from its tool results.
 func prepareCompaction(items []map[string]any, keepTokens int64) *compactionPlan {
+	return prepareCompactionWith(items, keepTokens, chatCompactionClassifier)
+}
+
+func prepareCompactionWith(items []map[string]any, keepTokens int64, c compactionClassifier) *compactionPlan {
 	if len(items) < 2 {
 		return nil
 	}
 	start := 0
 	previous := ""
-	firstText := contentText(items[0]["content"])
+	firstText := c.summaryText(items[0])
 	if strings.HasPrefix(firstText, compactionPrefix) && strings.HasSuffix(firstText, compactionSuffix) {
 		start = 1
 		previous = firstText[len(compactionPrefix) : len(firstText)-len(compactionSuffix)]
@@ -93,17 +122,17 @@ func prepareCompaction(items []map[string]any, keepTokens int64) *compactionPlan
 	pending := map[string]bool{}
 	var valid []int
 	for i, it := range items {
-		calls, results := itemCallsAndResults(it)
-		isAssistant := it["role"] == "assistant"
-		prevAssistant := i > 0 && items[i-1]["role"] == "assistant"
-		if i >= start && len(pending) == 0 && len(results) == 0 && (isUserStart(it) || (isAssistant && !prevAssistant)) {
+		calls, results := c.callsAndResults(it)
+		isAssistant := c.isAssistant(it)
+		prevAssistant := i > 0 && c.isAssistant(items[i-1])
+		if i >= start && len(pending) == 0 && len(results) == 0 && (c.isUserStart(it) || (isAssistant && !prevAssistant)) {
 			valid = append(valid, i)
 		}
-		for _, c := range calls {
-			pending[c] = true
+		for _, call := range calls {
+			pending[call] = true
 		}
-		for _, r := range results {
-			delete(pending, r)
+		for _, res := range results {
+			delete(pending, res)
 		}
 	}
 	if len(pending) > 0 {
@@ -130,11 +159,11 @@ func prepareCompaction(items []map[string]any, keepTokens int64) *compactionPlan
 	}
 	turnStart := start
 	for i := start; i <= cut; i++ {
-		if isUserStart(items[i]) {
+		if c.isUserStart(items[i]) {
 			turnStart = i
 		}
 	}
-	split := !isUserStart(items[cut]) && turnStart < cut
+	split := !c.isUserStart(items[cut]) && turnStart < cut
 	plan := &compactionPlan{cut: cut, previous: previous, kept: items[cut:]}
 	if split {
 		plan.history = items[start:turnStart]
@@ -143,6 +172,27 @@ func prepareCompaction(items []map[string]any, keepTokens int64) *compactionPlan
 		plan.history = items[start:cut]
 	}
 	return plan
+}
+
+// truncateRunes truncates s to at most maxRunes Unicode code points without
+// splitting multi-byte UTF-8 sequences, returning the truncated string and the
+// number of omitted runes.
+func truncateRunes(s string, maxRunes int) (string, int) {
+	if maxRunes <= 0 {
+		return s, 0
+	}
+	total := utf8.RuneCountInString(s)
+	if total <= maxRunes {
+		return s, 0
+	}
+	count := 0
+	for i := range s {
+		if count == maxRunes {
+			return s[:i], total - maxRunes
+		}
+		count++
+	}
+	return s, 0
 }
 
 func serializeForSummary(items []map[string]any) string {
@@ -168,15 +218,16 @@ func serializeForSummary(items []map[string]any) string {
 			}
 		case "tool":
 			out := contentText(it["content"])
-			if len(out) > 2000 {
-				out = out[:2000] + fmt.Sprintf("\n[... %d more characters truncated]", len(out)-2000)
+			if cut, omitted := truncateRunes(out, 2000); omitted > 0 {
+				out = cut + fmt.Sprintf("\n[... %d more characters truncated]", omitted)
 			}
 			lines = append(lines, "[Tool result]: "+out)
 		default:
 			if txt := strings.TrimSpace(contentText(it["content"])); txt != "" {
 				label := "User"
 				if role != "" {
-					label = strings.ToUpper(role[:1]) + role[1:]
+					r, sz := utf8.DecodeRuneInString(role)
+					label = strings.ToUpper(string(r)) + role[sz:]
 				}
 				lines = append(lines, fmt.Sprintf("[%s]: %s", label, txt))
 			}
@@ -185,44 +236,92 @@ func serializeForSummary(items []map[string]any) string {
 	return strings.Join(lines, "\n\n")
 }
 
-func buildSummaryPrompt(items []map[string]any, previous string, split bool) string {
+// summaryInputCharBudget caps the character count sent to the summarization
+// model so summarizing a huge transcript does not itself overflow the window.
+func summaryInputCharBudget(window int64) int {
+	if window <= 0 {
+		return defaultSummaryMaxChars
+	}
+	// Reserve headroom for the system prompt, instructions and generated summary,
+	// using a conservative ~2.5 chars/token across mixed code and CJK text.
+	budget := int(window * 5 / 4)
+	if budget < minSummaryMaxChars {
+		budget = minSummaryMaxChars
+	}
+	if budget > maxSummaryMaxChars {
+		budget = maxSummaryMaxChars
+	}
+	return budget
+}
+
+func buildSummaryPrompt(items []map[string]any, previous string, split bool, maxChars int) string {
+	return buildSummaryPromptWith(serializeForSummary(items), previous, split, maxChars)
+}
+
+func buildSummaryPromptWith(conv, previous string, split bool, maxChars int) string {
+	formatText := compactionFormat
+	if split {
+		formatText = compactionSplitFormat
+	}
+	if maxChars > 0 {
+		overhead := utf8.RuneCountInString(formatText) + 128
+		avail := max(maxChars-overhead, 512)
+		if previous != "" {
+			prevLimit := max(avail/4, 256)
+			if cut, omitted := truncateRunes(previous, prevLimit); omitted > 0 {
+				previous = cut + fmt.Sprintf("\n[... %d more characters truncated]", omitted)
+			}
+			avail = max(avail-utf8.RuneCountInString(previous), 256)
+		}
+		if utf8.RuneCountInString(conv) > avail {
+			conv = truncateMiddle(conv, avail, "")
+		}
+	}
+
 	var b strings.Builder
 	b.WriteString("<conversation>\n")
-	b.WriteString(serializeForSummary(items))
+	b.WriteString(conv)
 	b.WriteString("\n</conversation>\n\n")
 	if previous != "" {
 		b.WriteString("<previous-summary>\n")
 		b.WriteString(previous)
 		b.WriteString("\n</previous-summary>\n\n")
 	}
-	if split {
-		b.WriteString(compactionSplitFormat)
-	} else {
-		b.WriteString(compactionFormat)
-	}
+	b.WriteString(formatText)
 	return b.String()
 }
 
-func (s *session) shouldCompact(window int64) bool {
+func (s *session) compactThreshold(window int64) int64 {
 	if window <= 0 {
-		return false
+		return 0
+	}
+	if s.driver != nil && !s.driver.autoCompact() {
+		// When AutoCompact is off, let the model manage transcript.json and
+		// intervene only as a last resort near the hard window edge.
+		reserve := min(int64(16384), window/10)
+		return window - reserve
 	}
 	reserve := min(int64(16384), window/5)
-	threshold := window - reserve
+	return min(window-reserve, window*4/5)
+}
+
+func (s *session) shouldCompact(window int64) bool {
+	threshold := s.compactThreshold(window)
 	return threshold > 0 && s.contextTokens() >= threshold
 }
 
 // compact summarizes older messages into a structured checkpoint while keeping
 // recent native turns intact, archiving the original transcript first.
-func (s *session) compact(ctx context.Context, mc ModelConfig, effort string, overflow bool) bool {
+func (s *session) compact(ctx context.Context, prov apiProvider, mc ModelConfig, effort, tier string, overflow bool) bool {
+	window := mc.contextWindow()
 	keepTokens := int64(20000)
-	if mc.ContextWindow > 0 {
-		keepTokens = min(keepTokens, max(mc.ContextWindow/4, 2000))
+	if window > 0 {
+		keepTokens = min(keepTokens, max(window/4, 2000))
 	}
-	plan := prepareCompaction(s.items, keepTokens)
+	plan := prov.PrepareCompaction(s.items, keepTokens)
 	if plan == nil && overflow {
 		// On an API context overflow, fall back to keeping only the latest boundary.
-		plan = prepareCompaction(s.items, 1)
+		plan = prov.PrepareCompaction(s.items, 1)
 	}
 	if plan == nil {
 		return false
@@ -230,27 +329,38 @@ func (s *session) compact(ctx context.Context, mc ModelConfig, effort string, ov
 
 	original := append([]map[string]any(nil), s.items...)
 	originalSHA := s.transcriptSHA
+	charBudget := summaryInputCharBudget(window)
 
 	var parts []string
 	if len(plan.history) > 0 {
-		resp, err := s.chat.complete(ctx, chatRequest{
+		prompt := buildSummaryPromptWith(prov.SerializeForSummary(plan.history), plan.previous, false, charBudget)
+		resp, err := prov.Complete(ctx, chatRequest{
 			Model:  mc,
 			System: compactionSystem,
-			Items:  []map[string]any{{"role": "user", "content": buildSummaryPrompt(plan.history, plan.previous, false)}},
+			Items:  []map[string]any{prov.BuildUserItem(prompt, nil)},
 			Effort: effort,
+			Tier:   tier,
 		})
+		if err == nil {
+			s.accountAuxiliaryUsage(mc, resp.Usage)
+		}
 		if err != nil || strings.TrimSpace(resp.Text) == "" || len(resp.ToolCalls) > 0 || resp.Refusal != "" {
 			return false
 		}
 		parts = append(parts, strings.TrimSpace(resp.Text))
 	}
 	if len(plan.prefix) > 0 {
-		resp, err := s.chat.complete(ctx, chatRequest{
+		prompt := buildSummaryPromptWith(prov.SerializeForSummary(plan.prefix), "", true, charBudget)
+		resp, err := prov.Complete(ctx, chatRequest{
 			Model:  mc,
 			System: compactionSystem,
-			Items:  []map[string]any{{"role": "user", "content": buildSummaryPrompt(plan.prefix, "", true)}},
+			Items:  []map[string]any{prov.BuildUserItem(prompt, nil)},
 			Effort: effort,
+			Tier:   tier,
 		})
+		if err == nil {
+			s.accountAuxiliaryUsage(mc, resp.Usage)
+		}
 		if err != nil || strings.TrimSpace(resp.Text) == "" || len(resp.ToolCalls) > 0 || resp.Refusal != "" {
 			return false
 		}
@@ -262,10 +372,7 @@ func (s *session) compact(ctx context.Context, mc ModelConfig, effort string, ov
 	}
 
 	replacement := make([]map[string]any, 0, len(plan.kept)+1)
-	replacement = append(replacement, map[string]any{
-		"role":    "user",
-		"content": compactionPrefix + summary + compactionSuffix,
-	})
+	replacement = append(replacement, prov.BuildUserItem(compactionPrefix+summary+compactionSuffix, nil))
 	replacement = append(replacement, plan.kept...)
 
 	if estimateItemsTokens(replacement) >= estimateItemsTokens(original) {
@@ -282,6 +389,8 @@ func (s *session) compact(ctx context.Context, mc ModelConfig, effort string, ov
 
 	s.items = replacement
 	s.meta.Compactions++
+	s.meta.RequestEnds = nil
+	s.clearKeepaliveSnapshot()
 	s.contextEst = estimateItemsTokens(replacement)
 	s.editedPending = true
 	_ = s.saveTranscript(false)

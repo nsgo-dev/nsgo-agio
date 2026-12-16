@@ -20,17 +20,23 @@ import (
 const noToolResultNote = "[harness] this tool call has no result: the turn stopped before it returned"
 
 type sessionMeta struct {
-	Turn                  int    `json:"turn"`
-	ToolCalls             int    `json:"tool_calls"`
-	TranscriptEdits       int    `json:"transcript_edits"`
-	Compactions           int    `json:"compactions"`
-	InputTokens           int64  `json:"input_tokens"`
-	CachedTokens          int64  `json:"cached_tokens"`
-	OutputTokens          int64  `json:"output_tokens"`
-	LastContextTokens     int64  `json:"last_context_tokens"`
-	StartTime             int64  `json:"start_time"`
-	TranscriptSHA         string `json:"transcript_sha,omitempty"`
-	TranscriptEditPending bool   `json:"transcript_edit_pending,omitempty"`
+	API                   API      `json:"api,omitempty"`
+	Turn                  int      `json:"turn"`
+	ToolCalls             int      `json:"tool_calls"`
+	TranscriptEdits       int      `json:"transcript_edits"`
+	Compactions           int      `json:"compactions"`
+	InputTokens           int64    `json:"input_tokens"`
+	CachedTokens          int64    `json:"cached_tokens"`
+	CacheWriteTokens      int64    `json:"cache_write_tokens,omitempty"`
+	OutputTokens          int64    `json:"output_tokens"`
+	LastContextTokens     int64    `json:"last_context_tokens"`
+	CostUSD               float64  `json:"cost_usd,omitempty"`
+	HasCost               bool     `json:"has_cost,omitempty"`
+	RequestEnds           []int    `json:"request_ends,omitempty"`
+	StartTime             int64    `json:"start_time"`
+	TranscriptSHA         string   `json:"transcript_sha,omitempty"`
+	TranscriptEditPending bool     `json:"transcript_edit_pending,omitempty"`
+	MCPWarnings           []string `json:"mcp_warnings,omitempty"`
 }
 
 func (s *session) transcriptPath() string { return filepath.Join(s.root, "transcript.json") }
@@ -62,30 +68,91 @@ func writeJSONAtomic(path string, v any) ([]byte, error) {
 	return raw, nil
 }
 
-func (s *session) loadState() {
+func (s *session) currentAPI() API {
+	return resolveAPI(s.meta.API, "")
+}
+
+func (s *session) activeProvider() apiProvider {
+	if s.providers == nil {
+		return providerForAPI(s.currentAPI())
+	}
+	return s.providers.forAPI(s.currentAPI())
+}
+
+func (s *session) loadState(targetAPI API) {
+	targetAPI = resolveAPI(targetAPI, "")
+	var metaOnDisk bool
 	if raw, err := os.ReadFile(s.metaPath()); err == nil {
-		_ = json.Unmarshal(raw, &s.meta)
+		if json.Unmarshal(raw, &s.meta) == nil {
+			metaOnDisk = true
+		}
 	}
 	if s.meta.StartTime == 0 {
 		s.meta.StartTime = time.Now().Unix()
 	}
 	s.editedPending = s.meta.TranscriptEditPending
 
-	raw, err := os.ReadFile(s.transcriptPath())
-	if err == nil {
+	storedAPI := targetAPI
+	if metaOnDisk {
+		storedAPI = resolveAPI(s.meta.API, "")
+	}
+
+	loaded := false
+	if raw, err := os.ReadFile(s.transcriptPath()); err == nil {
 		if items, perr := parseTranscriptBytes(raw); perr == nil {
 			s.items = items
 			s.transcriptSHA = shaHex(raw)
 			s.savedLen = len(s.items)
-			return
+			loaded = true
 		}
 	}
-	if raw, err := os.ReadFile(s.lastGoodPath()); err == nil {
-		if items, perr := parseTranscriptBytes(raw); perr == nil {
-			s.items = items
+	if !loaded {
+		if raw, err := os.ReadFile(s.lastGoodPath()); err == nil {
+			if items, perr := parseTranscriptBytes(raw); perr == nil {
+				s.items = items
+				s.savedLen = len(s.items)
+				loaded = true
+			}
+		}
+	}
+
+	if loaded && len(s.items) > 0 && storedAPI != targetAPI {
+		if converted, err := convertItems(s.items, storedAPI, targetAPI); err == nil {
+			s.items = converted
 			s.savedLen = len(s.items)
+			s.editedPending = false
+			s.meta.RequestEnds = nil
 		}
 	}
+	s.meta.API = targetAPI
+}
+
+// switchProtocol converts the in-memory and on-disk transcript when the active
+// model's resolved API changes, refreshing meta.json and transcript.last_good.json
+// without touching journal.jsonl.
+func (s *session) switchProtocol(targetAPI API) error {
+	targetAPI = resolveAPI(targetAPI, "")
+	fromAPI := s.currentAPI()
+	if fromAPI == targetAPI {
+		return nil
+	}
+	s.loadTranscriptIfEdited()
+	if len(s.items) > 0 {
+		converted, err := convertItems(s.items, fromAPI, targetAPI)
+		if err != nil {
+			return err
+		}
+		s.items = converted
+	}
+	s.meta.API = targetAPI
+	s.meta.RequestEnds = nil
+	s.clearKeepaliveSnapshot()
+	s.editedPending = false
+	if err := s.saveTranscript(true); err != nil {
+		return err
+	}
+	s.saveMeta()
+	return nil
 }
 
 func parseTranscriptBytes(raw []byte) ([]map[string]any, error) {
@@ -152,6 +219,9 @@ func (s *session) loadTranscriptIfEdited() bool {
 	}
 
 	old := s.items[:before]
+	prefixLen := commonItemPrefix(old, items)
+	s.pruneRequestEnds(prefixLen)
+	s.clearKeepaliveSnapshot()
 	s.items = append(items, tail...)
 	s.transcriptSHA = h
 	s.editedPending = true
@@ -162,11 +232,20 @@ func (s *session) loadTranscriptIfEdited() bool {
 		kept = fmt.Sprintf("; the %d items of the current turn were appended after them", len(tail))
 	}
 	s.notes = append(s.notes, fmt.Sprintf("[harness] loaded your edited transcript.json (%d -> %d items%s).", before, len(items), kept))
+	s.freezeImages()
 
 	if est := estimateEditedTokens(s.contextTokens(), old, items); est > 0 {
 		s.contextEst = est
 	}
 	return true
+}
+
+func (s *session) freezeImages() bool {
+	changed, warnings := freezeTranscriptImages(s.items, s.dir, s.root)
+	if len(warnings) > 0 {
+		s.notes = append(s.notes, warnings...)
+	}
+	return changed
 }
 
 // rollbackTranscript restores transcript.last_good.json when the API rejects a
@@ -181,6 +260,8 @@ func (s *session) rollbackTranscript(reason string) bool {
 		return false
 	}
 	s.items = items
+	s.pruneRequestEnds(len(items))
+	s.clearKeepaliveSnapshot()
 	s.editedPending = false
 	s.contextEst = 0
 	s.notes = append(s.notes, fmt.Sprintf("[harness] your edited transcript.json was rejected by the API (%s); restored the previous good transcript.", reason))
@@ -194,48 +275,14 @@ func (s *session) flushNotes() {
 	if len(s.notes) == 0 {
 		return
 	}
-	s.items = append(s.items, map[string]any{
-		"role":    "user",
-		"content": strings.Join(s.notes, "\n"),
-	})
+	s.items = append(s.items, s.activeProvider().BuildHarnessItem(strings.Join(s.notes, "\n")))
 	s.notes = nil
 }
 
-// pairOpenCalls inserts synthetic error tool results for any assistant
-// tool_calls lacking a matching role="tool" message (for example after an
-// abort or crash).
+// pairOpenCalls inserts synthetic error tool results for any assistant tool
+// calls lacking a matching result (for example after an abort or crash).
 func (s *session) pairOpenCalls() int {
-	answered := map[string]bool{}
-	for _, it := range s.items {
-		if it["role"] == "tool" {
-			if id, ok := it["tool_call_id"].(string); ok {
-				answered[id] = true
-			}
-		}
-	}
-	added := 0
-	var repaired []map[string]any
-	for _, it := range s.items {
-		repaired = append(repaired, it)
-		if it["role"] != "assistant" {
-			continue
-		}
-		tcs, _ := it["tool_calls"].([]any)
-		for _, tcAny := range tcs {
-			tc, _ := tcAny.(map[string]any)
-			id, _ := tc["id"].(string)
-			if id == "" || answered[id] {
-				continue
-			}
-			repaired = append(repaired, map[string]any{
-				"role":         "tool",
-				"tool_call_id": id,
-				"content":      noToolResultNote,
-			})
-			answered[id] = true
-			added++
-		}
-	}
+	repaired, added := s.activeProvider().PairOpenCalls(s.items)
 	if added > 0 {
 		s.items = repaired
 		s.notes = append(s.notes, fmt.Sprintf("[harness] %d tool call(s) had no result because the turn stopped before they returned; each got an error result. Re-run them if still needed.", added))
@@ -302,12 +349,89 @@ func (s *session) statusLine(window int64) string {
 		ctxStr = fmt.Sprintf("%s / %s (%d%%)", formatTokenCount(ctxTok), formatTokenCount(window), pct)
 	}
 	inStr := formatTokenCount(s.meta.InputTokens)
-	if s.meta.CachedTokens > 0 {
+	switch {
+	case s.meta.CachedTokens > 0 && s.meta.CacheWriteTokens > 0:
+		inStr += fmt.Sprintf(" (cached %s, write %s)", formatTokenCount(s.meta.CachedTokens), formatTokenCount(s.meta.CacheWriteTokens))
+	case s.meta.CachedTokens > 0:
 		inStr += fmt.Sprintf(" (cached %s)", formatTokenCount(s.meta.CachedTokens))
+	case s.meta.CacheWriteTokens > 0:
+		inStr += fmt.Sprintf(" (write %s)", formatTokenCount(s.meta.CacheWriteTokens))
 	}
 	elapsed := max(time.Now().Unix()-s.meta.StartTime, 0)
-	return fmt.Sprintf("[harness] turn %d | context %s | tokens in %s out %s | elapsed %ds",
+	if s.meta.HasCost {
+		return fmt.Sprintf("[harness] turn %d | context %s | tokens in %s out %s | %s | %ds",
+			s.meta.Turn, ctxStr, inStr, formatTokenCount(s.meta.OutputTokens), formatCostUSD(s.meta.CostUSD), elapsed)
+	}
+	return fmt.Sprintf("[harness] turn %d | context %s | tokens in %s out %s | %ds",
 		s.meta.Turn, ctxStr, inStr, formatTokenCount(s.meta.OutputTokens), elapsed)
+}
+
+func formatCostUSD(cost float64) string {
+	if cost < 0 {
+		cost = 0
+	}
+	if cost > 0 && cost < 0.01 {
+		return fmt.Sprintf("$%.4f", cost)
+	}
+	return fmt.Sprintf("$%.2f", cost)
+}
+
+const maxTrackedRequestEnds = 8
+
+// recordRequestEnd records the inclusive end index (sentLen-1) of a successful
+// model request in s.meta.RequestEnds, deduplicating consecutive entries and
+// keeping the most recent window for rolling Anthropic prompt cache breakpoints.
+func (s *session) recordRequestEnd(sentLen int) {
+	if sentLen <= 0 {
+		return
+	}
+	endIdx := sentLen - 1
+	ends := s.meta.RequestEnds
+	// Drop any previously recorded ends at or beyond endIdx (e.g. after rollback).
+	for len(ends) > 0 && ends[len(ends)-1] >= endIdx {
+		ends = ends[:len(ends)-1]
+	}
+	ends = append(ends, endIdx)
+	if len(ends) > maxTrackedRequestEnds {
+		ends = append([]int(nil), ends[len(ends)-maxTrackedRequestEnds:]...)
+	}
+	s.meta.RequestEnds = ends
+}
+
+// pruneRequestEnds keeps only recorded request end indices strictly before
+// validPrefixLen (i.e. indices whose transcript prefix is unchanged).
+func (s *session) pruneRequestEnds(validPrefixLen int) {
+	if len(s.meta.RequestEnds) == 0 {
+		return
+	}
+	if validPrefixLen <= 0 {
+		s.meta.RequestEnds = nil
+		return
+	}
+	kept := s.meta.RequestEnds[:0]
+	for _, idx := range s.meta.RequestEnds {
+		if idx >= 0 && idx < validPrefixLen {
+			kept = append(kept, idx)
+		}
+	}
+	if len(kept) == 0 {
+		s.meta.RequestEnds = nil
+	} else {
+		s.meta.RequestEnds = kept
+	}
+}
+
+// commonItemPrefix returns the number of leading items identical between a and b.
+func commonItemPrefix(a, b []map[string]any) int {
+	n := min(len(a), len(b))
+	for i := 0; i < n; i++ {
+		ab, errA := json.Marshal(a[i])
+		bb, errB := json.Marshal(b[i])
+		if errA != nil || errB != nil || !bytes.Equal(ab, bb) {
+			return i
+		}
+	}
+	return n
 }
 
 func formatTokenCount(n int64) string {

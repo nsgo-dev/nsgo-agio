@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/oneo-me/nsgo-agio/agent"
@@ -15,6 +16,10 @@ func (s settings) builtinModelConfigs() []builtin.ModelConfig {
 			continue
 		}
 		provider := strings.TrimSpace(p.Name)
+		api := builtin.API(strings.TrimSpace(p.API))
+		if api == "" {
+			api = builtin.APIChat
+		}
 		for _, pm := range p.Models {
 			if pm.Disabled {
 				continue
@@ -24,14 +29,22 @@ func (s settings) builtinModelConfigs() []builtin.ModelConfig {
 				continue
 			}
 			baseURL, apiKey := p.endpoint()
+			ctxWindow := pm.ContextWindow
+			if ctxWindow <= 0 {
+				spec, _ := builtin.LookupModelSpec(provider, modelName)
+				ctxWindow = spec.ContextWindow
+			}
 			out = append(out, builtin.ModelConfig{
-				ID:       p.ID + "/" + pm.ID,
-				Name:     pm.label(),
-				Provider: provider,
-				BaseURL:  baseURL,
-				APIKey:   apiKey,
-				Model:    modelName,
-				Images:   true,
+				ID:            p.ID + "/" + pm.ID,
+				Name:          pm.label(),
+				Provider:      provider,
+				API:           api,
+				BaseURL:       baseURL,
+				APIKey:        apiKey,
+				Headers:       maps.Clone(p.Headers),
+				Model:         modelName,
+				ContextWindow: ctxWindow,
+				Images:        true,
 			})
 		}
 	}
@@ -44,7 +57,7 @@ func (s settings) builtinModelConfigs() []builtin.ModelConfig {
 func (s settings) builtinCatalogSignature() string {
 	var b strings.Builder
 	for _, mc := range s.builtinModelConfigs() {
-		fmt.Fprintf(&b, "%s|%s|%s;", mc.ID, mc.Name, mc.Provider)
+		fmt.Fprintf(&b, "%s|%s|%s|%d;", mc.ID, mc.Name, mc.Provider, mc.ContextWindow)
 	}
 	return b.String()
 }

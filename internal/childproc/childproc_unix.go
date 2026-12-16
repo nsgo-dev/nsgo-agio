@@ -22,7 +22,19 @@ func setGroup(cmd *exec.Cmd) {
 // terminate signals the group whose ID is the leader's PID, until Wait
 // begins reaping the leader; Wait ends what is left of the group first.
 func terminate(e *entry, grace time.Duration) {
-	if !signal(e, syscall.SIGTERM) {
+	mu.Lock()
+	if e.reaping {
+		mu.Unlock()
+		reaped(e.done)
+		return
+	}
+	e.terminating = true
+	if grace > 0 {
+		e.termGrace = grace
+	}
+	ok := syscall.Kill(-e.cmd.Process.Pid, syscall.SIGTERM) == nil
+	mu.Unlock()
+	if !ok {
 		reaped(e.done)
 		return
 	}
@@ -43,13 +55,33 @@ func signal(e *entry, sig syscall.Signal) bool {
 	return !e.reaping && syscall.Kill(-e.cmd.Process.Pid, sig) == nil
 }
 
-// endExited waits for e's leader to exit without reaping it, then ends the
-// rest of its group. If the leader cannot be waited for this way, the group
+// finishWait waits for e's leader to exit without reaping it. When killGroup
+// is true or Terminate was requested, it ends the rest of the group before
+// marking e as reaping. If the leader cannot be waited for this way, the group
 // is left alone rather than signalled after its ID may have been reused.
-func endExited(e *entry) {
+func finishWait(e *entry, killGroup bool) {
 	pgid := e.cmd.Process.Pid
-	if waitExit(pgid) == nil {
-		stop(pgid, time.Second)
+	if waitExit(pgid) != nil {
+		mu.Lock()
+		e.reaping = true
+		mu.Unlock()
+		return
+	}
+	mu.Lock()
+	doKill := killGroup || e.terminating
+	grace := e.termGrace
+	if !doKill {
+		e.reaping = true
+	}
+	mu.Unlock()
+	if doKill {
+		if grace <= 0 {
+			grace = time.Second
+		}
+		stop(pgid, grace)
+		mu.Lock()
+		e.reaping = true
+		mu.Unlock()
 	}
 }
 
