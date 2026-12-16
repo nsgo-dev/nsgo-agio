@@ -312,8 +312,7 @@ func TestEveryAPIReadsTheWalletWithTheCLILogin(t *testing.T) {
 
 func TestEveryAPIReadsAKeysCreditWithoutTheCLILogin(t *testing.T) {
 	routes := map[string]func(http.ResponseWriter){
-		"/dashboard/billing/subscription": reply(200, `{"object":"billing_subscription","hard_limit_usd":25}`),
-		"/dashboard/billing/usage":        reply(200, `{"object":"list","total_usage":766}`),
+		"/api/usage/account": reply(200, `{"success":true,"data":{"quota":8670000,"wallet":{"quota":8670000,"currency":"USD"}}}`),
 	}
 	base, headers := server(t, routes)
 	s := Source{Home: t.TempDir(), BaseURLs: map[Provider]string{EveryAPI: base}}
@@ -329,13 +328,13 @@ func TestEveryAPIReadsAKeysCreditWithoutTheCLILogin(t *testing.T) {
 		t.Fatalf("authorization %q", headers.Get("Authorization"))
 	}
 	if len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "17.34"}) {
-		t.Fatalf("a key with a limit: %+v", u.Balances)
+		t.Fatalf("api key balance: %+v", u.Balances)
 	}
-	// A key without a limit reports a placeholder one, so it shows what it spent.
-	routes["/dashboard/billing/subscription"] = reply(200, `{"hard_limit_usd":100000000}`)
-	routes["/dashboard/billing/usage"] = reply(200, `{"total_usage":912391.2514}`)
-	if u, err = s.Fetch(context.Background(), EveryAPI); err != nil || len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "9123.91", Spent: true}) {
-		t.Fatalf("a key without a limit: %+v, %v", u.Balances, err)
+	// An invalid key is answered with 200 and success false.
+	routes["/api/usage/account"] = reply(200, `{"success":false,"message":" invalid key "}`)
+	var status *StatusError
+	if _, err := s.Fetch(context.Background(), EveryAPI); !errors.As(err, &status) || status.Status != http.StatusUnauthorized || status.Message != "invalid key" {
+		t.Fatalf("err = %v, want a 401 with the gateway's message", err)
 	}
 	// The CLI's sign-in reads the wallet instead.
 	write(t, filepath.Join(s.Home, ".config", "everyapi", "credentials.json"), `{"api_base":"`+base+`","access_token":"user-token","user_id":7}`)
@@ -729,5 +728,71 @@ func TestDeepSeekBalanceUsesExplicitEndpointAndKeyOnly(t *testing.T) {
 	u, err = s.DeepSeekBalance(context.Background(), "", "sk-ds")
 	if err != nil || gotURL != "https://api.deepseek.com/user/balance" || len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "5.00"}) {
 		t.Fatalf("default deepseek = %+v, url=%q, err=%v", u.Balances, gotURL, err)
+	}
+}
+
+func TestEveryAPIBalanceUsesExplicitEndpointAndKeyOnly(t *testing.T) {
+	routes := map[string]func(http.ResponseWriter){
+		"/api/usage/account": reply(200, `{"success":true,"data":{"quota":1000000,"wallet":{"quota":6170000,"currency":"USD"}}}`),
+	}
+	base, headers := server(t, routes)
+	home := t.TempDir()
+	// Local CLI credentials and env vars must never be read by EveryAPIBalance.
+	write(t, filepath.Join(home, ".config", "everyapi", "credentials.json"), `{"api_base":"`+base+`","access_token":"cli-token","relay_key":"cli-relay","user_id":7}`)
+	s := Source{Home: home, Env: []string{"EVERYAPI_API_KEY=env-key"}}
+	if _, err := s.EveryAPIBalance(context.Background(), base+"/v1", " \t "); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("empty key err = %v, want ErrNoCredentials", err)
+	}
+	// Trims whitespace, trailing slashes, /chat/completions and /v1.
+	u, err := s.EveryAPIBalance(context.Background(), "  "+base+"/v1/chat/completions/  ", " sk-direct ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headers.Get("Authorization") != "Bearer sk-direct" {
+		t.Fatalf("authorization %q", headers.Get("Authorization"))
+	}
+	if len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "12.34"}) {
+		t.Fatalf("wallet balance = %+v", u.Balances)
+	}
+	// Also trims /v1 directly and respects pricing.quota_per_unit and wallet currency.
+	routes["/api/usage/account"] = reply(200, `{"success":true,"data":{"wallet":{"quota":500000,"currency":"CNY"},"pricing":{"quota_per_unit":100000}}}`)
+	u, err = s.EveryAPIBalance(context.Background(), base+"/v1/", "sk-direct")
+	if err != nil || len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "CNY", Amount: "5.00"}) {
+		t.Fatalf("custom pricing balance = %+v, %v", u.Balances, err)
+	}
+	// Falls back to data.quota and USD when wallet is absent.
+	routes["/api/usage/account"] = reply(200, `{"success":true,"data":{"quota":2500000}}`)
+	u, err = s.EveryAPIBalance(context.Background(), base, "sk-direct")
+	if err != nil || len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "5.00"}) {
+		t.Fatalf("data.quota fallback = %+v, %v", u.Balances, err)
+	}
+	// Missing wallet and quota reports an error.
+	routes["/api/usage/account"] = reply(200, `{"success":true,"data":{}}`)
+	if _, err := s.EveryAPIBalance(context.Background(), base, "sk-direct"); err == nil {
+		t.Fatal("expected error when wallet and quota are missing")
+	}
+	routes["/api/usage/account"] = reply(200, `{"success":true,"data":{"wallet":{},"quota":6170000}}`)
+	if _, err := s.EveryAPIBalance(context.Background(), base, "sk-direct"); err == nil {
+		t.Fatal("expected error when wallet is present without quota")
+	}
+	// success: false returns 401 StatusError with trimmed message.
+	routes["/api/usage/account"] = reply(200, `{"success":false,"message":" bad api key "}`)
+	var status *StatusError
+	if _, err := s.EveryAPIBalance(context.Background(), base, "sk-direct"); !errors.As(err, &status) || status.Status != http.StatusUnauthorized || status.Message != "bad api key" {
+		t.Fatalf("success false err = %#v", err)
+	}
+	// Default origin is https://api.everyapi.ai when baseURL is empty.
+	var gotURL string
+	s.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		gotURL = r.URL.String()
+		return &http.Response{
+			StatusCode: 200,
+			Body:       io.NopCloser(strings.NewReader(`{"success":true,"data":{"wallet":{"quota":6170000}}}`)),
+			Header:     http.Header{},
+		}, nil
+	})}
+	u, err = s.EveryAPIBalance(context.Background(), "", "sk-default")
+	if err != nil || gotURL != "https://api.everyapi.ai/api/usage/account" || len(u.Balances) != 1 || u.Balances[0] != (Balance{Currency: "USD", Amount: "12.34"}) {
+		t.Fatalf("default everyapi = %+v, url=%q, err=%v", u.Balances, gotURL, err)
 	}
 }
