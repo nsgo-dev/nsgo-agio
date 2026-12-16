@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 // abortTimeout bounds the wait for an interrupted run's result.
@@ -598,7 +599,11 @@ func historyEvents(f *os.File) ([]agent.Event, error) {
 			Kind string `json:"kind"`
 		} `json:"origin"`
 	}
-	byID := map[string]*entry{}
+	type historyNode struct {
+		parent string
+		events []agent.Event
+	}
+	byID := map[string]historyNode{}
 	leaf := ""
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 64<<20)
@@ -607,28 +612,10 @@ func historyEvents(f *os.File) ([]agent.Event, error) {
 		if json.Unmarshal(scanner.Bytes(), &e) != nil || e.UUID == "" || e.IsSidechain {
 			continue
 		}
-		byID[e.UUID] = &e
-		leaf = e.UUID
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	var chain []*entry
-	for id, seen := leaf, map[string]bool{}; id != "" && !seen[id]; {
-		seen[id] = true
-		e := byID[id]
-		if e == nil {
-			break
+		node := historyNode{}
+		if e.ParentUUID != nil {
+			node.parent = *e.ParentUUID
 		}
-		chain = append(chain, e)
-		if e.ParentUUID == nil {
-			break
-		}
-		id = *e.ParentUUID
-	}
-	var events []agent.Event
-	for i := len(chain) - 1; i >= 0; i-- {
-		e := chain[i]
 		switch {
 		// A background task's notification resumes the run that started it.
 		case e.Type == "user" && !e.IsMeta && e.Origin.Kind != "task-notification":
@@ -636,7 +623,13 @@ func historyEvents(f *os.File) ([]agent.Event, error) {
 			for _, b := range e.Message.blocks() {
 				switch b.Type {
 				case "tool_result":
-					events = append(events, agent.Event{Type: agent.ToolEnd, Segment: b.ToolUseID, Text: resultText(b.Content), Failed: b.IsError, Time: e.Timestamp})
+					node.events = append(node.events, agent.Event{
+						Type:    agent.ToolEnd,
+						Segment: b.ToolUseID,
+						Text:    transcript.BoundOutput(resultText(b.Content)),
+						Failed:  b.IsError,
+						Time:    e.Timestamp,
+					})
 				case "text":
 					texts = append(texts, b.Text)
 				}
@@ -644,20 +637,41 @@ func historyEvents(f *os.File) ([]agent.Event, error) {
 			text := strings.Join(texts, "\n")
 			switch {
 			case strings.HasPrefix(text, interrupted):
-				events = append(events, agent.Event{Type: agent.Cancelled, Time: e.Timestamp})
+				node.events = append(node.events, agent.Event{Type: agent.Cancelled, Time: e.Timestamp})
 			case strings.TrimSpace(text) != "":
-				events = append(events, agent.Event{Type: agent.UserMessage, Text: text, Time: e.Timestamp})
+				node.events = append(node.events, agent.Event{Type: agent.UserMessage, Text: text, Time: e.Timestamp})
 			}
 		case e.Type == "assistant" && e.Message != nil:
 			for j, b := range e.Message.blocks() {
 				if ev, ok := blockEvent(b, fmt.Sprintf("%s-%d", e.UUID, j), e.Timestamp); ok {
-					events = append(events, ev)
+					node.events = append(node.events, ev)
 				}
 			}
 			if n := usageTokens(e.Message.Usage); n > 0 {
-				events = append(events, agent.Event{Type: agent.Usage, Tokens: n, Time: e.Timestamp})
+				node.events = append(node.events, agent.Event{Type: agent.Usage, Tokens: n, Time: e.Timestamp})
 			}
 		}
+		byID[e.UUID] = node
+		leaf = e.UUID
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	var chain [][]agent.Event
+	for id, seen := leaf, map[string]bool{}; id != "" && !seen[id]; {
+		seen[id] = true
+		node, ok := byID[id]
+		if !ok {
+			break
+		}
+		if len(node.events) > 0 {
+			chain = append(chain, node.events)
+		}
+		id = node.parent
+	}
+	var events []agent.Event
+	for i := len(chain) - 1; i >= 0; i-- {
+		events = append(events, chain[i]...)
 	}
 	return events, nil
 }

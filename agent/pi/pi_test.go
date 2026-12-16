@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 func TestReadSessionFollowsActiveBranch(t *testing.T) {
@@ -36,6 +37,40 @@ func TestReadSessionFollowsActiveBranch(t *testing.T) {
 	}
 	if h.Messages[1].Usage.ContextTokens() != 12 {
 		t.Fatal("component token fallback")
+	}
+}
+
+func TestParseSessionEventsBoundsToolOutput(t *testing.T) {
+	huge := strings.Repeat("Z", transcript.MaxToolOutput+500) + "END"
+	hugeJSON, _ := json.Marshal(huge)
+	lines := []string{
+		`{"type":"session","version":3,"id":"s","cwd":"/tmp"}`,
+		`{"type":"message","id":"u1","parentId":null,"message":{"role":"user","content":"run","timestamp":1000}}`,
+		`{"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","content":[{"type":"toolCall","id":"tc1","name":"bash","arguments":{"command":"echo huge"}}],"timestamp":2000}}`,
+		`{"type":"message","id":"tr1","parentId":"a1","message":{"role":"toolResult","toolCallId":"tc1","toolName":"bash","content":[{"type":"text","text":` + string(hugeJSON) + `}]}}`,
+		`{"type":"message","id":"old","parentId":"u1","message":{"role":"assistant","content":[{"type":"text","text":"abandoned"}]}}`,
+		`{"type":"message","id":"a2","parentId":"tr1","message":{"role":"assistant","content":[{"type":"text","text":"finished"}],"timestamp":3000}}`,
+	}
+	events, err := parseSessionEvents(strings.NewReader(strings.Join(lines, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := transcript.BoundOutput(huge)
+	var toolEnd *agent.Event
+	for i := range events {
+		if events[i].Type == agent.ToolEnd {
+			toolEnd = &events[i]
+		}
+		if events[i].Text == "abandoned" {
+			t.Fatal("abandoned branch included in history events")
+		}
+	}
+	if toolEnd == nil || toolEnd.Text != want {
+		t.Fatalf("toolEnd = %+v, want len %d", toolEnd, len(want))
+	}
+	turns := transcript.FromHistory(events)
+	if len(turns) != 1 || turns[0].Prompt != "run" || turns[0].Final().Text != "finished" {
+		t.Fatalf("turns = %+v", turns)
 	}
 }
 

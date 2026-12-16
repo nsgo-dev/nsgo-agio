@@ -165,6 +165,7 @@ type session struct {
 	sentHead          []byte
 	sentConversations []byte
 	sentTurns         map[string][]*transcript.Turn
+	sentTurnsRev      map[string]uint64
 }
 
 func (s *session) changed() {
@@ -202,11 +203,18 @@ func (s *session) write() {
 
 // delta is what changed since the last publication, or nil.
 func (s *session) delta() *State {
-	st := s.b.State()
+	sr, isReader := s.b.(agio.StateReader)
+	var st agio.State
+	if isReader {
+		st = sr.StateSummary()
+	} else {
+		st = s.b.State()
+	}
 	out := &State{}
 	changed := false
 	if s.sentTurns == nil {
 		out.Reset, changed, s.sentTurns = true, true, map[string][]*transcript.Turn{}
+		s.sentTurnsRev = map[string]uint64{}
 	}
 	head := Head{Discovering: st.Discovering, Tools: st.Tools, Quotas: st.Quotas, LastModel: st.LastModel}
 	if data, _ := json.Marshal(head); out.Reset || string(data) != string(s.sentHead) {
@@ -221,18 +229,45 @@ func (s *session) delta() *State {
 	seen := map[string]bool{}
 	for _, c := range st.Conversations {
 		seen[c.ID] = true
-		if p, ok := transcript.Diff(s.sentTurns[c.ID], c.Turns); ok {
+		var turns []*transcript.Turn
+		if isReader {
+			prevRev, hadRev := s.sentTurnsRev[c.ID]
+			if hadRev && prevRev == c.TurnsRev {
+				continue
+			}
+			if !hadRev && c.TurnsRev == 0 {
+				s.sentTurnsRev[c.ID] = 0
+				continue
+			}
+			_, rev, got, turnsChanged, ok := sr.ConversationTurns(c.ID, prevRev)
+			if !ok {
+				continue
+			}
+			s.sentTurnsRev[c.ID] = rev
+			if !turnsChanged {
+				continue
+			}
+			turns = got
+		} else {
+			turns = c.Turns
+		}
+		if p, ok := transcript.Diff(s.sentTurns[c.ID], turns); ok {
 			if out.Turns == nil {
 				out.Turns = map[string]transcript.Patch{}
 			}
 			out.Turns[c.ID] = p
 			changed = true
 		}
-		s.sentTurns[c.ID] = c.Turns
+		s.sentTurns[c.ID] = turns
 	}
 	for id := range s.sentTurns {
 		if !seen[id] {
 			delete(s.sentTurns, id)
+		}
+	}
+	for id := range s.sentTurnsRev {
+		if !seen[id] {
+			delete(s.sentTurnsRev, id)
 		}
 	}
 	if !changed {

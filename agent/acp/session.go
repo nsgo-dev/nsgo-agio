@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 // abortTimeout bounds the wait for a cancelled prompt's response.
@@ -502,10 +503,10 @@ func (st *stream) events(u update, history bool) []agent.Event {
 		}
 		switch {
 		case finished:
-			events = append(events, agent.Event{Type: agent.ToolEnd, Segment: u.ToolCallID, Text: output, Failed: u.Status == "failed"})
+			events = append(events, agent.Event{Type: agent.ToolEnd, Segment: u.ToolCallID, Text: transcript.BoundOutput(output), Failed: u.Status == "failed"})
 		default:
 			if output != "" {
-				events = append(events, agent.Event{Type: agent.ToolOutput, Segment: u.ToolCallID, Text: output})
+				events = append(events, agent.Event{Type: agent.ToolOutput, Segment: u.ToolCallID, Text: transcript.BoundOutput(output)})
 			}
 		}
 		return events
@@ -608,7 +609,9 @@ func (d *Driver) History(cursor, dir string) ([]agent.Event, error) {
 				return
 			}
 			mu.Lock()
-			events = append(events, st.events(n.Update, true)...)
+			for _, ev := range st.events(n.Update, true) {
+				events = appendSettled(events, ev)
+			}
 			mu.Unlock()
 		}
 	}, nil)
@@ -624,35 +627,34 @@ func (d *Driver) History(cursor, dir string) ([]agent.Event, error) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	return settle(events), nil
+	// A user message's segment only joined its chunks.
+	for i := range events {
+		if events[i].Type == agent.UserMessage {
+			events[i].Segment = ""
+		}
+	}
+	return events, nil
 }
 
-// settle joins consecutive chunks of a segment into one message.
-func settle(events []agent.Event) []agent.Event {
-	var out []agent.Event
-	for _, e := range events {
-		if n := len(out); n > 0 && e.Segment != "" && out[n-1].Segment == e.Segment {
-			switch last := &out[n-1]; {
-			case e.Type == agent.UserMessage && last.Type == agent.UserMessage,
-				e.Type == agent.TextDelta && last.Type == agent.TextDone,
-				e.Type == agent.ThinkingDelta && last.Type == agent.ThinkingDone:
-				last.Text += e.Text
-				continue
-			}
-		}
-		switch e.Type {
-		case agent.TextDelta:
-			e.Type = agent.TextDone
-		case agent.ThinkingDelta:
-			e.Type = agent.ThinkingDone
-		}
-		out = append(out, e)
-	}
-	// A user message's segment only joined its chunks.
-	for i := range out {
-		if out[i].Type == agent.UserMessage {
-			out[i].Segment = ""
+// appendSettled coalesces consecutive chunks of a segment as they arrive.
+func appendSettled(out []agent.Event, e agent.Event) []agent.Event {
+	if n := len(out); n > 0 && e.Segment != "" && out[n-1].Segment == e.Segment {
+		switch last := &out[n-1]; {
+		case e.Type == agent.UserMessage && last.Type == agent.UserMessage,
+			e.Type == agent.TextDelta && last.Type == agent.TextDone,
+			e.Type == agent.ThinkingDelta && last.Type == agent.ThinkingDone:
+			last.Text += e.Text
+			return out
+		case e.Type == agent.ToolOutput && last.Type == agent.ToolOutput:
+			last.Text = e.Text
+			return out
 		}
 	}
-	return out
+	switch e.Type {
+	case agent.TextDelta:
+		e.Type = agent.TextDone
+	case agent.ThinkingDelta:
+		e.Type = agent.ThinkingDone
+	}
+	return append(out, e)
 }

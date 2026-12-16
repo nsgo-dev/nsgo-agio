@@ -87,6 +87,11 @@ func (c *Client) State() agio.State {
 	s.Conversations = make([]*agio.Conversation, len(c.state.Conversations))
 	for i, conv := range c.state.Conversations {
 		copy := *conv
+		copy.Earlier = slices.Clone(conv.Earlier)
+		if conv.LastTurn != nil {
+			lt := *conv.LastTurn
+			copy.LastTurn = &lt
+		}
 		if len(conv.Queued) > 0 {
 			copy.Queued = make([]agio.QueuedMessage, len(conv.Queued))
 			for j, q := range conv.Queued {

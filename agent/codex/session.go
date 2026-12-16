@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 // maxOutput bounds the command output kept while it streams.
@@ -470,7 +471,7 @@ func itemEvents(raw json.RawMessage, done bool, at time.Time) []agent.Event {
 			return []agent.Event{start}
 		}
 		end := ev(agent.ToolEnd)
-		end.Tool, end.Text, end.Failed = name, output, failed
+		end.Tool, end.Text, end.Failed = name, transcript.BoundOutput(output), failed
 		return []agent.Event{start, end}
 	}
 	failed := it.Status == "failed" || it.Status == "declined"
