@@ -85,6 +85,11 @@ type session struct {
 	background []string
 	// waiting is set between such a result and the run that resumes it.
 	waiting bool
+	// prompt is the UUID of the message that began the run until Claude
+	// Code starts its turn. Results before then end turns Claude Code began
+	// itself for task notifications, such as for the background tasks a
+	// resume found unfinished, and do not end the run.
+	prompt string
 }
 
 // streamState follows the main conversation's messages; it is only used on
@@ -136,7 +141,7 @@ func (s *session) launch() error {
 	s.mu.Lock()
 	args := s.args()
 	s.launched, s.stream = s.settings, streamState{blocks: map[string]int{}}
-	s.background, s.waiting = nil, false
+	s.background, s.waiting, s.prompt = nil, false, ""
 	s.mu.Unlock()
 	var proc *agent.Process
 	ready := make(chan struct{})
@@ -180,7 +185,7 @@ func (s *session) exited(proc *agent.Process, err error) {
 
 func (s *session) end() {
 	if s.running {
-		s.running, s.aborting, s.waiting = false, false, false
+		s.running, s.aborting, s.waiting, s.prompt = false, false, false, ""
 		close(s.settled)
 	}
 }
@@ -206,17 +211,21 @@ func (s *session) Prompt(ctx context.Context, p agent.Prompt) error {
 		content = append(content, map[string]any{"type": "image",
 			"source": map[string]any{"type": "base64", "media_type": img.MimeType, "data": img.Data}})
 	}
+	// Claude Code reports the turns of messages carrying a UUID, which must
+	// be new, as it skips one it has seen.
+	id := newSessionID()
 	s.mu.Lock()
 	if !s.running {
 		s.running, s.settled = true, make(chan struct{})
 	}
 	proc := s.proc
+	s.prompt = id
 	s.mu.Unlock()
 	if proc == nil {
 		return agent.ErrClosed
 	}
 	s.emitter.Emit(agent.Event{Type: agent.Started})
-	err := proc.Send(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content}, "parent_tool_use_id": nil})
+	err := proc.Send(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content}, "parent_tool_use_id": nil, "uuid": id})
 	if err != nil {
 		s.mu.Lock()
 		s.end()
@@ -317,8 +326,16 @@ type record struct {
 	Tasks []struct {
 		TaskID string `json:"task_id"`
 	} `json:"tasks"`
-	RequestID string `json:"request_id"`
-	Request   struct {
+	// Origin is a result's: what began its turn.
+	Origin struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+	// CommandUUID and State are a command_lifecycle's: a message's turn
+	// is queued, started or completed.
+	CommandUUID string `json:"command_uuid"`
+	State       string `json:"state"`
+	RequestID   string `json:"request_id"`
+	Request     struct {
 		Subtype  string          `json:"subtype"`
 		ToolName string          `json:"tool_name"`
 		Input    json.RawMessage `json:"input"`
@@ -467,6 +484,14 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		}
 	case "control_request":
 		s.answer(proc, r)
+	case "command_lifecycle":
+		if r.State != "queued" {
+			s.mu.Lock()
+			if r.CommandUUID == s.prompt {
+				s.prompt = ""
+			}
+			s.mu.Unlock()
+		}
 	case "result":
 		s.mu.Lock()
 		// A result after Abort settled a waiting run belongs to no run.
@@ -475,10 +500,15 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			return
 		}
 		aborted := s.aborting
-		s.waiting = !aborted && len(s.background) > 0
-		waiting := s.waiting
+		// Claude Code ran a task notification it queued before the prompt.
+		early := !aborted && s.prompt != "" && r.Origin.Kind == "task-notification"
+		if !early {
+			// The prompt's turn ended, whether or not Claude Code reported it starting.
+			s.waiting, s.prompt = !aborted && len(s.background) > 0, ""
+		}
+		waiting := s.waiting || early
 		s.mu.Unlock()
-		if r.IsError && !aborted {
+		if r.IsError && !aborted && !early {
 			emit(agent.Event{Type: agent.Error, Text: firstNonEmpty(r.Result, r.Subtype, "error")})
 		}
 		var window int64
