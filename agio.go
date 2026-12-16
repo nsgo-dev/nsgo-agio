@@ -68,6 +68,32 @@ type QueueController interface {
 	CancelQueued(id, messageID string) error
 }
 
+// HistoryController is optionally implemented by a Backend that can load
+// and unload a conversation's saved history on demand.
+type HistoryController interface {
+	// LoadHistory loads saved history for conversation id if it is not yet
+	// loaded or loading.
+	LoadHistory(id string)
+	// UnloadHistory frees conversation id's in-memory turns when it is idle
+	// and has a saved session that can be reloaded later.
+	UnloadHistory(id string)
+}
+
+// StateReader is optionally implemented by a Backend that exposes
+// conversation metadata and per-conversation turns without cloning every
+// conversation's transcript.
+type StateReader interface {
+	// StateSummary returns State with conversation metadata populated
+	// (including TurnCount, LastTurn, HistoryLoaded, TurnsRev) and Turns
+	// left nil, avoiding transcript cloning.
+	StateSummary() State
+	// ConversationTurns returns a cloned copy of conversation id's turns if
+	// its current TurnsRev differs from sinceRev. When unchanged
+	// (rev == sinceRev), returns (dir, rev, nil, false, true). The final
+	// bool reports whether conversation id exists.
+	ConversationTurns(id string, sinceRev uint64) (dir string, rev uint64, turns []*transcript.Turn, changed, ok bool)
+}
+
 // State is everything a backend shows.
 type State struct {
 	// Discovering is set while agent CLIs are being looked for.
@@ -215,13 +241,26 @@ type Conversation struct {
 	// settles, oldest first.
 	Queued []QueuedMessage `json:"queued,omitempty"`
 	// Err is a problem outside any turn, such as a failed configuration.
-	Err           string    `json:"err,omitempty"`
-	ContextTokens int64     `json:"contextTokens,omitempty"`
-	ContextWindow int64     `json:"contextWindow,omitempty"`
-	Created       time.Time `json:"created,omitzero"`
-	Updated       time.Time `json:"updated,omitzero"`
+	Err           string       `json:"err,omitempty"`
+	ContextTokens int64        `json:"contextTokens,omitempty"`
+	ContextWindow int64        `json:"contextWindow,omitempty"`
+	Created       time.Time    `json:"created,omitzero"`
+	Updated       time.Time    `json:"updated,omitzero"`
+	TurnCount     int          `json:"turnCount,omitempty"`
+	LastTurn      *TurnSummary `json:"lastTurn,omitempty"`
+	HistoryLoaded bool         `json:"historyLoaded,omitempty"`
+	// TurnsRev is bumped whenever the conversation's turns mutate.
+	TurnsRev uint64 `json:"-"`
 	// Turns travel apart from the rest, as patches.
 	Turns []*transcript.Turn `json:"-"`
+}
+
+// TurnSummary is lightweight metadata for a conversation's latest turn,
+// preserved even while full turns are unloaded.
+type TurnSummary struct {
+	ID     string            `json:"id"`
+	Status transcript.Status `json:"status,omitempty"`
+	Err    string            `json:"err,omitempty"`
 }
 
 // Session is an agent's own saved session.

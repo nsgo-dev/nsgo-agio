@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 // fakeClaude answers initialization and streams one run per user message. A
@@ -514,5 +515,47 @@ func TestDisallowsAskUserQuestionInArgsAndControlResponses(t *testing.T) {
 	}
 	if !strings.Contains(responses, `"request_id":"req-bash"`) || !strings.Contains(responses, `"behavior":"allow"`) {
 		t.Fatalf("Bash was not allowed: %s", responses)
+	}
+}
+
+func TestHistoryBoundsToolOutputsEarly(t *testing.T) {
+	dir := t.TempDir()
+	d := &Driver{Env: []string{"CLAUDE_CONFIG_DIR=" + dir}}
+	project := filepath.Join(dir, "projects", "-work-demo")
+	if err := os.MkdirAll(project, 0755); err != nil {
+		t.Fatal(err)
+	}
+	huge := strings.Repeat("A", transcript.MaxToolOutput) + "TAIL_MARKER"
+	hugeJSON, _ := json.Marshal(huge)
+	lines := []string{
+		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-10-09T10:00:00Z","message":{"role":"user","content":"Check logs"}}`,
+		`{"type":"user","uuid":"meta1","parentUuid":"u1","isMeta":true,"message":{"role":"user","content":"hidden meta"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"meta1","timestamp":"2026-10-09T10:00:02Z","message":{"content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"cat big.log"}}]}}`,
+		`{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2026-10-09T10:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":` + string(hugeJSON) + `}]}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"r1","timestamp":"2026-10-09T10:00:04Z","message":{"content":[{"type":"text","text":"Done"}]}}`,
+	}
+	if err := os.WriteFile(filepath.Join(project, "big.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	events, err := d.History("big", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOut := transcript.BoundOutput(huge)
+	var toolEnd *agent.Event
+	for i := range events {
+		if events[i].Type == agent.ToolEnd {
+			toolEnd = &events[i]
+		}
+	}
+	if toolEnd == nil {
+		t.Fatalf("missing ToolEnd in %+v", events)
+	}
+	if toolEnd.Text != wantOut || !strings.HasSuffix(toolEnd.Text, "TAIL_MARKER") {
+		t.Fatalf("bounded tool output mismatch: len=%d want=%d", len(toolEnd.Text), len(wantOut))
+	}
+	turns := transcript.FromHistory(events)
+	if len(turns) != 1 || turns[0].Prompt != "Check logs" || turns[0].Final().Text != "Done" {
+		t.Fatalf("turns = %+v", turns)
 	}
 }

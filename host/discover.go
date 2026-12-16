@@ -146,7 +146,9 @@ func (h *Host) discover(tools []agent.Tool) {
 					// Saved conversations of a tool become readable once it is located,
 					// and those sent to while it was looked for start.
 					for _, c := range h.conversations {
-						h.loadHistory(c)
+						if !h.opts.LazyHistory || c.wantHistory {
+							h.loadHistory(c)
+						}
 						if t, _ := agent.ParseKey(c.model); t == tool && len(c.waiting) > 0 {
 							h.start(c)
 						}

@@ -271,3 +271,97 @@ func TestClientMirrorsQuotaNoCredentials(t *testing.T) {
 		t.Fatalf("mirrored quota = %+v", s.Quotas[0])
 	}
 }
+
+type observingStateReader struct {
+	*host.Host
+	stateCalls   atomic.Int32
+	summaryCalls atomic.Int32
+	turnsCalls   atomic.Int32
+}
+
+func (o *observingStateReader) State() agio.State {
+	o.stateCalls.Add(1)
+	return o.Host.State()
+}
+
+func (o *observingStateReader) StateSummary() agio.State {
+	o.summaryCalls.Add(1)
+	return o.Host.StateSummary()
+}
+
+func (o *observingStateReader) ConversationTurns(id string, sinceRev uint64) (string, uint64, []*transcript.Turn, bool, bool) {
+	o.turnsCalls.Add(1)
+	return o.Host.ConversationTurns(id, sinceRev)
+}
+
+func TestServeUsesStateReaderAndMirrorsMetadata(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	obs := &observingStateReader{Host: h}
+
+	server, conn := net.Pipe()
+	go Serve(obs, server, "secret")
+	c, err := Connect(conn, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	waitFor(t, c, func(s agio.State) bool { return s.Ready() })
+
+	// Create two conversations; send to both so each gets turns.
+	id1, err := c.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2, err := c.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(id1, agio.Message{Text: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(id2, agio.Message{Text: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	s := waitFor(t, c, func(s agio.State) bool {
+		c1, c2 := s.Conversation(id1), s.Conversation(id2)
+		return c1 != nil && c2 != nil && !c1.Running && !c2.Running &&
+			c1.TurnCount == 1 && c2.TurnCount == 1 &&
+			c1.LastTurn != nil && c1.LastTurn.Status == transcript.Completed &&
+			c2.LastTurn != nil && c2.LastTurn.Status == transcript.Completed
+	})
+	if !s.Conversation(id1).HistoryLoaded || !s.Conversation(id2).HistoryLoaded {
+		t.Fatalf("HistoryLoaded not mirrored: %+v %+v", s.Conversation(id1), s.Conversation(id2))
+	}
+
+	// Serve must have used StateSummary instead of State.
+	if got := obs.stateCalls.Load(); got != 0 {
+		t.Fatalf("Serve called State() %d times instead of StateSummary()", got)
+	}
+	if got := obs.summaryCalls.Load(); got == 0 {
+		t.Fatal("Serve never called StateSummary()")
+	}
+
+	// Updating only conversation 1's title must not clone turns for either conversation.
+	turnsBefore := obs.turnsCalls.Load()
+	renamed := "Renamed"
+	if err := c.Choose(id1, agio.Choice{Title: &renamed}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, c, func(s agio.State) bool { return s.Conversation(id1).Title == renamed })
+	if got := obs.turnsCalls.Load(); got != turnsBefore {
+		t.Fatalf("ConversationTurns called %d extra times on title change, want 0", got-turnsBefore)
+	}
+
+	// Unloading id1 on the host propagates HistoryLoaded=false and clears turns while preserving TurnCount and LastTurn.
+	h.UnloadHistory(id1)
+	s = waitFor(t, c, func(s agio.State) bool {
+		conv := s.Conversation(id1)
+		return conv != nil && !conv.HistoryLoaded && len(conv.Turns) == 0
+	})
+	conv1 := s.Conversation(id1)
+	if conv1.TurnCount != 1 || conv1.LastTurn == nil || conv1.LastTurn.Status != transcript.Completed {
+		t.Fatalf("metadata lost over wire after unload: %+v", conv1)
+	}
+}

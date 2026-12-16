@@ -4,8 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"time"
+
+	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 // SessionHistory is the active branch of a saved session.
@@ -76,4 +81,84 @@ func parseSession(r io.Reader) (SessionHistory, error) {
 		}
 	}
 	return history, nil
+}
+
+// readSessionEvents stream-parses a session JSONL file into settled events
+// along the active branch without retaining raw messages or unbounded tool
+// results across the whole file.
+func readSessionEvents(path string) ([]agent.Event, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return parseSessionEvents(f)
+}
+
+func parseSessionEvents(r io.Reader) ([]agent.Event, error) {
+	type entry struct {
+		Type     string   `json:"type"`
+		ID       string   `json:"id"`
+		ParentID *string  `json:"parentId"`
+		Message  *Message `json:"message"`
+	}
+	type historyNode struct {
+		parent string
+		events []agent.Event
+	}
+	byID := map[string]historyNode{}
+	leaf := ""
+	br := bufio.NewReaderSize(r, 64*1024)
+	for {
+		line, err := br.ReadBytes('\n')
+		if line = bytes.TrimSpace(line); len(line) > 0 {
+			var e entry
+			if json.Unmarshal(line, &e) == nil && e.ID != "" && e.Type != "session" {
+				node := historyNode{}
+				if e.ParentID != nil {
+					node.parent = *e.ParentID
+				}
+				if e.Type == "message" && e.Message != nil {
+					node.events = messageHistoryEvents(e.Message, func(index int) string { return fmt.Sprintf("%s-%d", e.ID, index) })
+				}
+				byID[e.ID] = node
+				leaf = e.ID
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var chain [][]agent.Event
+	for id, seen := leaf, map[string]bool{}; id != "" && !seen[id]; {
+		seen[id] = true
+		node, ok := byID[id]
+		if !ok {
+			break
+		}
+		if len(node.events) > 0 {
+			chain = append(chain, node.events)
+		}
+		id = node.parent
+	}
+	var events []agent.Event
+	for i := len(chain) - 1; i >= 0; i-- {
+		events = append(events, chain[i]...)
+	}
+	return events, nil
+}
+
+func messageHistoryEvents(m *Message, segment func(int) string) []agent.Event {
+	switch m.Role {
+	case "user":
+		return []agent.Event{{Type: agent.UserMessage, Text: m.Content.Text(), Time: time.UnixMilli(m.Timestamp)}}
+	case "assistant":
+		return assistantEvents(m, segment)
+	case "toolResult":
+		return []agent.Event{{Type: agent.ToolEnd, Segment: m.ToolCallID, Tool: m.ToolName, Text: transcript.BoundOutput(m.Content.Text()), Failed: m.IsError}}
+	}
+	return nil
 }

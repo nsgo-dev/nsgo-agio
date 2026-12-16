@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 const noToolResultNote = "[harness] this tool call has no result: the turn stopped before it returned"
@@ -369,12 +371,16 @@ func readJournal(path string) ([]agent.Event, error) {
 	br := bufio.NewReaderSize(f, 64*1024)
 	for {
 		line, err := br.ReadBytes('\n')
-		line = []byte(strings.TrimSpace(string(line)))
+		line = bytes.TrimSpace(line)
 		if len(line) > 0 {
 			var e journalEntry
 			if json.Unmarshal(line, &e) == nil {
+				text := e.Text
+				if e.Type == agent.ToolEnd || e.Type == agent.ToolOutput {
+					text = transcript.BoundOutput(text)
+				}
 				events = append(events, agent.Event{
-					Type: e.Type, Segment: e.Segment, Text: e.Text, Tool: e.Tool,
+					Type: e.Type, Segment: e.Segment, Text: text, Tool: e.Tool,
 					Preview: e.Preview, Failed: e.Failed, Aborted: e.Aborted,
 					Tokens: e.Tokens, Window: e.Window, Input: e.Input, Output: e.Output, Generating: e.Generating, Time: e.Time,
 				})

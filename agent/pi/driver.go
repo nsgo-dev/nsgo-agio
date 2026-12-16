@@ -362,26 +362,14 @@ func assistantEvents(m *Message, segment func(int) string) []agent.Event {
 
 // History reads the active branch of a saved session as settled events.
 func (d *Driver) History(cursor, dir string) ([]agent.Event, error) {
-	history, err := ReadSession(cursor)
-	if err != nil {
-		return nil, err
-	}
-	return HistoryEvents(history.Messages), nil
+	return readSessionEvents(cursor)
 }
 
 // HistoryEvents converts saved messages to events.
 func HistoryEvents(messages []Message) []agent.Event {
 	var events []agent.Event
 	for i := range messages {
-		m := &messages[i]
-		switch m.Role {
-		case "user":
-			events = append(events, agent.Event{Type: agent.UserMessage, Text: m.Content.Text(), Time: time.UnixMilli(m.Timestamp)})
-		case "assistant":
-			events = append(events, assistantEvents(m, func(index int) string { return fmt.Sprintf("h%d-%d", i, index) })...)
-		case "toolResult":
-			events = append(events, agent.Event{Type: agent.ToolEnd, Segment: m.ToolCallID, Tool: m.ToolName, Text: m.Content.Text(), Failed: m.IsError})
-		}
+		events = append(events, messageHistoryEvents(&messages[i], func(index int) string { return fmt.Sprintf("h%d-%d", i, index) })...)
 	}
 	return events
 }

@@ -32,6 +32,9 @@ const publishInterval = 33 * time.Millisecond
 // is terminated.
 const closeGrace = 3 * time.Second
 
+// defaultHistoryConcurrency caps parallel history loads when Options.HistoryConcurrency <= 0.
+const defaultHistoryConcurrency = 4
+
 // Options configure a Host.
 type Options struct {
 	// Env is the agents' environment; nil reads the login shell's.
@@ -80,6 +83,12 @@ type Options struct {
 	Home string
 	// Now is the clock, time.Now when nil.
 	Now func() time.Time
+	// HistoryConcurrency bounds how many conversations read saved history
+	// concurrently. Zero or negative defaults to 4.
+	HistoryConcurrency int
+	// LazyHistory defers reading saved history for resumed conversations
+	// until LoadHistory is called or an agent handoff needs earlier turns.
+	LazyHistory bool
 }
 
 // Host runs conversations in this process. All its state is guarded by mu;
@@ -101,6 +110,7 @@ type Host struct {
 	quotas        map[quota.Provider]*quotaState
 	conversations []*conversation
 	closed        bool
+	historySem    chan struct{}
 
 	queueMu sync.Mutex
 	queue   []func()
@@ -124,9 +134,14 @@ func New(o Options) *Host {
 	if o.Home == "" {
 		o.Home, _ = os.UserHomeDir()
 	}
+	concurrency := o.HistoryConcurrency
+	if concurrency <= 0 {
+		concurrency = defaultHistoryConcurrency
+	}
 	h := &Host{opts: o, tools: map[agent.Tool]*toolInfo{}, disabled: map[agent.Tool]bool{},
 		models: map[string]bool{}, lastModel: o.LastModel, enabledQuotas: canonicalQuotas(o.Quotas), quotas: map[quota.Provider]*quotaState{}, wake: make(chan struct{}, 1),
-		watchers: map[int]func(){}, kick: make(chan struct{}, 1), done: make(chan struct{})}
+		historySem: make(chan struct{}, concurrency),
+		watchers:   map[int]func(){}, kick: make(chan struct{}, 1), done: make(chan struct{})}
 	if o.StateDir != "" {
 		// Without the directory agents still run; only a crash's leftovers
 		// go unnoticed.
@@ -242,7 +257,12 @@ func (h *Host) Watch(fn func()) (stop func()) {
 }
 
 // State implements agio.Backend.
-func (h *Host) State() agio.State {
+func (h *Host) State() agio.State { return h.state(true) }
+
+// StateSummary implements agio.StateReader.
+func (h *Host) StateSummary() agio.State { return h.state(false) }
+
+func (h *Host) state(withTurns bool) agio.State {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := agio.State{Discovering: h.discovering > 0, LastModel: h.lastModel}
@@ -262,7 +282,7 @@ func (h *Host) State() agio.State {
 	}
 	s.Quotas = h.quotaStates()
 	for _, c := range h.conversations {
-		s.Conversations = append(s.Conversations, h.snapshot(c))
+		s.Conversations = append(s.Conversations, h.snapshot(c, withTurns))
 	}
 	return s
 }
@@ -340,7 +360,9 @@ func (h *Host) Create(o agio.Create) (string, error) {
 			cursor: o.Cursor, earlier: slices.Clone(o.Earlier), bound: resumed, created: created, updated: updated, loaded: !resumed,
 			handoff: o.Cursor == "" && len(o.Earlier) > 0}
 		h.conversations = append([]*conversation{c}, h.conversations...)
-		h.loadHistory(c)
+		if !h.opts.LazyHistory {
+			h.loadHistory(c)
+		}
 		id = c.id
 		return nil
 	})

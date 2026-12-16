@@ -40,10 +40,15 @@ type conversation struct {
 	created, updated time.Time
 	err              string
 
-	turns   []*transcript.Turn
-	current *transcript.Turn
-	loaded  bool
-	loading bool
+	turns       []*transcript.Turn
+	current     *transcript.Turn
+	loaded      bool
+	loading     bool
+	wantHistory bool
+	historyGen  uint64
+	turnCount   int
+	lastTurn    *agio.TurnSummary
+	turnsRev    uint64
 
 	session  agent.Session
 	starting bool
@@ -87,10 +92,44 @@ type pendingMessage struct {
 	queue bool
 }
 
-var _ agio.QueueController = (*Host)(nil)
+var (
+	_ agio.QueueController   = (*Host)(nil)
+	_ agio.HistoryController = (*Host)(nil)
+	_ agio.StateReader       = (*Host)(nil)
+)
 
-// snapshot copies c for State.
-func (h *Host) snapshot(c *conversation) *agio.Conversation {
+func (c *conversation) syncTurnMeta() {
+	if c.loaded {
+		c.turnCount = len(c.turns)
+	} else if len(c.turns) > c.turnCount {
+		c.turnCount = len(c.turns)
+	}
+	if n := len(c.turns); n > 0 {
+		last := c.turns[n-1]
+		c.lastTurn = &agio.TurnSummary{ID: last.ID, Status: last.Status, Err: last.Err}
+	} else if c.loaded {
+		c.lastTurn = nil
+	}
+}
+
+func (c *conversation) appendTurn(t *transcript.Turn) {
+	c.turns = append(c.turns, t)
+	if c.loaded {
+		c.turnCount = len(c.turns)
+	} else {
+		c.turnCount++
+	}
+	c.lastTurn = &agio.TurnSummary{ID: t.ID, Status: t.Status, Err: t.Err}
+	c.turnsRev++
+}
+
+func (c *conversation) touchTurns() {
+	c.syncTurnMeta()
+	c.turnsRev++
+}
+
+// snapshot copies c for State or StateSummary.
+func (h *Host) snapshot(c *conversation, withTurns bool) *agio.Conversation {
 	model, effort, tier := h.effective(c)
 	window := c.contextWindow
 	if m, ok := h.model(model); ok && window == 0 {
@@ -103,10 +142,85 @@ func (h *Host) snapshot(c *conversation) *agio.Conversation {
 			queued[i] = agio.QueuedMessage{ID: m.id, Text: m.text, Files: slices.Clone(m.files)}
 		}
 	}
-	return &agio.Conversation{ID: c.id, Title: c.title, Dir: c.dir, Model: model, Effort: effort, Tier: tier,
+	var lastTurn *agio.TurnSummary
+	if c.lastTurn != nil {
+		lt := *c.lastTurn
+		lastTurn = &lt
+	}
+	conv := &agio.Conversation{ID: c.id, Title: c.title, Dir: c.dir, Model: model, Effort: effort, Tier: tier,
 		Cursor: c.cursor, Earlier: slices.Clone(c.earlier), Bound: c.bound, Starting: c.starting, Running: c.running, Loading: c.loading, Queued: queued, Err: c.err,
 		ContextTokens: c.contextTokens, ContextWindow: window, Created: c.created, Updated: c.updated,
-		Turns: transcript.Clone(c.turns)}
+		TurnCount: c.turnCount, LastTurn: lastTurn, HistoryLoaded: c.loaded, TurnsRev: c.turnsRev}
+	if withTurns {
+		conv.Turns = transcript.Clone(c.turns)
+	}
+	return conv
+}
+
+// ConversationTurns implements agio.StateReader.
+func (h *Host) ConversationTurns(id string, sinceRev uint64) (dir string, rev uint64, turns []*transcript.Turn, changed, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.find(id)
+	if c == nil {
+		return "", 0, nil, false, false
+	}
+	if c.turnsRev == sinceRev {
+		return c.dir, c.turnsRev, nil, false, true
+	}
+	return c.dir, c.turnsRev, transcript.Clone(c.turns), true, true
+}
+
+// LoadHistory implements agio.HistoryController.
+func (h *Host) LoadHistory(id string) {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	c := h.find(id)
+	if c == nil || c.loaded || c.loading {
+		h.mu.Unlock()
+		return
+	}
+	c.wantHistory = true
+	h.loadHistory(c)
+	changed := c.loading
+	h.mu.Unlock()
+	if changed {
+		h.changed()
+	}
+}
+
+// UnloadHistory implements agio.HistoryController.
+func (h *Host) UnloadHistory(id string) {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	c := h.find(id)
+	if c == nil || c.running || c.starting || c.aborting || c.queued != nil || c.steering > 0 ||
+		len(c.pending) > 0 || len(c.waiting) > 0 || c.handoff ||
+		(c.cursor == "" && len(c.earlier) == 0) {
+		h.mu.Unlock()
+		return
+	}
+	if !c.loaded && !c.loading && len(c.turns) == 0 && !c.wantHistory {
+		h.mu.Unlock()
+		return
+	}
+	hadTurns := len(c.turns) > 0
+	c.turns = nil
+	c.loaded = false
+	c.loading = false
+	c.wantHistory = false
+	c.historyGen++
+	if hadTurns {
+		c.turnsRev++
+	}
+	h.mu.Unlock()
+	h.changed()
 }
 
 // effective resolves the conversation's model, reasoning level and tier:
@@ -183,7 +297,20 @@ func (h *Host) loadHistory(c *conversation) {
 	}
 	c.loading = true
 	dir := c.dir
+	gen := c.historyGen
 	go func() {
+		select {
+		case h.historySem <- struct{}{}:
+			defer func() { <-h.historySem }()
+		case <-h.done:
+			return
+		}
+		h.mu.Lock()
+		stale := h.closed || c.removed || c.historyGen != gen
+		h.mu.Unlock()
+		if stale {
+			return
+		}
 		var turns []*transcript.Turn
 		var tokens int64
 		var failure error
@@ -206,12 +333,21 @@ func (h *Host) loadHistory(c *conversation) {
 			t.Prompt = stripHandoff(t.Prompt)
 		}
 		h.post(func() {
-			c.loading, c.loaded = false, true
+			if c.removed || c.historyGen != gen {
+				return
+			}
+			c.loading, c.loaded, c.wantHistory = false, true, false
 			if failure != nil {
 				c.err = failure.Error()
 			}
 			// Live turns started before loading finished stay after history.
-			c.turns = append(turns, c.turns...)
+			if len(turns) > 0 {
+				c.turns = append(turns, c.turns...)
+			}
+			c.syncTurnMeta()
+			if len(turns) > 0 {
+				c.turnsRev++
+			}
 			if tokens > 0 && c.cursor != "" {
 				c.contextTokens = tokens
 			}
@@ -252,9 +388,10 @@ func (h *Host) Send(id string, m agio.Message) error {
 		files := slices.Clone(m.Files)
 		if m.Interrupt && c.session != nil && (c.running || c.aborting) {
 			t := transcript.New(newID(), text, files, now)
-			c.turns = append(c.turns, t)
+			c.appendTurn(t)
 			if c.queued != nil {
 				c.queued.turn.Finish(transcript.Cancelled, now)
+				c.touchTurns()
 			}
 			c.pending, c.steered = nil, nil
 			c.stopGen++
@@ -276,11 +413,12 @@ func (h *Host) Send(id string, m agio.Message) error {
 			if m.Interrupt || c.queued == nil {
 				if c.queued != nil {
 					c.queued.turn.Finish(transcript.Cancelled, now)
+					c.touchTurns()
 				}
 				c.pending, c.steered = nil, nil
 				c.stopGen++
 				t := transcript.New(newID(), text, files, now)
-				c.turns = append(c.turns, t)
+				c.appendTurn(t)
 				h.interrupt(c, t, text, files)
 				return nil
 			}
@@ -294,12 +432,13 @@ func (h *Host) Send(id string, m agio.Message) error {
 			}
 			// The agent is still starting: the earlier prompt never reached it.
 			prev.Finish(transcript.Cancelled, now)
+			c.touchTurns()
 			c.waiting = nil
 			c.pending, c.steered = nil, nil
 			c.stopGen++
 		}
 		t := transcript.New(newID(), text, files, now)
-		c.turns = append(c.turns, t)
+		c.appendTurn(t)
 		c.current, c.running, c.promptEcho = t, true, true
 		run := func() { h.prompt(c, text, files) }
 		if c.session != nil {
@@ -341,6 +480,10 @@ func (h *Host) start(c *conversation) {
 	if d == nil && h.lookingFor(tool) {
 		// The tool is still being looked for, as just after launch, when
 		// conversations resume: it starts once the tool is found.
+		if c.handoff && !c.loaded {
+			c.wantHistory = true
+			h.loadHistory(c)
+		}
 		return
 	}
 	if d == nil {
@@ -352,6 +495,8 @@ func (h *Host) start(c *conversation) {
 		return
 	}
 	if c.handoff && !c.loaded {
+		c.wantHistory = true
+		h.loadHistory(c)
 		return // the new agent is handed the turns once they are read
 	}
 	c.starting = true
@@ -436,6 +581,7 @@ func (h *Host) interrupt(c *conversation, next *transcript.Turn, text string, fi
 	now := h.opts.Now()
 	if t := c.current; t != nil {
 		t.Finish(transcript.Cancelled, now)
+		c.touchTurns()
 	}
 	c.current = nil
 	c.queued = &queuedPrompt{turn: next, text: text, files: files}
@@ -559,7 +705,7 @@ func (h *Host) deliverNext(c *conversation) {
 	c.pending = c.pending[1:]
 	now := h.opts.Now()
 	t := transcript.New(newID(), next.text, next.files, now)
-	c.turns = append(c.turns, t)
+	c.appendTurn(t)
 	c.current, c.running, c.promptEcho = t, true, true
 	c.updated = now
 	if c.session != nil {
@@ -634,10 +780,12 @@ func (h *Host) Stop(id string) error {
 		if q := c.queued; q != nil {
 			q.turn.Finish(transcript.Cancelled, now)
 			c.queued = nil
+			c.touchTurns()
 		}
 		if t := c.current; t != nil {
 			t.Finish(transcript.Cancelled, now)
 			c.current = nil
+			c.touchTurns()
 		}
 		c.waiting = nil
 		c.running = false
@@ -660,6 +808,7 @@ func (h *Host) failRun(c *conversation, message string) {
 		t.Err = message
 		t.Finish(transcript.Failed, h.opts.Now())
 		c.current = nil
+		c.touchTurns()
 	} else {
 		c.err = message
 	}
@@ -738,9 +887,10 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 		// new visible turn.
 		if t != nil {
 			t.Finish(transcript.Completed, now)
+			c.touchTurns()
 		}
 		t = transcript.New(newID(), text, files, now)
-		c.turns = append(c.turns, t)
+		c.appendTurn(t)
 		c.current, c.running = t, true
 	case agent.Usage:
 		if e.Tokens > 0 {
@@ -756,6 +906,7 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 				e.Time = now
 			}
 			t.Apply(e)
+			c.touchTurns()
 		}
 	case agent.Title:
 		if e.Text != "" {
@@ -773,6 +924,7 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 				status = transcript.Cancelled
 			}
 			t.Finish(status, now)
+			c.touchTurns()
 		}
 		c.current = nil
 		c.updated = now
@@ -789,6 +941,7 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 				e.Time = now
 			}
 			t.Apply(e)
+			c.touchTurns()
 		}
 	}
 }
@@ -816,7 +969,7 @@ func (h *Host) Choose(id string, ch agio.Choice) error {
 			}
 		}
 		if ch.Dir != nil {
-			if c.bound || len(c.turns) > 0 {
+			if c.bound || len(c.turns) > 0 || c.turnCount > 0 {
 				return errors.New("a conversation keeps the directory of its first message")
 			}
 			if info, err := os.Stat(*ch.Dir); err != nil || !info.IsDir() {
