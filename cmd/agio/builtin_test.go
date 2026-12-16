@@ -15,6 +15,7 @@ import (
 	"github.com/oneo-me/nsgo-agio/agent/builtin"
 	"github.com/oneo-me/nsgo-agio/chatview"
 	"github.com/oneo-me/nsgo-agio/host"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestBuiltinAgentInlineConfig(t *testing.T) {
@@ -120,7 +121,7 @@ func TestBuiltinAgentInlineConfig(t *testing.T) {
 	})
 
 	cfgs := st.get().builtinModelConfigs()
-	if len(cfgs) != 2 || cfgs[0].Provider != "OpenAI" || cfgs[0].BaseURL != baseURL || cfgs[0].APIKey != "sk-inline" || cfgs[0].Model != "gpt-5.4" || cfgs[1].Model != "my-local-model" {
+	if len(cfgs) != 2 || cfgs[0].Provider != "OpenAI" || cfgs[0].BaseURL != baseURL || cfgs[0].APIKey != "sk-inline" || cfgs[0].Model != "gpt-5.4" || cfgs[0].ContextWindow == 0 || cfgs[1].Model != "my-local-model" || cfgs[1].ContextWindow != 0 {
 		t.Fatalf("unexpected builtinModelConfigs: %+v", cfgs)
 	}
 
@@ -221,4 +222,92 @@ func TestEveryAPIServicesUseTheCLISignIn(t *testing.T) {
 	// A key written wins over the CLI's.
 	every.APIKey = " sk-own "
 	check(every, "https://api-cn.everyapi.ai/v1", "sk-own")
+}
+
+func TestBuiltinProviderConfigAPIHeadersContextWindowAndBackwardCompat(t *testing.T) {
+	// Legacy YAML without api, headers, or context_window must default API to
+	// openai-chat and look up context window from known model specs.
+	legacyYAML := `
+providers:
+  - id: p-legacy
+    agent: builtin
+    name: OpenAI
+    base_url: https://legacy.example/v1
+    api_key: sk-old
+    models:
+      - id: m1
+        model: gpt-5.4
+  - id: p-anthropic
+    agent: builtin
+    name: Anthropic
+    api: anthropic
+    api_key: sk-ant
+    headers:
+      X-Custom: val1
+    models:
+      - id: c1
+        model: claude-opus-4-6
+        context_window: 500000
+  - id: p-responses
+    agent: builtin
+    name: OpenAI Resp
+    api: openai-responses
+    base_url: https://resp.example/v1
+    models:
+      - id: r1
+        model: gpt-5.4
+  - id: p-gw
+    agent: builtin
+    name: Gateway
+    api: gateway
+    base_url: https://gw.example
+    models:
+      - id: g1
+        model: claude-sonnet-4-6
+`
+	var s settings
+	if err := yaml.Unmarshal([]byte(legacyYAML), &s); err != nil {
+		t.Fatal(err)
+	}
+	cfgs := s.builtinModelConfigs()
+	if len(cfgs) != 4 {
+		t.Fatalf("got %d configs, want 4: %+v", len(cfgs), cfgs)
+	}
+
+	// 1. Legacy defaults to APIChat and spec lookup context window.
+	if cfgs[0].API != builtin.APIChat || cfgs[0].BaseURL != "https://legacy.example/v1" || cfgs[0].ContextWindow <= 0 {
+		t.Fatalf("legacy config = %+v", cfgs[0])
+	}
+	// 2. Anthropic gets default Anthropic BaseURL, explicit ContextWindow override, and cloned Headers.
+	if cfgs[1].API != builtin.APIAnthropic || cfgs[1].BaseURL != builtin.DefaultAnthropicBaseURL ||
+		cfgs[1].ContextWindow != 500000 || cfgs[1].Headers["X-Custom"] != "val1" {
+		t.Fatalf("anthropic config = %+v", cfgs[1])
+	}
+	cfgs[1].Headers["X-Custom"] = "mutated"
+	if s.Providers[1].Headers["X-Custom"] != "val1" {
+		t.Fatalf("mutating ModelConfig.Headers leaked back into settings")
+	}
+	// 3. Responses API preserved.
+	if cfgs[2].API != builtin.APIResponses || cfgs[2].BaseURL != "https://resp.example/v1" {
+		t.Fatalf("responses config = %+v", cfgs[2])
+	}
+	// 4. Gateway API preserved.
+	if cfgs[3].API != builtin.APIGateway || cfgs[3].BaseURL != "https://gw.example" {
+		t.Fatalf("gateway config = %+v", cfgs[3])
+	}
+
+	// Round-trip YAML serialization preserves new fields.
+	out, err := yaml.Marshal(&s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roundTrip settings
+	if err := yaml.Unmarshal(out, &roundTrip); err != nil {
+		t.Fatal(err)
+	}
+	if roundTrip.Providers[1].API != string(builtin.APIAnthropic) ||
+		roundTrip.Providers[1].Headers["X-Custom"] != "val1" ||
+		roundTrip.Providers[1].Models[0].ContextWindow != 500000 {
+		t.Fatalf("YAML round-trip lost fields: %+v", roundTrip.Providers[1])
+	}
 }

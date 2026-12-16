@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 	agio "github.com/oneo-me/nsgo-agio"
 	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/oneo-me/nsgo-agio/agent/builtin"
 	"github.com/oneo-me/nsgo-agio/chatview"
 	"github.com/oneo-me/nsgo-agio/naming"
 	"github.com/oneo-me/nsgo-agio/quota"
@@ -31,22 +33,25 @@ type modelProvider struct {
 	Agent agent.Tool `yaml:"agent,omitempty"`
 	// Kind is a service's: empty for any OpenAI-compatible one, or one of
 	// serviceKinds.
-	Kind    string          `yaml:"kind,omitempty"`
-	Name    string          `yaml:"name,omitempty"`
-	BaseURL string          `yaml:"base_url,omitempty"`
-	APIKey  string          `yaml:"api_key,omitempty"`
-	Models  []providerModel `yaml:"models,omitempty"`
+	Kind    string            `yaml:"kind,omitempty"`
+	Name    string            `yaml:"name,omitempty"`
+	API     string            `yaml:"api,omitempty"`
+	BaseURL string            `yaml:"base_url,omitempty"`
+	APIKey  string            `yaml:"api_key,omitempty"`
+	Headers map[string]string `yaml:"headers,omitempty"`
+	Models  []providerModel   `yaml:"models,omitempty"`
 }
 
 // providerModel is a service's model: Model is its remote ID and Name
 // what it shows as, the ID when empty. Fetched ones came from the
 // service's list and keep its ID; the others the user wrote.
 type providerModel struct {
-	ID       string `yaml:"id"`
-	Model    string `yaml:"model,omitempty"`
-	Name     string `yaml:"name,omitempty"`
-	Fetched  bool   `yaml:"fetched,omitempty"`
-	Disabled bool   `yaml:"disabled,omitempty"`
+	ID            string `yaml:"id"`
+	Model         string `yaml:"model,omitempty"`
+	Name          string `yaml:"name,omitempty"`
+	ContextWindow int64  `yaml:"context_window,omitempty"`
+	Fetched       bool   `yaml:"fetched,omitempty"`
+	Disabled      bool   `yaml:"disabled,omitempty"`
 }
 
 // modelReference names a provider's model by their IDs.
@@ -91,6 +96,9 @@ func (p modelProvider) url() string {
 	}
 	if u := strings.TrimSpace(p.BaseURL); u != "" {
 		return u
+	}
+	if p.Agent == agent.Builtin && builtin.API(strings.TrimSpace(p.API)) == builtin.APIAnthropic {
+		return builtin.DefaultAnthropicBaseURL
 	}
 	return naming.DefaultBaseURL
 }
@@ -221,6 +229,7 @@ func (s *settings) editProvider(id string, edit func(*modelProvider)) {
 	for i := range providers {
 		if providers[i].ID == id {
 			providers[i].Models = slices.Clone(providers[i].Models)
+			providers[i].Headers = maps.Clone(providers[i].Headers)
 			edit(&providers[i])
 			s.Providers = providers
 			return
@@ -549,9 +558,42 @@ func (a *app) providerGroups(p modelProvider) []ui.SettingsGroup {
 	connection := ui.SettingsGroup{ID: "connection", Items: []ui.SettingsItem{
 		field("name", m.ProviderName(), p.Name, m.ProviderNamePlaceholder(), false, func(p *modelProvider, v string) { p.Name = v }),
 	}}
+	if p.Agent == agent.Builtin {
+		apiOptions := []ui.Option[string]{
+			{Value: string(builtin.APIChat), Label: "OpenAI Chat Completions"},
+			{Value: string(builtin.APIResponses), Label: "OpenAI Responses"},
+			{Value: string(builtin.APIAnthropic), Label: "Anthropic Messages"},
+			{Value: string(builtin.APIGateway), Label: m.ProviderApiGateway()},
+		}
+		apiSelect := ui.Select[string]{
+			Options: apiOptions,
+			Label:   m.ProviderApi(),
+			TestID:  "provider-api",
+			Style:   core.Style{Width: core.Pt(256), MaxWidth: core.Pct(100)},
+			Value: func() string {
+				if q, ok := a.provider(p.ID); ok && strings.TrimSpace(q.API) != "" {
+					return strings.TrimSpace(q.API)
+				}
+				return string(builtin.APIChat)
+			},
+			OnChange: func(v string) {
+				edit(func(p *modelProvider) { p.API = v })
+			},
+		}
+		connection.Items = append(connection.Items, ui.SettingsItem{
+			ID:       "api",
+			Title:    m.ProviderApi(),
+			Keywords: []string{a.providerName(p), "API", "OpenAI", "Responses", "Anthropic", "Gateway", "协议"},
+			Control:  apiSelect,
+		})
+	}
 	if _, ok := kindOf(p.Kind); !ok {
+		urlPlaceholder := naming.DefaultBaseURL
+		if p.Agent == agent.Builtin && builtin.API(strings.TrimSpace(p.API)) == builtin.APIAnthropic {
+			urlPlaceholder = builtin.DefaultAnthropicBaseURL
+		}
 		connection.Items = append(connection.Items,
-			field("url", m.ProviderBaseUrl(), p.BaseURL, naming.DefaultBaseURL, false, func(p *modelProvider, v string) { p.BaseURL = v }))
+			field("url", m.ProviderBaseUrl(), p.BaseURL, urlPlaceholder, false, func(p *modelProvider, v string) { p.BaseURL = v }))
 	}
 	keyPlaceholder := "sk-…"
 	if p.Kind == everyAPIKind {

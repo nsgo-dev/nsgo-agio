@@ -23,10 +23,12 @@ var ErrShutdown = errors.New("application is quitting")
 // group ID, may be given to another process. record is the file naming it,
 // if any.
 type entry struct {
-	cmd     *exec.Cmd
-	done    chan struct{}
-	reaping bool
-	record  string
+	cmd         *exec.Cmd
+	done        chan struct{}
+	reaping     bool
+	terminating bool
+	termGrace   time.Duration
+	record      string
 }
 
 var (
@@ -98,14 +100,22 @@ func WithPWD(env []string, dir string) []string {
 // group is ended before the leader is reaped, while the leader's zombie
 // keeps the group ID from being reused.
 func Wait(cmd *exec.Cmd) error {
+	return wait(cmd, true)
+}
+
+// WaitLeaveGroup reaps cmd and untracks it without ending remaining processes
+// in its group, so background jobs detached by a shell command can outlive the
+// leader while Terminate still stops the whole group on timeout or cancellation.
+func WaitLeaveGroup(cmd *exec.Cmd) error {
+	return wait(cmd, false)
+}
+
+func wait(cmd *exec.Cmd, killGroup bool) error {
 	mu.Lock()
 	e := live[cmd]
 	mu.Unlock()
 	if e != nil {
-		endExited(e)
-		mu.Lock()
-		e.reaping = true
-		mu.Unlock()
+		finishWait(e, killGroup)
 	}
 	err := cmd.Wait()
 	if e != nil {

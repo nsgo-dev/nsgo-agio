@@ -1,7 +1,6 @@
 package builtin
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,12 +9,18 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/oneo-me/nsgo-agio/agent"
 	"github.com/oneo-me/nsgo-agio/internal/childproc"
+	"github.com/oneo-me/nsgo-agio/transcript"
+)
+
+const (
+	bashMaxReadBytes  = 4 << 20 // 4MB cap when reading command output back from disk
+	bashReadEdgeBytes = 2 << 20 // 2MB head + 2MB tail when output exceeds bashMaxReadBytes
+	bashLiveInterval  = 150 * time.Millisecond
 )
 
 // shellCommand builds the platform's shell command for cmd.
@@ -39,56 +44,83 @@ func shellCommand(cmd string, env []string) *exec.Cmd {
 	return exec.Command(shell, "-lc", cmd)
 }
 
-// runBash executes command in workDir with env, recording full output to
-// outPath, streaming live output through onOutput, and killing the entire
+// runBash executes command in workDir with env, writing stdout and stderr
+// directly to outPath, tailing the file tail through onOutput while running,
+// leaving detached background jobs alive on normal exit, and killing the entire
 // process group on timeout or context cancellation.
 func runBash(ctx context.Context, command, workDir string, env []string, timeout time.Duration, outPath string, maxChars int, onOutput func(string)) (output string, failed bool, cancelled bool) {
+	output, _, failed, cancelled = runBashExec(ctx, command, workDir, env, timeout, outPath, maxChars, onOutput)
+	return output, failed, cancelled
+}
+
+func runBashExec(ctx context.Context, command, workDir string, env []string, timeout time.Duration, outPath string, maxChars int, onOutput func(string)) (output string, exitCode int, failed bool, cancelled bool) {
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-		return fmt.Sprintf("bash: could not create output directory: %v", err), true, false
+		return fmt.Sprintf("bash: could not create output directory: %v", err), 1, true, false
 	}
 	f, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
-		return fmt.Sprintf("bash: could not open output file: %v", err), true, false
+		return fmt.Sprintf("bash: could not open output file: %v", err), 1, true, false
 	}
-	_, _ = fmt.Fprintf(f, "$ %s\n", command)
+	header := fmt.Sprintf("$ %s\n", command)
+	headerLen := int64(len(header))
+	if _, err := f.WriteString(header); err != nil {
+		f.Close()
+		return fmt.Sprintf("bash: could not write output header: %v", err), 1, true, false
+	}
 
 	cmd := shellCommand(command, env)
 	cmd.Dir = workDir
 	cmd.Env = env
+	cmd.Stdout = f
+	cmd.Stderr = f
 
-	var (
-		bufMu   sync.Mutex
-		buf     bytes.Buffer
-		lastPub time.Time
-	)
-	writer := &liveWriter{
-		file: f,
-		onWrite: func(p []byte) {
-			bufMu.Lock()
-			buf.Write(p)
-			shouldEmit := onOutput != nil && time.Since(lastPub) >= 150*time.Millisecond
-			var snap string
-			if shouldEmit {
-				lastPub = time.Now()
-				snap = buf.String()
-			}
-			bufMu.Unlock()
-			if shouldEmit {
-				onOutput(snap)
-			}
-		},
-	}
-	cmd.Stdout = writer
-	cmd.Stderr = writer
-
+	started := time.Now()
 	if err := childproc.Start(cmd); err != nil {
 		f.Close()
-		return fmt.Sprintf("bash: could not start shell: %v", err), true, false
+		return fmt.Sprintf("bash: could not start shell: %v", err), 1, true, false
+	}
+
+	var (
+		stopTail chan struct{}
+		tailDone chan struct{}
+	)
+	if onOutput != nil {
+		stopTail = make(chan struct{})
+		tailDone = make(chan struct{})
+		go func() {
+			defer close(tailDone)
+			rf, err := os.Open(outPath)
+			if err != nil {
+				return
+			}
+			defer rf.Close()
+			var last string
+			emit := func() {
+				cur := readTailFromFile(rf, headerLen, transcript.MaxToolOutput)
+				if cur != "" && cur != last {
+					last = cur
+					onOutput(cur)
+				}
+			}
+			ticker := time.NewTicker(bashLiveInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					emit()
+				case <-stopTail:
+					if ctx.Err() == nil {
+						emit()
+					}
+					return
+				}
+			}
+		}()
 	}
 
 	waitCh := make(chan error, 1)
 	go func() {
-		waitCh <- childproc.Wait(cmd)
+		waitCh <- childproc.WaitLeaveGroup(cmd)
 	}()
 
 	timer := time.NewTimer(timeout)
@@ -109,17 +141,19 @@ func runBash(ctx context.Context, command, workDir string, env []string, timeout
 		childproc.Terminate(cmd, time.Second)
 		waitErr = <-waitCh
 	}
+	elapsed := time.Since(started)
 	f.Close()
 
-	bufMu.Lock()
-	raw := buf.String()
-	bufMu.Unlock()
-
-	if cancelled {
-		return "[cancelled]", true, true
+	if stopTail != nil {
+		close(stopTail)
+		<-tailDone
 	}
 
-	exitCode := 0
+	if cancelled {
+		return "[cancelled]", 1, true, true
+	}
+
+	exitCode = 0
 	if waitErr != nil {
 		var ee *exec.ExitError
 		if errors.As(waitErr, &ee) {
@@ -129,6 +163,7 @@ func runBash(ctx context.Context, command, workDir string, env []string, timeout
 		}
 	}
 
+	raw := readBashOutput(outPath, headerLen)
 	body := strings.TrimRight(raw, "\r\n")
 	if maxChars > 0 {
 		body = truncateMiddle(body, maxChars, outPath)
@@ -139,29 +174,101 @@ func runBash(ctx context.Context, command, workDir string, env []string, timeout
 	case timedOut:
 		footer = fmt.Sprintf("[timed out after %ds; process group killed]", int(timeout.Seconds()))
 		failed = true
+		if exitCode == 0 {
+			exitCode = 124
+		}
 	case exitCode != 0:
-		footer = fmt.Sprintf("[exit code %d]", exitCode)
+		footer = fmt.Sprintf("[exit code %d, %.1fs]", exitCode, elapsed.Seconds())
 		failed = true
 	default:
-		footer = "[exit code 0]"
+		footer = fmt.Sprintf("[exit code 0, %.1fs]", elapsed.Seconds())
 	}
 	if body == "" {
-		return footer, failed, false
+		return footer, exitCode, failed, false
 	}
-	return body + "\n" + footer, failed, false
+	return body + "\n" + footer, exitCode, failed, false
 }
 
-type liveWriter struct {
-	file    *os.File
-	onWrite func([]byte)
+// readTailFromFile returns up to maxBytes from the end of rf after bodyStart,
+// trimming any split multi-byte UTF-8 rune at either boundary.
+func readTailFromFile(rf *os.File, bodyStart, maxBytes int64) string {
+	info, err := rf.Stat()
+	if err != nil || info.Size() <= bodyStart {
+		return ""
+	}
+	size := info.Size()
+	start := bodyStart
+	trimmed := false
+	if maxBytes > 0 && size-bodyStart > maxBytes {
+		start = size - maxBytes
+		trimmed = true
+	}
+	buf := make([]byte, size-start)
+	n, _ := rf.ReadAt(buf, start)
+	buf = buf[:n]
+	if trimmed {
+		buf = trimUTF8Front(buf)
+	}
+	buf = trimUTF8Back(buf)
+	return string(buf)
 }
 
-func (w *liveWriter) Write(p []byte) (int, error) {
-	n, err := w.file.Write(p)
-	if n > 0 && w.onWrite != nil {
-		w.onWrite(p[:n])
+// readBashOutput reads the command output body after bodyStart from disk. When
+// the body exceeds bashMaxReadBytes, only the first and last bashReadEdgeBytes
+// are loaded into memory with an omission marker pointing to path.
+func readBashOutput(path string, bodyStart int64) string {
+	rf, err := os.Open(path)
+	if err != nil {
+		return ""
 	}
-	return n, err
+	defer rf.Close()
+	info, err := rf.Stat()
+	if err != nil || info.Size() <= bodyStart {
+		return ""
+	}
+	bodyLen := info.Size() - bodyStart
+	if bodyLen <= bashMaxReadBytes {
+		buf := make([]byte, bodyLen)
+		n, _ := rf.ReadAt(buf, bodyStart)
+		return string(buf[:n])
+	}
+
+	head := make([]byte, bashReadEdgeBytes)
+	hn, _ := rf.ReadAt(head, bodyStart)
+	head = trimUTF8Back(head[:hn])
+
+	tailOffset := info.Size() - bashReadEdgeBytes
+	if tailOffset < bodyStart {
+		tailOffset = bodyStart
+	}
+	tail := make([]byte, info.Size()-tailOffset)
+	tn, _ := rf.ReadAt(tail, tailOffset)
+	tail = trimUTF8Front(tail[:tn])
+
+	omitted := bodyLen - int64(len(head)) - int64(len(tail))
+	if omitted < 0 {
+		omitted = 0
+	}
+	return fmt.Sprintf("%s\n…[%d bytes omitted; full output: %s]…\n%s", string(head), omitted, path, string(tail))
+}
+
+func trimUTF8Front(b []byte) []byte {
+	for len(b) > 0 && !utf8.RuneStart(b[0]) {
+		b = b[1:]
+	}
+	return b
+}
+
+func trimUTF8Back(b []byte) []byte {
+	for i := 1; i <= 3 && i <= len(b); i++ {
+		if utf8.RuneStart(b[len(b)-i]) {
+			if !utf8.FullRune(b[len(b)-i:]) {
+				return b[:len(b)-i]
+			}
+			break
+		}
+	}
+	return b
 }
 
 // truncateMiddle keeps the head and tail of text when longer than limit runes,

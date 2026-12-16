@@ -1,7 +1,8 @@
 // Package builtin is Agio's built-in minimalist coding agent, modeled after
 // Microsoft FreeHand: a short runtime prompt, one shell tool, model-editable
 // context in transcript.json, per-turn status meters and automatic context
-// compaction, talking directly to OpenAI-compatible Chat Completions endpoints.
+// compaction, talking directly to OpenAI Chat Completions, OpenAI Responses,
+// and Anthropic Messages endpoints.
 package builtin
 
 import (
@@ -32,9 +33,10 @@ var DefaultEfforts = []string{"low", "medium", "high"}
 const (
 	defaultBashTimeout       = 120 * time.Second
 	defaultToolOutputMaxChar = 32_000
+	defaultCacheKeepalive    = 240 * time.Second
 )
 
-// ModelConfig configures one OpenAI-compatible model offered by Driver.
+// ModelConfig configures one model offered by Driver.
 type ModelConfig struct {
 	// ID uniquely identifies this model within the built-in agent (for example
 	// "<providerID>/<modelID>"). If empty, Model is used.
@@ -43,20 +45,33 @@ type ModelConfig struct {
 	Name string
 	// Provider groups models under the built-in agent (e.g. "OpenAI", "Local").
 	Provider string
-	// BaseURL is the OpenAI-compatible base URL; empty uses DefaultBaseURL.
+	// API selects the wire protocol; empty defaults to APIChat.
+	API API
+	// BaseURL is the API base URL; empty uses the protocol's default base URL.
 	BaseURL string
-	// APIKey is sent as a Bearer token when non-empty.
+	// APIKey is sent as the default credential when non-empty.
 	APIKey string
-	// Model is the remote model identifier sent in chat completion requests.
+	// Headers adds or overrides HTTP headers sent to the model endpoint.
+	Headers map[string]string
+	// Model is the remote model identifier sent in API requests.
 	Model string
 	// ContextWindow is the model's context window in tokens, 0 when unknown.
 	ContextWindow int64
+	// MaxTokens optionally bounds output tokens per response.
+	MaxTokens int
+	// Transport selects the Responses API transport: ""/"http" for HTTP SSE, or
+	// "websocket"/"auto" to prefer WebSocket with automatic fallback to HTTP SSE.
+	Transport string
 	// Efforts are the accepted reasoning levels; nil uses DefaultEfforts.
 	Efforts []string
 	// DefaultEffort is the default reasoning level when Efforts is non-empty.
 	DefaultEffort string
 	// Images reports whether the model accepts inline images.
 	Images bool
+}
+
+func (m ModelConfig) resolvedAPI() API {
+	return resolveAPI(m.API, m.Model)
 }
 
 func (m ModelConfig) id() string {
@@ -71,6 +86,16 @@ func (m ModelConfig) displayName() string {
 		return name
 	}
 	return strings.TrimSpace(m.Model)
+}
+
+func (m ModelConfig) contextWindow() int64 {
+	if m.ContextWindow > 0 {
+		return m.ContextWindow
+	}
+	if spec, ok := LookupModelSpec(m.Provider, m.Model); ok {
+		return spec.ContextWindow
+	}
+	return 0
 }
 
 func (m ModelConfig) endpoint() string {
@@ -95,9 +120,13 @@ type Driver struct {
 	// Env is the base login environment for shell commands and stdio MCP
 	// servers; nil falls back to shellenv.Load().
 	Env []string
-	// Client is the HTTP client used for model API calls; nil uses
-	// http.DefaultClient.
+	// Client is the HTTP client used for model API calls; nil uses a dedicated
+	// client with connection and response-header timeouts and no total request
+	// timeout so long streaming turns are not cut off.
 	Client *http.Client
+	// StreamIdleTimeout bounds how long an SSE stream may go without meaningful
+	// progress before it is aborted and handed to retry logic; zero uses 5m.
+	StreamIdleTimeout time.Duration
 	// BashTimeout is the default command timeout when a bash call omits
 	// timeout_s; zero uses 120s.
 	BashTimeout time.Duration
@@ -106,6 +135,39 @@ type Driver struct {
 	ToolOutputMaxChar int
 	// MaxTurns bounds ReAct iterations per user message; zero is unlimited.
 	MaxTurns int
+	// MaxCostUSD bounds cumulative session spend in USD; zero is unlimited.
+	// Checked before each model call and before Anthropic cache keepalive pings.
+	MaxCostUSD float64
+	// CacheKeepalive is the interval between Anthropic prompt-cache keepalive
+	// pings while a bash command runs. Zero defaults to 240s; a negative value
+	// disables keepalive.
+	CacheKeepalive time.Duration
+	// AutoCompact enables proactive context compaction before reaching the
+	// context window edge. Nil defaults to true; when false, compaction only
+	// runs as a last resort near the window edge or on API overflow errors.
+	AutoCompact *bool
+	// ProgressUpdates appends brief progress guidance to the system prompt and
+	// injects gentle [harness] reminders during long silent tool loops.
+	ProgressUpdates bool
+	// CallTraceDir, when set to a path outside the session directory, records
+	// deduplicated append-only call traces (blobs.jsonl + requests.jsonl) under
+	// <CallTraceDir>/<cursor>/.
+	CallTraceDir string
+	// ShellEnvPolicy optionally filters environment variables exposed to bash
+	// subprocesses while keeping AGIO_SESSION and explicit Set entries. Nil
+	// preserves the full session environment.
+	ShellEnvPolicy *ShellEnvPolicy
+	// Hooks optionally configures shell commands run at session lifecycle points
+	// (OnSessionStart, PreBash, PostBash, PostTurn).
+	Hooks *HooksConfig
+	// MCPDiscovery selects how MCP tools are exposed to the model: "" or "eager"
+	// injects all tool schemas upfront; "lazy" exposes a single lightweight mcp
+	// meta-tool for on-demand schema discovery and invocation.
+	MCPDiscovery string
+
+	// Internal overrides used by tests to shorten progress reminder thresholds.
+	progressSilentTurns int
+	progressSilentDur   time.Duration
 
 	envMu   sync.RWMutex
 	hostEnv []string
@@ -143,6 +205,9 @@ func (d *Driver) models() []ModelConfig {
 	for _, m := range raw {
 		if strings.TrimSpace(m.Model) == "" {
 			continue
+		}
+		if m.ContextWindow <= 0 {
+			m.ContextWindow = m.contextWindow()
 		}
 		out = append(out, m)
 	}
@@ -242,29 +307,45 @@ func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit f
 
 	env := agent.MergeEnv(d.baseEnv(), o.Env)
 	env = append(env, "AGIO_SESSION="+dir)
+	bashEnv := applyShellEnvPolicy(env, d.ShellEnvPolicy)
 
-	mcpHub, err := startMCP(context.Background(), o.MCPServers, o.Dir, env)
-	if err != nil {
-		return nil, agent.Info{}, err
-	}
+	mcpHub := startMCP(context.Background(), o.MCPServers, o.Dir, env)
+
+	providers := newProviderSet(d.httpClient(), d.streamIdleTimeout())
+	targetAPI := mc.resolvedAPI()
 
 	s := &session{
-		driver:    d,
-		cursor:    cursor,
-		dir:       o.Dir,
-		root:      dir,
-		env:       env,
-		settings:  agent.Settings{Model: mc.id(), Effort: o.Settings.Effort, Tier: o.Settings.Tier},
-		system:    buildSystemPrompt(dir, o.Dir, o.SystemPrompt, o.Skills, mcpHub),
-		mcp:       mcpHub,
-		emit:      agent.NewEmitter(onEvent),
-		onExit:    onExit,
-		meta:      sessionMeta{StartTime: time.Now().Unix()},
-		httpCli:   d.httpClient(),
-		bashLimit: d.bashTimeout(),
-		maxOut:    d.toolOutputMaxChar(),
+		driver:      d,
+		cursor:      cursor,
+		dir:         o.Dir,
+		root:        dir,
+		env:         env,
+		bashEnv:     bashEnv,
+		extraSystem: o.SystemPrompt,
+		skills:      slices.Clone(o.Skills),
+		settings:    agent.Settings{Model: mc.id(), Effort: o.Settings.Effort, Tier: o.Settings.Tier},
+		mcp:         mcpHub,
+		mcpLazy:     d.mcpLazy(),
+		hooks:       d.Hooks,
+		callTrace:   newCallTracer(d.CallTraceDir, cursor, dir),
+		emit:        agent.NewEmitter(onEvent),
+		onExit:      onExit,
+		meta:        sessionMeta{API: targetAPI, StartTime: time.Now().Unix()},
+		httpCli:     d.httpClient(),
+		bashLimit:   d.bashTimeout(),
+		maxOut:      d.toolOutputMaxChar(),
+		providers:   providers,
 	}
-	s.loadState()
+	s.loadState(targetAPI)
+	s.meta.MCPWarnings = mcpHub.warningLines()
+	if s.hooks != nil && len(s.hooks.OnSessionStart) > 0 {
+		warnings := runAdvisoryHooks(context.Background(), s.hooks, s.hooks.OnSessionStart, o.Dir, env, hookPayload{
+			Event:   "session_start",
+			Session: cursor,
+			WorkDir: o.Dir,
+		})
+		s.notes = append(s.notes, warnings...)
+	}
 	if err := s.saveTranscript(true); err != nil {
 		mcpHub.Close()
 		return nil, agent.Info{}, err
@@ -275,7 +356,7 @@ func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit f
 	info := agent.Info{
 		Cursor:        cursor,
 		Settings:      s.settings,
-		ContextWindow: mc.ContextWindow,
+		ContextWindow: mc.contextWindow(),
 		ContextTokens: s.meta.LastContextTokens,
 	}
 	return s, info, nil
@@ -294,7 +375,22 @@ func (d *Driver) httpClient() *http.Client {
 	if d.Client != nil {
 		return d.Client
 	}
-	return http.DefaultClient
+	return defaultHTTPCli
+}
+
+func (d *Driver) streamIdleTimeout() time.Duration {
+	if d.StreamIdleTimeout > 0 {
+		return d.StreamIdleTimeout
+	}
+	return defaultStreamIdleTimeout
+}
+
+func (d *Driver) autoCompact() bool {
+	return d.AutoCompact == nil || *d.AutoCompact
+}
+
+func (d *Driver) mcpLazy() bool {
+	return strings.EqualFold(strings.TrimSpace(d.MCPDiscovery), "lazy")
 }
 
 func (d *Driver) bashTimeout() time.Duration {
@@ -309,6 +405,16 @@ func (d *Driver) toolOutputMaxChar() int {
 		return d.ToolOutputMaxChar
 	}
 	return defaultToolOutputMaxChar
+}
+
+func (d *Driver) cacheKeepalive() time.Duration {
+	if d.CacheKeepalive < 0 {
+		return 0
+	}
+	if d.CacheKeepalive > 0 {
+		return d.CacheKeepalive
+	}
+	return defaultCacheKeepalive
 }
 
 func newCursor() string {
