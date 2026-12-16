@@ -529,7 +529,7 @@ func (s Source) EveryAPIRelay() (baseURL, apiKey string) {
 
 // everyAPI reads the wallet balance of the account the everyapi CLI signed in to, in US dollars as `everyapi auth status` shows it: the user's raw quota over the gateway's quota per unit.
 //
-// Without the CLI's sign-in, it reads the credit of the EVERYAPI_API_KEY key, the variable EveryAPI's quickstart names, at the official gateway.
+// Without the CLI's sign-in, it reads the account balance of the EVERYAPI_API_KEY key, the variable EveryAPI's quickstart names, at the official gateway.
 func (s Source) everyAPI(ctx context.Context) (Usage, error) {
 	creds := s.everyAPICredentials()
 	if creds.AccessToken == "" || creds.UserID <= 0 {
@@ -569,13 +569,70 @@ func (s Source) everyAPI(ctx context.Context) (Usage, error) {
 	return Usage{Balances: []Balance{{Currency: "USD", Amount: amount}}}, nil
 }
 
+// everyAPIQuotaPerUnit is the default quota units per US dollar on EveryAPI.
+const everyAPIQuotaPerUnit = 500_000
+
+// EveryAPIBalance reads an EveryAPI account balance with an explicit base URL
+// and API key from /api/usage/account. It never reads local credential files
+// or environment variables.
+func (s Source) EveryAPIBalance(ctx context.Context, baseURL, apiKey string) (Usage, error) {
+	key := strings.TrimSpace(apiKey)
+	if key == "" {
+		return Usage{}, ErrNoCredentials
+	}
+	origin := cleanBaseURL(baseURL, "")
+	origin = strings.TrimRight(strings.TrimSuffix(origin, "/v1"), "/")
+	if origin == "" {
+		origin = everyAPIOrigin
+	}
+	var body struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+		Data    struct {
+			Quota  *float64 `json:"quota"`
+			Wallet *struct {
+				Quota    *float64 `json:"quota"`
+				Currency string   `json:"currency"`
+			} `json:"wallet"`
+			Pricing *struct {
+				QuotaPerUnit float64 `json:"quota_per_unit"`
+			} `json:"pricing"`
+		} `json:"data"`
+	}
+	if err := s.get(ctx, origin+"/api/usage/account", map[string]string{"Authorization": "Bearer " + key}, &body); err != nil {
+		return Usage{}, err
+	}
+	if !body.Success {
+		return Usage{}, &StatusError{Status: http.StatusUnauthorized, Message: strings.TrimSpace(body.Message)}
+	}
+	var rawQuota float64
+	switch {
+	case body.Data.Wallet != nil && body.Data.Wallet.Quota != nil:
+		rawQuota = *body.Data.Wallet.Quota
+	case body.Data.Wallet == nil && body.Data.Quota != nil:
+		rawQuota = *body.Data.Quota
+	default:
+		return Usage{}, errors.New("no balance reported")
+	}
+	perUnit := float64(everyAPIQuotaPerUnit)
+	if body.Data.Pricing != nil && body.Data.Pricing.QuotaPerUnit > 0 {
+		perUnit = body.Data.Pricing.QuotaPerUnit
+	}
+	currency := "USD"
+	if body.Data.Wallet != nil {
+		if c := strings.TrimSpace(body.Data.Wallet.Currency); c != "" {
+			currency = c
+		}
+	}
+	return Usage{Balances: []Balance{{Currency: currency, Amount: formatUSD(rawQuota / perUnit)}}}, nil
+}
+
 // everyAPIUnlimited is the limit the gateway reports for a key without one.
 const everyAPIUnlimited = 100_000_000
 
-// Billing reads an API key's credit from an OpenAI-style billing API (such as
-// EveryAPI or compatible gateways): what is left of the key's limit, or what
-// an unlimited key spent. Usage is in US cents. It never reads local
-// credential files or environment variables.
+// Billing reads an API key's credit from an OpenAI-style billing API: what is
+// left of the key's limit, or what an unlimited key spent. Usage is in US
+// cents. It never reads local credential files or environment variables.
 func (s Source) Billing(ctx context.Context, baseURL, apiKey string) (Usage, error) {
 	key := strings.TrimSpace(apiKey)
 	if key == "" {
@@ -603,9 +660,9 @@ func (s Source) Billing(ctx context.Context, baseURL, apiKey string) (Usage, err
 	return Usage{Balances: []Balance{{Currency: "USD", Amount: formatUSD(left)}}}, nil
 }
 
-// everyAPIKey reads an API key's credit from the gateway's OpenAI-style billing endpoints.
+// everyAPIKey reads an API key's account balance from EveryAPI's usage endpoint.
 func (s Source) everyAPIKey(ctx context.Context, key string) (Usage, error) {
-	return s.Billing(ctx, s.url(EveryAPI, everyAPIOrigin+"/v1", ""), key)
+	return s.EveryAPIBalance(ctx, s.url(EveryAPI, everyAPIOrigin, ""), key)
 }
 
 // antigravity reads the weekly and five-hour limits each group of models

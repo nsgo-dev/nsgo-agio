@@ -178,7 +178,8 @@ func (a *app) quotaSettings() ui.SettingsCategory {
 }
 
 // quotaReader reads CLI accounts through read and configured model services
-// directly through quota.Source.DeepSeekBalance or quota.Source.Billing.
+// directly through quota.Source.DeepSeekBalance, quota.Source.EveryAPIBalance,
+// or quota.Source.Billing.
 func quotaReader(home string, get func() settings, read func(context.Context, []string, quota.Provider) (quota.Usage, error)) func(context.Context, []string, quota.Provider) (quota.Usage, error) {
 	return func(ctx context.Context, env []string, p quota.Provider) (quota.Usage, error) {
 		if id, ok := serviceQuotaID(p); ok {
@@ -200,7 +201,7 @@ func quotaReader(home string, get func() settings, read func(context.Context, []
 						apiKey = cliKey
 					}
 				}
-				return src.Billing(ctx, baseURL, apiKey)
+				return src.EveryAPIBalance(ctx, baseURL, apiKey)
 			default:
 				return src.Billing(ctx, svc.url(), svc.APIKey)
 			}
