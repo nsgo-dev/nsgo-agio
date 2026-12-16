@@ -18,8 +18,9 @@ import (
 
 // fakeClaude answers initialization and streams one run per user message. A
 // "Slow" message starts a run that only an interrupt settles. "Background"
-// leaves a background task that resumes the conversation when it ends, and
-// "Linger" one that only stop_task ends. Arguments are appended to args.txt
+// leaves a background task that resumes the conversation when it ends,
+// "Linger" one that only stop_task ends, and "Resumed" is preceded by the
+// turn Claude Code runs on resuming with unfinished background tasks. Arguments are appended to args.txt
 // and stopped tasks to stopped.txt beside the script, whether auto memory
 // is turned off to memory.txt, and what a command it runs sees of the
 // session's environment to env.txt.
@@ -47,8 +48,19 @@ while IFS= read -r line; do
         printf '%s\n' '{"type":"system","subtype":"task_notification","task_id":"bt1","status":"completed"}'
         printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"id":"b2"}},"parent_tool_use_id":null}'
         printf '%s\n' '{"type":"assistant","message":{"id":"b2","content":[{"type":"text","text":"checked"}]},"parent_tool_use_id":null}'
-        printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"checked"}' ;;
+        printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"checked","origin":{"kind":"task-notification"}}' ;;
       esac ;;
+    *'"text":"Resumed'*)
+      uuid=$(printf '%s' "$line" | sed 's/.*"uuid":"\([^"]*\)".*/\1/')
+      printf '%s\n' '{"type":"system","subtype":"task_notification","task_id":"bt0","status":"stopped","reason":"unfinished_at_resume"}'
+      printf '%s\n' '{"type":"command_lifecycle","command_uuid":"'"$uuid"'","state":"queued"}'
+      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"","origin":{"kind":"task-notification"}}'
+      sleep 0.2
+      printf '%s\n' '{"type":"command_lifecycle","command_uuid":"'"$uuid"'","state":"started"}'
+      printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"id":"r1"}},"parent_tool_use_id":null}'
+      printf '%s\n' '{"type":"assistant","message":{"id":"r1","content":[{"type":"text","text":"answered"}]},"parent_tool_use_id":null}'
+      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"answered"}'
+      printf '%s\n' '{"type":"command_lifecycle","command_uuid":"'"$uuid"'","state":"completed"}' ;;
     *'"text":"Slow'*)
       printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"id":"m9"}},"parent_tool_use_id":null}' ;;
     *'"text":"Ask'*)
@@ -449,6 +461,67 @@ func TestRunsLastUntilBackgroundTasksEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.settled(t, 3)
+}
+
+func TestResumeNotificationsDoNotSettleThePrompt(t *testing.T) {
+	d, _ := fakeDriver(t)
+	var r recorder
+	s, _, err := d.Start(agent.StartOptions{Dir: t.TempDir(), Cursor: "c1"}, r.add, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(time.Second)
+	for i := range 2 {
+		if err := s.Prompt(context.Background(), agent.Prompt{Text: "Resumed"}); err != nil {
+			t.Fatal(err)
+		}
+		// Each prompt carries a new UUID, or Claude Code would skip it.
+		var texts []string
+		for _, e := range r.settled(t, i+1) {
+			if e.Type == agent.TextDone {
+				texts = append(texts, e.Text)
+			}
+		}
+		if want := strings.Repeat("|answered", i+1)[1:]; strings.Join(texts, "|") != want {
+			t.Fatalf("texts before settling %d: %q", i+1, texts)
+		}
+	}
+}
+
+func TestOnlyTheStartedPromptsTurnSettles(t *testing.T) {
+	var events []agent.Event
+	s := &session{emitter: agent.NewEmitter(func(e agent.Event) { events = append(events, e) }), stream: streamState{blocks: map[string]int{}},
+		running: true, settled: make(chan struct{}), prompt: "p1"}
+	s.emitter.Open()
+	settled := func() int {
+		n := 0
+		for _, e := range events {
+			if e.Type == agent.Settled {
+				n++
+			}
+		}
+		return n
+	}
+	// A notification turn may end before the prompt is even queued, and
+	// another's lifecycle says nothing of the prompt.
+	for _, line := range []string{
+		`{"type":"result","subtype":"error_during_execution","is_error":true,"origin":{"kind":"task-notification"}}`,
+		`{"type":"command_lifecycle","command_uuid":"other","state":"started"}`,
+		`{"type":"command_lifecycle","command_uuid":"p1","state":"queued"}`,
+		`{"type":"result","subtype":"success","is_error":false,"origin":{"kind":"task-notification"}}`,
+	} {
+		s.handle(nil, []byte(line))
+	}
+	if settled() != 0 || slices.ContainsFunc(events, func(e agent.Event) bool { return e.Type == agent.Error }) {
+		t.Fatalf("a notification turn ended the run: %+v", events)
+	}
+	// Once the prompt's turn started, a notification resuming it ends the
+	// run as before.
+	s.handle(nil, []byte(`{"type":"command_lifecycle","command_uuid":"p1","state":"started"}`))
+	s.handle(nil, []byte(`{"type":"result","subtype":"success","is_error":false,"origin":{"kind":"task-notification"}}`))
+	if settled() != 1 {
+		t.Fatalf("the prompt's turn did not settle: %+v", events)
+	}
 }
 
 func TestRunTokensCountCachedInput(t *testing.T) {
