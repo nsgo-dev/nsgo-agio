@@ -17,19 +17,19 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// Agio counts its use in its Umami site, as a page under /nsgo-agio/app/
-// tagged "app": a pageview when it opens, the event "message" with the agent for each
-// message sent, and heartbeats while it is used. An install carries a
-// random ID kept in the settings, so that one install is one visitor.
-// Nothing about prompts, folders or models is sent. Builds of nsgo dev
-// (statsBuild) and test binaries report nothing, and the settings turn it
-// off.
+// Agio counts its use in the unified nsgo.dev Umami site, as a page under
+// /agio/app/ tagged "agio-app": a pageview when it opens, the event
+// "message" with the agent for each message sent, and heartbeats while it
+// is used. An install carries a random ID kept in the settings, so that
+// one install is one visitor. Nothing about prompts, folders or models is
+// sent. Builds of nsgo dev (statsBuild) and test binaries report nothing,
+// and the settings turn it off.
 const (
 	statsURL     = "https://umami.oneo.me/api/send"
-	statsWebsite = "c4801ae4-210f-4877-860d-807a8b8ed0e0"
-	statsHost    = "oneo-me.github.io"
-	statsPath    = "/nsgo-agio/app/"
-	statsTag     = "app"
+	statsWebsite = "e8174058-eb31-40f8-bf9c-4ddc9ca5f4ac"
+	statsHost    = "nsgo.dev"
+	statsPath    = "/agio/app/"
+	statsTag     = "agio-app"
 )
 
 // Umami measures a visit from its first event to its last, so Agio looks
