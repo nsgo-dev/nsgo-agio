@@ -30,4 +30,4 @@ Agio runs the CLIs it finds on the login shell's `PATH` with your own sign-ins. 
 4. [Server and clients](server.md): run agents on one computer and show them on another.
 5. [Build from source](development.md): run, build and release Agio from a checkout.
 
-The [Go reference](https://pkg.go.dev/github.com/oneo-me/nsgo-agio) lists every package and type, and [ARCHITECTURE.md](../../../ARCHITECTURE.md) maps them.
+The [Go reference](https://pkg.go.dev/github.com/nsgo-dev/nsgo-agio) lists every package and type, and [ARCHITECTURE.md](../../../ARCHITECTURE.md) maps them.

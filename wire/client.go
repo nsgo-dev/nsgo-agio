@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/quota"
-	"github.com/oneo-me/nsgo-agio/transcript"
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/quota"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 )
 
 // Client mirrors a served backend. It is an agio.Backend: its requests go

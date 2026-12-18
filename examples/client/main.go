@@ -8,10 +8,10 @@ import (
 	"os"
 
 	"github.com/nsgo-dev/nsgo"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/chatview"
+	"github.com/nsgo-dev/nsgo-agio/wire"
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/chatview"
-	"github.com/oneo-me/nsgo-agio/wire"
 )
 
 func main() {

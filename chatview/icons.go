@@ -5,11 +5,11 @@ import (
 	_ "embed"
 	"sync"
 
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/quota"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/quota"
 	ailogo "github.com/yldm-tech/ai-logo/nsgo"
 )
 

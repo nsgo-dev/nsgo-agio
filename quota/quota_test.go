@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 var now = time.Date(2026, 8, 7, 12, 0, 0, 0, time.UTC)

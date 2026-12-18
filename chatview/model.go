@@ -8,8 +8,8 @@ package chatview
 import (
 	"time"
 
+	agio "github.com/nsgo-dev/nsgo-agio"
 	"github.com/nsgo-dev/nsgo/core"
-	agio "github.com/oneo-me/nsgo-agio"
 )
 
 // Model follows a backend on the engine: State reads its latest snapshot

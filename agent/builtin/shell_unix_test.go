@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/oneo-me/nsgo-agio/transcript"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 )
 
 func TestRunBashBackgroundProcessSurvives(t *testing.T) {

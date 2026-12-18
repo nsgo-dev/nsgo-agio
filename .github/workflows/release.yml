@@ -116,4 +116,4 @@ jobs:
         continue-on-error: true
         # Outside the module, which cannot ask for a version of itself.
         working-directory: ${{ runner.temp }}
-        run: GOPROXY=https://proxy.golang.org go list -m "github.com/oneo-me/nsgo-agio@$GITHUB_REF_NAME"
+        run: GOPROXY=https://proxy.golang.org go list -m "github.com/nsgo-dev/nsgo-agio@$GITHUB_REF_NAME"

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 // CallTool calls a tool of the HTTP server m as an agent does, such as for

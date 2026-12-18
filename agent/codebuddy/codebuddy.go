@@ -5,8 +5,8 @@ package codebuddy
 import (
 	"errors"
 
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/agent/acp"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent/acp"
 )
 
 // ErrNotFound reports that codebuddy is not on the login PATH.

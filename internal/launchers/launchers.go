@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/oneo-me/nsgo-agio/internal/childproc"
+	"github.com/nsgo-dev/nsgo-agio/internal/childproc"
 )
 
 // Kinds of launcher, and the choice hiding a kind's button; an empty choice

@@ -10,9 +10,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/quota"
-	"github.com/oneo-me/nsgo-agio/transcript"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/quota"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 )
 
 // Backend runs or mirrors conversations. Its methods may be called from any

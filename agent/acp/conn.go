@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 // requestTimeout bounds requests other than prompts, which last a run.

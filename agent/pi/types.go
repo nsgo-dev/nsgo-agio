@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 // Block is one message content block: text, thinking, toolCall or image.

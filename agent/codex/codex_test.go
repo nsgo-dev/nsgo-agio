@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 // fakeCodex answers the app-server requests Agio sends, appending them to

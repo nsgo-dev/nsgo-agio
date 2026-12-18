@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://nsgo.dev/zh/agio/"><img alt="官网" src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-nsgo.dev%2Fagio-0969da"></a>
   <a href="https://github.com/nsgo-dev/nsgo-agio/releases/latest"><img alt="版本" src="https://img.shields.io/github/v/release/nsgo-dev/nsgo-agio"></a>
-  <a href="https://pkg.go.dev/github.com/oneo-me/nsgo-agio"><img alt="Go 参考文档" src="https://pkg.go.dev/badge/github.com/oneo-me/nsgo-agio.svg"></a>
+  <a href="https://pkg.go.dev/github.com/nsgo-dev/nsgo-agio"><img alt="Go 参考文档" src="https://pkg.go.dev/badge/github.com/nsgo-dev/nsgo-agio.svg"></a>
   <a href="https://nsgo.dev/sponsors/"><img alt="赞助" src="https://img.shields.io/badge/%E8%B5%9E%E5%8A%A9-nsgo.dev-ea4aaa?logo=githubsponsors&logoColor=white"></a>
 </p>
 
@@ -42,7 +42,7 @@ Agio 用你自己的登录状态运行登录 shell 的 `PATH` 中的智能体 CL
 ## 安装库
 
 ```sh
-go get github.com/oneo-me/nsgo-agio@v0.5.1
+go get github.com/nsgo-dev/nsgo-agio
 ```
 
 需要 Go 1.27，以及登录 shell 的 `PATH` 中你想使用的智能体 CLI；它们使用你自己的登录状态运行。

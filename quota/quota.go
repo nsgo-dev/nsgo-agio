@@ -26,7 +26,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 // Provider identifies an account whose limits can be read.

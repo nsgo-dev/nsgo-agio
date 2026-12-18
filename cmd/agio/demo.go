@@ -15,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/quota"
-	"github.com/oneo-me/nsgo-agio/transcript"
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/quota"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 )
 
 // AGIO_DEMO_DETAIL shows the follow-up turn alone, for the screenshot
@@ -163,7 +163,7 @@ func demoFollowUp(w demoText, start time.Time, worked time.Duration) *transcript
 	t.Apply(agent.Event{Type: agent.ToolOutput, Segment: "edit", Text: "added TestSendAfterConnectionLoss"})
 	t.Apply(agent.Event{Type: agent.ToolEnd, Segment: "edit", Tool: "edit"})
 	t.Apply(agent.Event{Type: agent.ToolStart, Segment: "bash", Tool: "bash", Preview: "go test ./wire"})
-	t.Apply(agent.Event{Type: agent.ToolOutput, Segment: "bash", Text: "ok  \tgithub.com/oneo-me/nsgo-agio/wire\t0.41s"})
+	t.Apply(agent.Event{Type: agent.ToolOutput, Segment: "bash", Text: "ok  \tgithub.com/nsgo-dev/nsgo-agio/wire\t0.41s"})
 	t.Apply(agent.Event{Type: agent.ToolEnd, Segment: "bash", Tool: "bash"})
 	t.Apply(agent.Event{Type: agent.TextDone, Segment: "final-2", Text: w.FollowAnswer})
 	t.Finish(transcript.Completed, start.Add(worked))

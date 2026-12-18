@@ -24,7 +24,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 // Tool is a tool the server offers; InputSchema is the JSON schema of its

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/quota"
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/quota"
 )
 
 // Automatic reads occur at most once per interval, because the usage

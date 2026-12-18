@@ -30,4 +30,4 @@ Agio 运行它在登录 shell 的 `PATH` 中找到的 CLI，使用你自己的�
 4. [服务端与客户端](server.md)：在一台电脑上运行智能体，在另一台上展示。
 5. [从源码构建](development.md)：从代码检出运行、构建和发布 Agio。
 
-[Go 参考文档](https://pkg.go.dev/github.com/oneo-me/nsgo-agio)列出了每个包和类型，[ARCHITECTURE.md](../../../ARCHITECTURE.md) 说明了它们的结构。
+[Go 参考文档](https://pkg.go.dev/github.com/nsgo-dev/nsgo-agio)列出了每个包和类型，[ARCHITECTURE.md](../../../ARCHITECTURE.md) 说明了它们的结构。

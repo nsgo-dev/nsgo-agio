@@ -6,14 +6,14 @@ import (
 	"path/filepath"
 	"slices"
 
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/agent/acpcli"
-	"github.com/oneo-me/nsgo-agio/agent/claude"
-	"github.com/oneo-me/nsgo-agio/agent/codebuddy"
-	"github.com/oneo-me/nsgo-agio/agent/codex"
-	"github.com/oneo-me/nsgo-agio/agent/pi"
-	"github.com/oneo-me/nsgo-agio/shellenv"
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent/acpcli"
+	"github.com/nsgo-dev/nsgo-agio/agent/claude"
+	"github.com/nsgo-dev/nsgo-agio/agent/codebuddy"
+	"github.com/nsgo-dev/nsgo-agio/agent/codex"
+	"github.com/nsgo-dev/nsgo-agio/agent/pi"
+	"github.com/nsgo-dev/nsgo-agio/shellenv"
 )
 
 // toolInfo is what looking for one tool found. A located tool keeps its

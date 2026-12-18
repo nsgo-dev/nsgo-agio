@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	agio "github.com/oneo-me/nsgo-agio"
+	agio "github.com/nsgo-dev/nsgo-agio"
 )
 
 // followGatewayModels has the models an agent lists through EveryAPI, as Claude Code does for a gateway it reaches, follow the EveryAPI providers added: one is offered while such a provider has a model of its name turned on. With no EveryAPI provider added, the agent's own switches decide.

@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent/claude"
-	"github.com/oneo-me/nsgo-agio/agent/codex"
-	"github.com/oneo-me/nsgo-agio/agent/pi"
-	"github.com/oneo-me/nsgo-agio/internal/childproc"
+	"github.com/nsgo-dev/nsgo-agio/agent/claude"
+	"github.com/nsgo-dev/nsgo-agio/agent/codex"
+	"github.com/nsgo-dev/nsgo-agio/agent/pi"
+	"github.com/nsgo-dev/nsgo-agio/internal/childproc"
 )
 
 const consoleHelperEnv = "AGIO_TEST_CONSOLE_HELPER"

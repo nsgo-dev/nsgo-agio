@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 // Driver is a fake Claude Code with the models opus and haiku, or the
