@@ -4,12 +4,12 @@ import (
 	"slices"
 	"strings"
 
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/chatview/locales"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/nsgo-dev/nsgo/ui/chat"
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/chatview/locales"
 )
 
 // newTaskPane is New task's page: the draft's composer in the middle of

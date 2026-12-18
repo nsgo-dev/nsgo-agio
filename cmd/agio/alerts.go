@@ -11,10 +11,10 @@ import (
 	"sync"
 	"sync/atomic"
 
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/cmd/agio/locales"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 	"github.com/nsgo-dev/nsgo/core"
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/cmd/agio/locales"
-	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 // alerts plays a sound and shows a notification, as the settings prefer,

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 func TestAgentsOnBeforeProvidersAreCarriedOver(t *testing.T) {

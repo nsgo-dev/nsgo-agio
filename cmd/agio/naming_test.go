@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/transcript"
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 )
 
 // titledBackend is a Backend with conversations that Choose renames.

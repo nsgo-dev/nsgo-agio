@@ -13,7 +13,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/oneo-me/nsgo-agio/quota"
+	"github.com/nsgo-dev/nsgo-agio/quota"
 )
 
 func TestPiModelsJSON(t *testing.T) {

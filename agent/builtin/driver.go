@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/shellenv"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/shellenv"
 )
 
 // DefaultBaseURL is used when a ModelConfig leaves BaseURL empty.

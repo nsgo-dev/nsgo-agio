@@ -10,10 +10,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nsgo-dev/nsgo-agio/agent"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
-	"github.com/oneo-me/nsgo-agio/agent"
 )
 
 // Agio runs pi with a configuration folder of its own (piAgentDirEnv),

@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 func TestAlertsWhenAnAgentStops(t *testing.T) {

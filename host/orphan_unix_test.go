@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/internal/fakeagent"
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/internal/fakeagent"
 )
 
 // processDriver is the fake agent, beside which each session runs a real

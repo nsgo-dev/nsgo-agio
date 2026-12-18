@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/internal/childproc"
-	"github.com/oneo-me/nsgo-agio/transcript"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/internal/childproc"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 )
 
 const (

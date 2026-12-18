@@ -3,6 +3,9 @@ package chatview
 import (
 	"runtime"
 
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/chatview/locales"
+	"github.com/nsgo-dev/nsgo-agio/quota"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	menus "github.com/nsgo-dev/nsgo/desktop/locales"
@@ -10,9 +13,6 @@ import (
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/nsgo-dev/nsgo/updater"
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/chatview/locales"
-	"github.com/oneo-me/nsgo-agio/quota"
 )
 
 // App is a window of Model's conversations as tasks in a sidebar beside

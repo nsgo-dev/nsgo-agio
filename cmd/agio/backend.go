@@ -7,12 +7,12 @@ import (
 	"os"
 	"path/filepath"
 
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/agent/builtin"
-	"github.com/oneo-me/nsgo-agio/host"
-	"github.com/oneo-me/nsgo-agio/quota"
-	"github.com/oneo-me/nsgo-agio/shellenv"
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent/builtin"
+	"github.com/nsgo-dev/nsgo-agio/host"
+	"github.com/nsgo-dev/nsgo-agio/quota"
+	"github.com/nsgo-dev/nsgo-agio/shellenv"
 )
 
 // shownFirst is the task the window opens on, "" for New task.

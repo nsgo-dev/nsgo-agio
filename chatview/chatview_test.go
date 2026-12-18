@@ -15,19 +15,19 @@ import (
 	"testing"
 	"time"
 
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/chatview/locales"
+	"github.com/nsgo-dev/nsgo-agio/host"
+	"github.com/nsgo-dev/nsgo-agio/internal/fakeagent"
+	"github.com/nsgo-dev/nsgo-agio/quota"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	menus "github.com/nsgo-dev/nsgo/desktop/locales"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"github.com/nsgo-dev/nsgo/ui"
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/chatview/locales"
-	"github.com/oneo-me/nsgo-agio/host"
-	"github.com/oneo-me/nsgo-agio/internal/fakeagent"
-	"github.com/oneo-me/nsgo-agio/quota"
-	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 // TestMain hands the main thread to the platform under nsgo test -target.

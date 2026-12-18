@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 // buildSystemPrompt constructs FreeHand's minimal runtime description (~200

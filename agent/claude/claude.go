@@ -17,8 +17,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/internal/childproc"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/internal/childproc"
 )
 
 // ErrNotFound reports that claude is not on the login PATH.

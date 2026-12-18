@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/internal/fakeagent"
-	"github.com/oneo-me/nsgo-agio/transcript"
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/internal/fakeagent"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 )
 
 func newSwitchingHost(t *testing.T, claude, codex *fakeagent.Driver) *Host {

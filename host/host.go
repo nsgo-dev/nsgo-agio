@@ -18,10 +18,10 @@ import (
 	"sync"
 	"time"
 
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/internal/childproc"
-	"github.com/oneo-me/nsgo-agio/quota"
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/internal/childproc"
+	"github.com/nsgo-dev/nsgo-agio/quota"
 )
 
 // publishInterval coalesces change reports, so a streamed reply reaches

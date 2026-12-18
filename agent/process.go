@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/internal/childproc"
+	"github.com/nsgo-dev/nsgo-agio/internal/childproc"
 )
 
 // ErrClosed reports a request to a process that has exited or been closed.

@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
+	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/chatview/locales"
+	"github.com/nsgo-dev/nsgo-agio/quota"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/i18n"
 	"github.com/nsgo-dev/nsgo/ui"
 	"github.com/nsgo-dev/nsgo/ui/chat"
-	agio "github.com/oneo-me/nsgo-agio"
-	"github.com/oneo-me/nsgo-agio/chatview/locales"
-	"github.com/oneo-me/nsgo-agio/quota"
 )
 
 // quotaRows are an account's limits as rows: a bar of what is left for

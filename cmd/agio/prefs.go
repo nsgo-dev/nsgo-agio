@@ -8,13 +8,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nsgo-dev/nsgo-agio/chatview"
+	"github.com/nsgo-dev/nsgo-agio/cmd/agio/locales"
+	"github.com/nsgo-dev/nsgo-agio/internal/launchers"
+	"github.com/nsgo-dev/nsgo-agio/quota"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
-	"github.com/oneo-me/nsgo-agio/chatview"
-	"github.com/oneo-me/nsgo-agio/cmd/agio/locales"
-	"github.com/oneo-me/nsgo-agio/internal/launchers"
-	"github.com/oneo-me/nsgo-agio/quota"
 )
 
 // app is the window's side of the settings: their pages and what applies

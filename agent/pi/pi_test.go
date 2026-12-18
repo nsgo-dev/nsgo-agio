@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/transcript"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 )
 
 func TestReadSessionFollowsActiveBranch(t *testing.T) {

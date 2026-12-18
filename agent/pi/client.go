@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/internal/childproc"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/internal/childproc"
 )
 
 // RequestTimeout bounds a command response. Prompt responses arrive on

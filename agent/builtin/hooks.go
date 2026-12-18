@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/internal/childproc"
+	"github.com/nsgo-dev/nsgo-agio/internal/childproc"
 )
 
 const (

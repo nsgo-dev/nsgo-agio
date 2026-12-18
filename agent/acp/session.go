@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/transcript"
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 )
 
 // abortTimeout bounds the wait for a cancelled prompt's response.

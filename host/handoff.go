@@ -3,7 +3,7 @@ package host
 import (
 	"strings"
 
-	"github.com/oneo-me/nsgo-agio/transcript"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 )
 
 // The turns handed to an agent a conversation switched to open its first

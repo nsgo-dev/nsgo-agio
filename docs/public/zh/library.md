@@ -6,7 +6,7 @@ order: 30
 ---
 
 ```sh
-go get github.com/oneo-me/nsgo-agio
+go get github.com/nsgo-dev/nsgo-agio
 ```
 
 这个库需要 Go 1.27，视图需要一个 [NSGo](https://nsgo.dev/zh/) 应用，另外需要登录 shell 的 `PATH` 中有你想用的智能体 CLI；它用你自己的登录状态运行它们。

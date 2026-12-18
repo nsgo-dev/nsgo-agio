@@ -3,7 +3,7 @@ package main
 import (
 	"slices"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 // migrateAgents carries settings kept before agents were added as

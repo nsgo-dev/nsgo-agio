@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 // TestMain runs the test binary as a fake ACP agent when asked to.

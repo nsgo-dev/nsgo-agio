@@ -3,10 +3,10 @@ package main
 import (
 	"log"
 
+	"github.com/nsgo-dev/nsgo-agio/internal/launchers"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
-	"github.com/oneo-me/nsgo-agio/internal/launchers"
 )
 
 // The size of the title bar's buttons and their icons.

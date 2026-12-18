@@ -1,4 +1,4 @@
-module github.com/oneo-me/nsgo-agio
+module github.com/nsgo-dev/nsgo-agio
 
 go 1.27.5
 

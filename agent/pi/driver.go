@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oneo-me/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
 // Driver runs pi through its RPC mode as an agent.Driver.

@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://nsgo.dev/agio/"><img alt="Website" src="https://img.shields.io/badge/Website-nsgo.dev%2Fagio-0969da"></a>
   <a href="https://github.com/nsgo-dev/nsgo-agio/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/nsgo-dev/nsgo-agio"></a>
-  <a href="https://pkg.go.dev/github.com/oneo-me/nsgo-agio"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/oneo-me/nsgo-agio.svg"></a>
+  <a href="https://pkg.go.dev/github.com/nsgo-dev/nsgo-agio"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/nsgo-dev/nsgo-agio.svg"></a>
   <a href="https://nsgo.dev/sponsors/"><img alt="Sponsors" src="https://img.shields.io/badge/Sponsors-nsgo.dev-ea4aaa?logo=githubsponsors&logoColor=white"></a>
 </p>
 
@@ -42,7 +42,7 @@ Agio runs the agent CLIs on the login shell's `PATH` with your own sign-ins. It 
 ## Install the library
 
 ```sh
-go get github.com/oneo-me/nsgo-agio@v0.5.1
+go get github.com/nsgo-dev/nsgo-agio
 ```
 
 It needs Go 1.27 and the agent CLIs you want on the login shell's `PATH`; it runs them with your own sign-ins.

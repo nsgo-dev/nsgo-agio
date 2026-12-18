@@ -6,7 +6,7 @@ order: 30
 ---
 
 ```sh
-go get github.com/oneo-me/nsgo-agio
+go get github.com/nsgo-dev/nsgo-agio
 ```
 
 The library needs Go 1.27 and an [NSGo](https://nsgo.dev/) app for its views, and the agent CLIs you want on the login shell's `PATH`; it runs them with your own sign-ins.

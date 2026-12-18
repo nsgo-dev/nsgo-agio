@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
+	agio "github.com/nsgo-dev/nsgo-agio"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
-	agio "github.com/oneo-me/nsgo-agio"
 )
 
 // state is what Agio keeps of its window and tasks between runs, apart from

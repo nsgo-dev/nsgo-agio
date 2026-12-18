@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/chatview/locales"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui/chat"
-	"github.com/oneo-me/nsgo-agio/agent"
-	"github.com/oneo-me/nsgo-agio/chatview/locales"
-	"github.com/oneo-me/nsgo-agio/transcript"
 )
 
 // activityKind maps tool names, which drivers align with pi's built-in
