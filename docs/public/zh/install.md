@@ -25,8 +25,8 @@ Agio 每天检查 GitHub 上是否有新版本，**检查更新…** 会立即�
 
 | 系统 | 有新版本时 |
 | --- | --- |
-| macOS、Windows | 就地安装 |
-| Linux | 打开发布页面 |
+| macOS、Windows | 就地安装；Agio 所在文件夹只读时打开发布页面 |
+| Linux | 替换 AppImage，或在输入密码后安装发布中的 Debian 或 Arch 软件包；其他情况打开发布页面 |
 
 更新日志在 [GitHub Releases](https://github.com/nsgo-dev/nsgo-agio/releases)。
 

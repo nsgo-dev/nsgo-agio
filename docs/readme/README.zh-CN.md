@@ -35,7 +35,7 @@ Agio 有两种身份：
 
 ## 下载
 
-从[最新版本](https://github.com/nsgo-dev/nsgo-agio/releases/latest)下载适用于 macOS、Windows 或 Linux 的 Agio，支持 arm64 与 x64。它会从 GitHub Release 自动更新：macOS 和 Windows 上直接安装，Linux 上打开发布页面。
+从[最新版本](https://github.com/nsgo-dev/nsgo-agio/releases/latest)下载适用于 macOS、Windows 或 Linux 的 Agio，支持 arm64 与 x64。它会从 GitHub Release 自动更新；无法替换自身时（例如由发行版安装的软件包）则打开发布页面。
 
 Agio 用你自己的登录状态运行登录 shell 的 `PATH` 中的智能体 CLI。它会向 Umami 发送匿名使用统计：何时打开和使用，以及消息发给了哪些智能体，从不包含提示词或文件夹。`nsgo dev` 运行的构建不发送，也可在设置中关闭。
 

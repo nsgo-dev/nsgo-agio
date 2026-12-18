@@ -27,11 +27,19 @@ func init() {
 type Messages struct {
 	lang, hc string
 	mark     bool
+	overlay  *i18n.Overlay
 }
 
 // In returns the messages in the catalog's language that suits locale
 // best, as zh-Hant suits zh-TW, else in the source language.
 func In(locale string) Messages { return Messages{lang: Catalog.Match(locale)} }
+
+// In returns the messages in the catalog's language that suits locale
+// best, keeping msgs's surface overrides and hour cycle.
+func (msgs Messages) In(locale string) Messages {
+	msgs.lang = Catalog.MatchOverlay(msgs.overlay, locale)
+	return msgs
+}
 
 // For returns the messages in the language the app shows under cx
 // (i18n.Language), their times as the user reads them; a binding that
@@ -39,9 +47,12 @@ func In(locale string) Messages { return Messages{lang: Catalog.Match(locale)} }
 //
 //go:noinline
 func For(cx *core.Scope) Messages {
-	msgs := In(i18n.Language(cx))
-	msgs.hc = cx.Env().LocaleSettings().HourCycle
-	return msgs
+	overlay := Catalog.Overlay(cx)
+	return Messages{
+		lang:    Catalog.MatchFor(cx, i18n.Language(cx)),
+		hc:      cx.Env().LocaleSettings().HourCycle,
+		overlay: overlay,
+	}
 }
 
 // Parameters names the parameters of each message that has some, by
@@ -390,12 +401,28 @@ func (msgs Messages) text(i int) string {
 	}
 	st := suppliedTexts.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if st != nil {
-			if t := (*st)[lang]; t != nil && t[i] != "" {
-				return t[i]
+		if lang != "" {
+			if msgs.overlay != nil {
+				if s, ok := msgs.overlay.Text(lang, keyOfText[i]); ok {
+					return s
+				}
 			}
-		}
-		if lang == "" {
+			if st != nil {
+				if t := (*st)[lang]; t != nil && t[i] != "" {
+					return t[i]
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if s, ok := msgs.overlay.Text(Source, keyOfText[i]); ok {
+					return s
+				}
+			}
+			if st != nil {
+				if t := (*st)[Source]; t != nil && t[i] != "" {
+					return t[i]
+				}
+			}
 			return textsEn.At(i)
 		}
 		if t := texts(lang); t != nil {
@@ -411,7 +438,24 @@ func (msgs Messages) text(i int) string {
 //
 //go:noinline
 func textFor(cx *core.Scope, i int) string {
-	return In(i18n.Language(cx)).text(i)
+	overlay := Catalog.Overlay(cx)
+	return Messages{lang: Catalog.MatchFor(cx, i18n.Language(cx)), overlay: overlay}.text(i)
+}
+
+// Register the catalog's message schema for runtime partial merges.
+func init() {
+	Catalog.Define(keyOfText[:],
+		i18n.MessageSpec{Key: "taskSoundPreview", Params: []i18n.Param{{Name: "sound", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "automaticLauncher", Params: []i18n.Param{{Name: "app", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "launcherMissing", Params: []i18n.Param{{Name: "app", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "openIn", Params: []i18n.Param{{Name: "app", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "removeProviderModel", Params: []i18n.Param{{Name: "model", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "enableModel", Params: []i18n.Param{{Name: "model", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "enableProviderModels", Params: []i18n.Param{{Name: "provider", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "fetchModelsFailed", Params: []i18n.Param{{Name: "reason", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "providerModelsCount", Params: []i18n.Param{{Name: "count", Kind: i18n.ParamInt}, {Name: "enabled", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "namingFailed", Params: []i18n.Param{{Name: "reason", Kind: i18n.ParamString}}},
+	)
 }
 
 // Supply adds the messages t has in lang to the catalog, over its own.
@@ -843,9 +887,27 @@ func (msgs Messages) TaskSoundPreview(sound string) string {
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if s != nil {
-			if f := (*s)[lang].TaskSoundPreview; f != nil {
-				return f(sound)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "taskSoundPreview", sound); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].TaskSoundPreview; f != nil {
+					return f(sound)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "taskSoundPreview", sound); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].TaskSoundPreview; f != nil {
+					return f(sound)
+				}
 			}
 		}
 		switch lang {
@@ -975,9 +1037,27 @@ func (msgs Messages) AutomaticLauncher(app string) string {
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if s != nil {
-			if f := (*s)[lang].AutomaticLauncher; f != nil {
-				return f(app)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "automaticLauncher", app); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].AutomaticLauncher; f != nil {
+					return f(app)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "automaticLauncher", app); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].AutomaticLauncher; f != nil {
+					return f(app)
+				}
 			}
 		}
 		switch lang {
@@ -1000,9 +1080,27 @@ func (msgs Messages) LauncherMissing(app string) string {
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if s != nil {
-			if f := (*s)[lang].LauncherMissing; f != nil {
-				return f(app)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "launcherMissing", app); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].LauncherMissing; f != nil {
+					return f(app)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "launcherMissing", app); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].LauncherMissing; f != nil {
+					return f(app)
+				}
 			}
 		}
 		switch lang {
@@ -1032,9 +1130,27 @@ func (msgs Messages) OpenIn(app string) string {
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if s != nil {
-			if f := (*s)[lang].OpenIn; f != nil {
-				return f(app)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "openIn", app); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].OpenIn; f != nil {
+					return f(app)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "openIn", app); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].OpenIn; f != nil {
+					return f(app)
+				}
 			}
 		}
 		switch lang {
@@ -1182,9 +1298,27 @@ func (msgs Messages) RemoveProviderModel(model string) string {
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if s != nil {
-			if f := (*s)[lang].RemoveProviderModel; f != nil {
-				return f(model)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "removeProviderModel", model); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].RemoveProviderModel; f != nil {
+					return f(model)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "removeProviderModel", model); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].RemoveProviderModel; f != nil {
+					return f(model)
+				}
 			}
 		}
 		switch lang {
@@ -1214,9 +1348,27 @@ func (msgs Messages) EnableModel(model string) string {
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if s != nil {
-			if f := (*s)[lang].EnableModel; f != nil {
-				return f(model)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "enableModel", model); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].EnableModel; f != nil {
+					return f(model)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "enableModel", model); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].EnableModel; f != nil {
+					return f(model)
+				}
 			}
 		}
 		switch lang {
@@ -1241,9 +1393,27 @@ func (msgs Messages) EnableProviderModels(provider string) string {
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if s != nil {
-			if f := (*s)[lang].EnableProviderModels; f != nil {
-				return f(provider)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "enableProviderModels", provider); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].EnableProviderModels; f != nil {
+					return f(provider)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "enableProviderModels", provider); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].EnableProviderModels; f != nil {
+					return f(provider)
+				}
 			}
 		}
 		switch lang {
@@ -1282,9 +1452,27 @@ func (msgs Messages) FetchModelsFailed(reason string) string {
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if s != nil {
-			if f := (*s)[lang].FetchModelsFailed; f != nil {
-				return f(reason)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "fetchModelsFailed", reason); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].FetchModelsFailed; f != nil {
+					return f(reason)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "fetchModelsFailed", reason); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].FetchModelsFailed; f != nil {
+					return f(reason)
+				}
 			}
 		}
 		switch lang {
@@ -1348,9 +1536,27 @@ func (msgs Messages) ProviderModelsCount(count int, enabled int) string {
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if s != nil {
-			if f := (*s)[lang].ProviderModelsCount; f != nil {
-				return f(count, enabled)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "providerModelsCount", count, enabled); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].ProviderModelsCount; f != nil {
+					return f(count, enabled)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "providerModelsCount", count, enabled); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].ProviderModelsCount; f != nil {
+					return f(count, enabled)
+				}
 			}
 		}
 		switch lang {
@@ -1562,9 +1768,27 @@ func (msgs Messages) NamingFailed(reason string) string {
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if s != nil {
-			if f := (*s)[lang].NamingFailed; f != nil {
-				return f(reason)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "namingFailed", reason); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].NamingFailed; f != nil {
+					return f(reason)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "namingFailed", reason); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].NamingFailed; f != nil {
+					return f(reason)
+				}
 			}
 		}
 		switch lang {

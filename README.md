@@ -35,7 +35,7 @@ Agio is two things:
 
 ## Download
 
-Download Agio for macOS, Windows or Linux, on arm64 or x64, from the [latest release](https://github.com/nsgo-dev/nsgo-agio/releases/latest). It updates itself from GitHub's releases: on macOS and Windows it installs them, and on Linux it opens the release.
+Download Agio for macOS, Windows or Linux, on arm64 or x64, from the [latest release](https://github.com/nsgo-dev/nsgo-agio/releases/latest). It updates itself from GitHub's releases, or opens the release where it cannot replace itself, such as a package your distribution installed.
 
 Agio runs the agent CLIs on the login shell's `PATH` with your own sign-ins. It sends anonymous usage statistics to Umami: when it is open and used, and which agents messages go to, never prompts or folders. Builds run with `nsgo dev` send nothing, and its settings turn them off.
 
