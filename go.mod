@@ -3,7 +3,8 @@ module github.com/oneo-me/nsgo-agio
 go 1.27.5
 
 require (
-	github.com/nsgo-dev/nsgo v0.6.1-nightly.20261211.0.20261211154404-7edc2c6f6934
+	github.com/nsgo-dev/nsgo v0.7.0
+	github.com/yldm-tech/ai-logo/nsgo v1.22.0
 	go.yaml.in/yaml/v3 v3.0.6
 )
 
@@ -25,7 +26,6 @@ require (
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/sergi/go-diff v1.4.5 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
-	github.com/yldm-tech/ai-logo/nsgo v1.22.0 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	github.com/yuin/goldmark v1.8.7 // indirect
 	golang.org/x/crypto v0.61.0 // indirect

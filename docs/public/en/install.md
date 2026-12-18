@@ -25,8 +25,8 @@ Agio checks GitHub for a newer release daily, and **Check for Updates…** check
 
 | System | A new release |
 | --- | --- |
-| macOS, Windows | Installs in place |
-| Linux | Opens its release page |
+| macOS, Windows | Installs in place, or opens its release page when Agio's folder is read-only |
+| Linux | Replaces the AppImage, or installs the release's Debian or Arch package after asking for your password; otherwise opens its release page |
 
 Release notes are on [GitHub Releases](https://github.com/nsgo-dev/nsgo-agio/releases).
 

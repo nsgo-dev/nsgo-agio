@@ -74,12 +74,12 @@ jobs:
 
       - name: Build Agio
         env:
-          # Signs the installers and the appcasts; without it macOS and
-          # Windows get no appcast and stop updating.
+          # Signs the installers, the release manifest and the legacy
+          # appcasts; without it releases stop updating.
           NSGO_UPDATES_KEY: ${{ secrets.NSGO_UPDATES_KEY }}
         run: |
           [ -n "$NSGO_UPDATES_KEY" ] || { echo "Set the NSGO_UPDATES_KEY secret"; exit 1; }
-          go tool nsgo build cmd/agio
+          go tool nsgo build -release-notes "$RUNNER_TEMP/notes.md" cmd/agio
 
       - name: Publish the release
         env:
@@ -88,12 +88,13 @@ jobs:
         run: |
           # GitHub lists a release's assets in the order they were uploaded,
           # so they go up one at a time: the install scripts and installers
-          # first, then the appcasts and checksums updates and the scripts
-          # read. The release stays a draft until all are there, as
-          # releases/latest/download must never miss an appcast.
+          # first, then the release manifest, its notes, the appcasts of
+          # NSGo 0.6 builds and the checksums the scripts read. The release
+          # stays a draft until all are there, as releases/latest/download
+          # must never miss a manifest or an appcast.
           order() {
             for pattern in 'install.sh' 'install.ps1' '*.dmg' '*-setup.exe' '*.AppImage' '*.AppImage.zsync' '*.deb' '*.pkg.tar.gz' \
-              'appcast-*.xml' '*.sha256'; do
+              'nsgo-update.yaml' 'nsgo-update-notes-*.md' 'appcast-*.xml' '*.sha256'; do
               find . -maxdepth 1 -type f -name "$pattern" | sort
             done
           }
