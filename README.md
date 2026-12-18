@@ -7,20 +7,14 @@
 
 <p align="center">
   <strong>English</strong> |
-  <a href="README.zh-CN.md">简体中文</a>
+  <a href="docs/readme/README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
   <a href="https://nsgo.dev/agio/"><img alt="Website" src="https://img.shields.io/badge/Website-nsgo.dev%2Fagio-0969da"></a>
-  <a href="https://github.com/oneo-me/nsgo-agio/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/oneo-me/nsgo-agio"></a>
+  <a href="https://github.com/nsgo-dev/nsgo-agio/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/nsgo-dev/nsgo-agio"></a>
   <a href="https://pkg.go.dev/github.com/oneo-me/nsgo-agio"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/oneo-me/nsgo-agio.svg"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/oneo-me"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-oneo--me-181717?logo=github&logoColor=white"></a>
-  <a href="https://oneo.me"><img alt="Blog" src="https://img.shields.io/badge/Blog-oneo.me-0969da"></a>
-  <a href="https://x.com/oneo666"><img alt="X" src="https://img.shields.io/badge/X-%40oneo666-000000?logo=x&logoColor=white"></a>
-  <a href="https://github.com/sponsors/oneo-me"><img alt="GitHub Sponsors" src="https://img.shields.io/badge/GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white"></a>
+  <a href="https://nsgo.dev/sponsors/"><img alt="Sponsors" src="https://img.shields.io/badge/Sponsors-nsgo.dev-ea4aaa?logo=githubsponsors&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -41,7 +35,7 @@ Agio is two things:
 
 ## Download
 
-Download Agio for macOS, Windows or Linux, on arm64 or x64, from the [latest release](https://github.com/oneo-me/nsgo-agio/releases/latest). It updates itself from GitHub's releases: on macOS and Windows it installs them, and on Linux it opens the release.
+Download Agio for macOS, Windows or Linux, on arm64 or x64, from the [latest release](https://github.com/nsgo-dev/nsgo-agio/releases/latest). It updates itself from GitHub's releases: on macOS and Windows it installs them, and on Linux it opens the release.
 
 Agio runs the agent CLIs on the login shell's `PATH` with your own sign-ins. It sends anonymous usage statistics to Umami: when it is open and used, and which agents messages go to, never prompts or folders. Builds run with `nsgo dev` send nothing, and its settings turn them off.
 
@@ -100,7 +94,7 @@ The [docs](https://nsgo.dev/agio/docs/) guide using Agio and building with the l
 
 Run `go tool nsgo check` and `go tool nsgo test` from the repository root. See [AGENTS.md](AGENTS.md) for how changes are made.
 
-Release notes are on [GitHub Releases](https://github.com/oneo-me/nsgo-agio/releases), and bugs and plans in [GitHub Issues](https://github.com/oneo-me/nsgo-agio/issues).
+Release notes are on [GitHub Releases](https://github.com/nsgo-dev/nsgo-agio/releases), and bugs and plans in [GitHub Issues](https://github.com/nsgo-dev/nsgo-agio/issues).
 
 ## License
 

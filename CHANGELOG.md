@@ -6,4 +6,4 @@ Release notes of published versions are on [GitHub Releases](https://github.com/
 
 ### Added
 
-- Paste screenshots or drop files into the composer to send them with a message; images go to models that see them. (#30 by @houko)
+- Paste screenshots or drop files into the composer to send them with a message. (#30 by @houko)

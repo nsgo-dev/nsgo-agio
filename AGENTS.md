@@ -25,9 +25,10 @@ Run `go tool nsgo check` and `go tool nsgo test` from the repository root, and `
 - Avoid secondary labels and descriptions that restate a heading or value; let the layout explain.
 - Write only what code and comments cannot show: purpose, boundaries and reasons, not names, fields, defaults or step-by-step behavior.
 - Keep each document within its budget; check its size after editing and trim it when over.
-- Record completed user-visible outcomes as one-clause bullets crediting each pull request's author, such as `(#12 by @alice)`, in a kebab-case fragment under `changelog.d/` headed by its Keep a Changelog type, never directly in `CHANGELOG.md`.
-- A release folds `changelog.d/` into a `## [X.Y.Z] - YYYY-MM-DD` section of `CHANGELOG.md`; remove that section once its GitHub Release is live.
+- Record completed user-visible outcomes in a kebab-case fragment under `changelog.d/`, never directly in `CHANGELOG.md`, grouping related pull requests into one fragment.
+- Write each fragment bullet as one sentence of at most 120 characters on plain user impact, crediting each pull request's author, such as `(#12 by @alice)`.
+- A release rewrites `CHANGELOG.md` from `changelog.d/` as one `## [X.Y.Z] - YYYY-MM-DD` section, replacing the previous one; GitHub Releases keep the history.
 - Track planned work in GitHub Issues, never in a roadmap file.
 - Repair documents you touch instead of only appending to them.
-- Keep `README.md` and `README.zh-CN.md` equivalent; everything else, including code comments, is English.
+- Keep `README.md` and its translations under `docs/readme/` equivalent; everything else, including code comments, is English.
 - Keep documentation on the code branch and reconcile it during merges.
