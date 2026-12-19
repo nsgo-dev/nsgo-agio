@@ -62,7 +62,7 @@ Set them for every agent in `host.Options` or for one conversation in `agio.Crea
 - **MCP servers** over stdio or streamable HTTP, beside the CLI's own.
 - **Environment** set over the agent's, seen by the commands it runs.
 
-`host.Options.NoMemory` turns off the memory Claude Code, CodeBuddy Code and Codex keep across sessions, for an app that keeps its own.
+`host.Options.NoMemory` turns off the memory Claude Code, CodeBuddy Code and Codex keep across sessions, for an app that keeps its own. `host.Options.NoBuiltinSkills` turns off the built-in and cloud-synced skills Claude Code and Codex load by default while keeping user and host skills.
 
 To offer your app's own functions as tools, the `mcp` package serves them on the loopback interface behind a token only your agents get:
 

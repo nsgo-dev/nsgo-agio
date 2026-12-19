@@ -21,6 +21,8 @@ import (
 // interrupt completes. What a command it runs sees of the session's
 // environment goes to env.txt.
 const fakeCodex = `#!/bin/sh
+echo "$*" >> "$(dirname "$0")/args.txt"
+while [ "$1" = "-c" ]; do shift 2; done
 [ "$1" = "app-server" ] || exit 2
 sh -c 'echo "$AGIO_TEST_TASK $PATH"' >> "$(dirname "$0")/env.txt"
 while IFS= read -r line; do
@@ -102,6 +104,38 @@ func TestNoMemoryTurnsOffMemoriesForTheAppServer(t *testing.T) {
 	}
 }
 
+func TestNoBuiltinSkillsTurnsOffBundledSkillsForTheAppServer(t *testing.T) {
+	d := &Driver{Path: "codex"}
+	if args := d.command("").Args[1:]; !slices.Equal(args, []string{"app-server", "--stdio"}) {
+		t.Fatalf("default args: %q", args)
+	}
+	d.NoBuiltinSkills = true
+	if args := d.command("").Args[1:]; !slices.Equal(args, []string{"-c", "skills.bundled.enabled=false", "app-server", "--stdio"}) {
+		t.Fatalf("args without builtin skills: %q", args)
+	}
+	d.NoMemory = true
+	if args := d.command("").Args[1:]; !slices.Equal(args, []string{"-c", "features.memories=false", "-c", "skills.bundled.enabled=false", "app-server", "--stdio"}) {
+		t.Fatalf("args without memories and builtin skills: %q", args)
+	}
+
+	// End-to-end launch preserves host extraRoots while disabling bundled skills.
+	fd := fakeDriver(t)
+	fd.NoBuiltinSkills = true
+	s, _, err := fd.Start(agent.StartOptions{Dir: t.TempDir(), Skills: []string{"/skills/review"}}, func(agent.Event) {}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(time.Second)
+	rawArgs, _ := os.ReadFile(filepath.Join(filepath.Dir(fd.Path), "args.txt"))
+	if strings.TrimSpace(string(rawArgs)) != "-c skills.bundled.enabled=false app-server --stdio" {
+		t.Fatalf("launched args: %q", rawArgs)
+	}
+	requests, _ := os.ReadFile(filepath.Join(filepath.Dir(fd.Path), "requests.txt"))
+	if !strings.Contains(string(requests), `"extraRoots":["/skills/review"]`) {
+		t.Fatalf("requests missing extraRoots: %s", requests)
+	}
+}
+
 func TestEnvReachesTheAppServerAndItsCommands(t *testing.T) {
 	d := fakeDriver(t)
 	env := map[string]string{"AGIO_TEST_TASK": "t1", "PATH": "/opt/test/bin:$PATH"}
@@ -180,6 +214,10 @@ func TestSessionStreamsInterruptsAndReadsHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close(time.Second)
+	rawArgs, _ := os.ReadFile(filepath.Join(filepath.Dir(d.Path), "args.txt"))
+	if strings.TrimSpace(string(rawArgs)) != "app-server --stdio" {
+		t.Fatalf("default args: %q", rawArgs)
+	}
 	requests, _ := os.ReadFile(filepath.Join(filepath.Dir(d.Path), "requests.txt"))
 	roots, start := strings.Index(string(requests), `"extraRoots":["/skills/review"]`), strings.Index(string(requests), `"method":"thread/start"`)
 	if !strings.Contains(string(requests), `"developerInstructions":"Be brief"`) || roots < 0 || roots > start ||

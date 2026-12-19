@@ -51,6 +51,10 @@ type Driver struct {
 	Env  []string
 	// NoMemory turns off Claude Code's auto memory.
 	NoMemory bool
+	// NoBuiltinSkills turns off Claude Code's built-in bundled skills,
+	// cloud-synced claude.ai skills and built-in plugin skills while
+	// preserving user skills, user plugins and host skills.
+	NoBuiltinSkills bool
 }
 
 func (d *Driver) Tool() agent.Tool { return agent.Claude }

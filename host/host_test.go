@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,8 @@ import (
 
 	agio "github.com/nsgo-dev/nsgo-agio"
 	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent/claude"
+	"github.com/nsgo-dev/nsgo-agio/agent/codex"
 	"github.com/nsgo-dev/nsgo-agio/internal/fakeagent"
 	"github.com/nsgo-dev/nsgo-agio/quota"
 	"github.com/nsgo-dev/nsgo-agio/transcript"
@@ -1321,4 +1324,49 @@ func TestRememberedModelAppliesOnceItsToolIsFound(t *testing.T) {
 	}
 	close(slow.found)
 	waitFor(t, h, func(s agio.State) bool { return !s.Discovering && s.Conversation(id).Model == "codex:haiku" })
+}
+
+func TestNoBuiltinSkillsWiresDiscoveredDriversAndLeavesSuppliedAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a Unix shell")
+	}
+	bin := t.TempDir()
+	for _, name := range []string{"claude", "codex"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := []string{"PATH=" + bin}
+
+	// Discovered drivers receive h.opts.NoBuiltinSkills (false by default, true when enabled).
+	for _, want := range []bool{false, true} {
+		h := &Host{opts: Options{Home: t.TempDir(), NoBuiltinSkills: want}}
+		cInfo := h.discoverTool(agent.Claude, env)
+		cd, ok := cInfo.driver.(*claude.Driver)
+		if !ok || cd.NoBuiltinSkills != want {
+			t.Fatalf("claude NoBuiltinSkills (want %v): driver=%#v err=%v", want, cInfo.driver, cInfo.err)
+		}
+		xInfo := h.discoverTool(agent.Codex, env)
+		xd, ok := xInfo.driver.(*codex.Driver)
+		if !ok || xd.NoBuiltinSkills != want {
+			t.Fatalf("codex NoBuiltinSkills (want %v): driver=%#v err=%v", want, xInfo.driver, xInfo.err)
+		}
+	}
+
+	// Drivers supplied in Options.Drivers are left untouched.
+	suppliedClaude := &claude.Driver{Path: filepath.Join(bin, "claude"), NoBuiltinSkills: false}
+	suppliedCodex := &codex.Driver{Path: filepath.Join(bin, "codex"), NoBuiltinSkills: false}
+	h := &Host{opts: Options{
+		Home:            t.TempDir(),
+		NoBuiltinSkills: true,
+		Drivers: map[agent.Tool]agent.Driver{
+			agent.Claude: suppliedClaude,
+			agent.Codex:  suppliedCodex,
+		},
+	}}
+	_ = h.discoverTool(agent.Claude, env)
+	_ = h.discoverTool(agent.Codex, env)
+	if suppliedClaude.NoBuiltinSkills || suppliedCodex.NoBuiltinSkills {
+		t.Fatalf("supplied drivers were mutated: claude=%v codex=%v", suppliedClaude.NoBuiltinSkills, suppliedCodex.NoBuiltinSkills)
+	}
 }
