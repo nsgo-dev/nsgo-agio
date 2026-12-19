@@ -117,8 +117,8 @@ func (s *session) args() []string {
 	if s.settings.Effort != "" {
 		args = append(args, "--effort", s.settings.Effort)
 	}
-	if s.settings.Tier == fastTier.ID {
-		args = append(args, "--settings", `{"fastMode":true}`)
+	if settings := s.settingsJSON(); settings != "" {
+		args = append(args, "--settings", settings)
 	}
 	if s.system != "" {
 		args = append(args, "--append-system-prompt", s.system)
@@ -134,6 +134,30 @@ func (s *session) args() []string {
 		return append(args, "--resume", s.id)
 	}
 	return append(args, "--session-id", s.id)
+}
+
+// settingsJSON builds the --settings JSON for a launch, or returns "" when no
+// session settings are needed. When NoBuiltinSkills is enabled on the driver,
+// it disables Claude Code's built-in bundled skills, cloud-synced claude.ai
+// skills and the built-in plugin-authoring skill while preserving user skills,
+// user plugins and --plugin-dir host skills, folding in fast mode when selected.
+func (s *session) settingsJSON() string {
+	cfg := map[string]any{}
+	if s.driver != nil && s.driver.NoBuiltinSkills {
+		cfg["disableBundledSkills"] = true
+		cfg["syncClaudeAiSkills"] = false
+		cfg["enabledPlugins"] = map[string]bool{
+			"cc-plugin-plugin-authoring@builtin": false,
+		}
+	}
+	if s.settings.Tier == fastTier.ID {
+		cfg["fastMode"] = true
+	}
+	if len(cfg) == 0 {
+		return ""
+	}
+	data, _ := json.Marshal(cfg)
+	return string(data)
 }
 
 // launch starts a process; the caller holds no lock.

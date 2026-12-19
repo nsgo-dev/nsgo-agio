@@ -302,8 +302,99 @@ func TestFastModeRelaunchesWithItsFlagSettings(t *testing.T) {
 	args, _ := os.ReadFile(filepath.Join(dir, "args.txt"))
 	lines := strings.Split(strings.TrimSpace(string(args)), "\n")
 	fast := `--settings {"fastMode":true}`
-	if len(lines) != 2 || !strings.Contains(lines[0], fast) || strings.Contains(lines[1], fast) {
+	if len(lines) != 2 || !strings.Contains(lines[0], fast) || strings.Contains(lines[1], "--settings") {
 		t.Fatalf("launches: %q", lines)
+	}
+}
+
+func TestNoBuiltinSkillsTurnsOffBuiltinAndSyncedSkills(t *testing.T) {
+	parseSettings := func(args []string) (map[string]any, bool) {
+		t.Helper()
+		var raw string
+		count := 0
+		for i := 0; i < len(args); i++ {
+			if args[i] == "--settings" && i+1 < len(args) {
+				raw = args[i+1]
+				count++
+			}
+		}
+		if count == 0 {
+			return nil, false
+		}
+		if count != 1 {
+			t.Fatalf("expected at most 1 --settings flag, got %d in %q", count, args)
+		}
+		var cfg map[string]any
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+			t.Fatalf("invalid --settings JSON %q: %v", raw, err)
+		}
+		return cfg, true
+	}
+
+	// Default (NoBuiltinSkills: false) preserves existing args unchanged.
+	s := &session{driver: &Driver{}, id: "sid", plugin: "/tmp/host-plugin"}
+	if cfg, ok := parseSettings(s.args()); ok {
+		t.Fatalf("default launch unexpectedly passed --settings: %#v", cfg)
+	}
+	s.settings.Tier = fastTier.ID
+	if cfg, ok := parseSettings(s.args()); !ok || len(cfg) != 1 || cfg["fastMode"] != true {
+		t.Fatalf("default fastMode settings: %#v (ok=%v)", cfg, ok)
+	}
+
+	// Opt-in (NoBuiltinSkills: true) disables bundled/synced/builtin-plugin skills
+	// and merges cleanly with fastMode while keeping --plugin-dir.
+	s.driver.NoBuiltinSkills = true
+	s.settings.Tier = ""
+	baseArgs := s.args()
+	base, ok := parseSettings(baseArgs)
+	if !ok || base["disableBundledSkills"] != true || base["syncClaudeAiSkills"] != false {
+		t.Fatalf("base settings: %#v (ok=%v)", base, ok)
+	}
+	if _, hasFast := base["fastMode"]; hasFast {
+		t.Fatalf("unexpected fastMode in base settings: %#v", base)
+	}
+	plugins, _ := base["enabledPlugins"].(map[string]any)
+	if plugins["cc-plugin-plugin-authoring@builtin"] != false {
+		t.Fatalf("enabledPlugins: %#v", plugins)
+	}
+	if idx := slices.Index(baseArgs, "--plugin-dir"); idx < 0 || baseArgs[idx+1] != "/tmp/host-plugin" {
+		t.Fatalf("missing --plugin-dir in %q", baseArgs)
+	}
+
+	s.settings.Tier = fastTier.ID
+	fast, ok := parseSettings(s.args())
+	if !ok || fast["disableBundledSkills"] != true || fast["syncClaudeAiSkills"] != false || fast["fastMode"] != true {
+		t.Fatalf("fast settings: %#v (ok=%v)", fast, ok)
+	}
+	fastPlugins, _ := fast["enabledPlugins"].(map[string]any)
+	if fastPlugins["cc-plugin-plugin-authoring@builtin"] != false {
+		t.Fatalf("fast enabledPlugins: %#v", fastPlugins)
+	}
+
+	// End-to-end launch + fastMode toggle relaunch with fake CLI.
+	d, dir := fakeDriver(t)
+	d.NoBuiltinSkills = true
+	var r recorder
+	sess, _, err := d.Start(agent.StartOptions{Dir: t.TempDir(), Settings: agent.Settings{Model: "opus", Tier: "fast"}}, r.add, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close(time.Second)
+	if err := sess.Prompt(context.Background(), agent.Prompt{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	r.settled(t, 1)
+	sess.Configure(context.Background(), agent.Settings{Model: "opus"})
+	if err := sess.Prompt(context.Background(), agent.Prompt{Text: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	r.settled(t, 2)
+	rawArgs, _ := os.ReadFile(filepath.Join(dir, "args.txt"))
+	lines := strings.Split(strings.TrimSpace(string(rawArgs)), "\n")
+	wantFast := `--settings {"disableBundledSkills":true,"enabledPlugins":{"cc-plugin-plugin-authoring@builtin":false},"fastMode":true,"syncClaudeAiSkills":false}`
+	wantNormal := `--settings {"disableBundledSkills":true,"enabledPlugins":{"cc-plugin-plugin-authoring@builtin":false},"syncClaudeAiSkills":false}`
+	if len(lines) != 2 || !strings.Contains(lines[0], wantFast) || !strings.Contains(lines[1], wantNormal) || strings.Contains(lines[1], `"fastMode"`) {
+		t.Fatalf("launches with NoBuiltinSkills: %q", lines)
 	}
 }
 

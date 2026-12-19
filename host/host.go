@@ -73,6 +73,11 @@ type Options struct {
 	// their CLI can: Claude Code's and CodeBuddy Code's auto memory and
 	// Codex's memories. Drivers given in Drivers are left as they are.
 	NoMemory bool
+	// NoBuiltinSkills turns off the built-in and cloud-synced skills
+	// agents load by default where their CLI can without hiding user or
+	// host skills: Claude Code and Codex. Drivers given in Drivers are
+	// left as they are.
+	NoBuiltinSkills bool
 	// StateDir is where the agents' process groups are recorded while
 	// they run. New first terminates those an earlier process left
 	// running there, such as after a crash, so a resumed session never has

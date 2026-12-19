@@ -40,12 +40,20 @@ type Driver struct {
 	// NoMemory turns off Codex's memories, which a user's configuration
 	// may turn on.
 	NoMemory bool
+	// NoBuiltinSkills turns off Codex's bundled system skills while
+	// preserving user skills and host extraRoots skills.
+	NoBuiltinSkills bool
 }
 
 func (d *Driver) Tool() agent.Tool { return agent.Codex }
 
 func (d *Driver) command(dir string) *exec.Cmd {
 	args := []string{"app-server", "--stdio"}
+	if d.NoBuiltinSkills {
+		// Disable Codex's bundled system skills while preserving user skills
+		// and extraRoots host skills.
+		args = append([]string{"-c", "skills.bundled.enabled=false"}, args...)
+	}
 	if d.NoMemory {
 		// The app server extracts memories as it starts, so the whole
 		// process runs without them.
