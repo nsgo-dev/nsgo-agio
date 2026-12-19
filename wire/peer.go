@@ -167,7 +167,10 @@ func (p *Peer) dispatch(m Message) {
 // Call sends a request and waits for its response, decoding its result
 // into result unless nil.
 func (p *Peer) Call(ctx context.Context, method string, params, result any) error {
-	ch, err := p.Send(method, params)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	id, ch, err := p.send(method, params)
 	if err != nil {
 		return err
 	}
@@ -175,6 +178,9 @@ func (p *Peer) Call(ctx context.Context, method string, params, result any) erro
 	case m, ok := <-ch:
 		return Decode(m, ok, result)
 	case <-ctx.Done():
+		p.mu.Lock()
+		delete(p.pending, id)
+		p.mu.Unlock()
 		return ctx.Err()
 	}
 }
@@ -182,25 +188,33 @@ func (p *Peer) Call(ctx context.Context, method string, params, result any) erro
 // Send sends a request without waiting; its response arrives on the
 // channel, which closes without one if the connection ends first.
 func (p *Peer) Send(method string, params any) (<-chan Message, error) {
+	_, ch, err := p.send(method, params)
+	return ch, err
+}
+
+func (p *Peer) send(method string, params any) (uint64, <-chan Message, error) {
 	data, err := json.Marshal(params)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	ch := make(chan Message, 1)
 	p.mu.Lock()
 	if p.err != nil {
 		err := p.err
 		p.mu.Unlock()
-		return nil, err
+		return 0, nil, err
 	}
 	p.next++
 	id := p.next
 	p.pending[id] = ch
 	p.mu.Unlock()
 	if err := p.write(Message{ID: id, Method: method, Params: data}); err != nil {
-		return nil, err
+		p.mu.Lock()
+		delete(p.pending, id)
+		p.mu.Unlock()
+		return 0, nil, err
 	}
-	return ch, nil
+	return id, ch, nil
 }
 
 // Decode reads a response received from a channel of Send into result.
