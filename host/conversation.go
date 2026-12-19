@@ -40,15 +40,17 @@ type conversation struct {
 	created, updated time.Time
 	err              string
 
-	turns       []*transcript.Turn
-	current     *transcript.Turn
-	loaded      bool
-	loading     bool
-	wantHistory bool
-	historyGen  uint64
-	turnCount   int
-	lastTurn    *agio.TurnSummary
-	turnsRev    uint64
+	turns         []*transcript.Turn
+	current       *transcript.Turn
+	loaded        bool
+	loading       bool
+	wantHistory   bool
+	historyGen    uint64
+	savedTurns    int
+	hasSavedTurns bool
+	turnCount     int
+	lastTurn      *agio.TurnSummary
+	turnsRev      uint64
 
 	session  agent.Session
 	starting bool
@@ -211,6 +213,13 @@ func (h *Host) UnloadHistory(id string) {
 		return
 	}
 	hadTurns := len(c.turns) > 0
+	if c.loaded {
+		c.savedTurns = len(c.turns)
+		c.hasSavedTurns = true
+	} else if hadTurns {
+		c.savedTurns = 0
+		c.hasSavedTurns = false
+	}
 	c.turns = nil
 	c.loaded = false
 	c.loading = false
@@ -276,8 +285,9 @@ func (h *Host) loadHistory(c *conversation) {
 		return
 	}
 	type source struct {
-		d      agent.Driver
-		cursor string
+		d       agent.Driver
+		cursor  string
+		current bool
 	}
 	var sources []source
 	sessions := slices.Clone(c.earlier)
@@ -292,7 +302,7 @@ func (h *Host) loadHistory(c *conversation) {
 			return // retried when the tool is discovered
 		}
 		if d != nil && s.Cursor != "" {
-			sources = append(sources, source{d, s.Cursor})
+			sources = append(sources, source{d, s.Cursor, current})
 		}
 	}
 	c.loading = true
@@ -312,9 +322,13 @@ func (h *Host) loadHistory(c *conversation) {
 			return
 		}
 		var turns []*transcript.Turn
+		currentStart := -1
 		var tokens int64
 		var failure error
 		for _, s := range sources {
+			if s.current {
+				currentStart = len(turns)
+			}
 			events, err := s.d.History(s.cursor, dir)
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				failure = err
@@ -329,6 +343,9 @@ func (h *Host) loadHistory(c *conversation) {
 				}
 			}
 		}
+		if currentStart < 0 {
+			currentStart = len(turns)
+		}
 		for _, t := range turns {
 			t.Prompt = stripHandoff(t.Prompt)
 		}
@@ -340,6 +357,8 @@ func (h *Host) loadHistory(c *conversation) {
 			if failure != nil {
 				c.err = failure.Error()
 			}
+			turns = trimLoadedHistory(turns, currentStart, c.turns, c.steered, c.savedTurns, c.hasSavedTurns)
+			c.savedTurns, c.hasSavedTurns = 0, false
 			// Live turns started before loading finished stay after history.
 			if len(turns) > 0 {
 				c.turns = append(turns, c.turns...)
@@ -356,6 +375,114 @@ func (h *Host) loadHistory(c *conversation) {
 			}
 		})
 	}()
+}
+
+// trimLoadedHistory removes trailing current-session turns from loaded that are
+// already represented by live turns in c.turns or in-flight steered messages.
+// Turns before currentStart belong to earlier sessions and are never removed.
+func trimLoadedHistory(loaded []*transcript.Turn, currentStart int, live []*transcript.Turn, steered []pendingMessage, savedTurns int, hasSavedTurns bool) []*transcript.Turn {
+	if len(live) == 0 || currentStart >= len(loaded) {
+		return loaded
+	}
+	if hasSavedTurns {
+		extraStart := max(currentStart, savedTurns)
+		if extraStart >= len(loaded) {
+			return loaded
+		}
+		return loaded[:extraStart+trimSuffixStart(loaded[extraStart:], live, steered, false)]
+	}
+	return loaded[:currentStart+trimSuffixStart(loaded[currentStart:], live, steered, true)]
+}
+
+// trimSuffixStart returns the index in extra where the longest trailing suffix
+// matching an ordered subsequence of live (followed by steered) begins. When
+// matchContent is true, each historical turn must also be content-compatible
+// with the live turn it matches so an unrelated older turn with the same prompt
+// is not dropped.
+func trimSuffixStart(extra []*transcript.Turn, live []*transcript.Turn, steered []pendingMessage, matchContent bool) int {
+	for start := range extra {
+		if matchesLiveSubsequence(extra[start:], live, steered, matchContent) {
+			return start
+		}
+	}
+	return len(extra)
+}
+
+func matchesLiveSubsequence(suffix []*transcript.Turn, live []*transcript.Turn, steered []pendingMessage, matchContent bool) bool {
+	li, si := 0, 0
+	for _, h := range suffix {
+		matched := false
+		for li < len(live) {
+			l := live[li]
+			li++
+			if (!matchContent && matchesPrompt(h.Prompt, l.Prompt)) || (matchContent && histMatchesLive(h, l)) {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			continue
+		}
+		for si < len(steered) {
+			sm := steered[si]
+			si++
+			if !matchContent {
+				if matchesPrompt(h.Prompt, sm.text) {
+					matched = true
+					break
+				}
+			} else if matchesPrompt(h.Prompt, sm.text) && len(h.Segments) == 0 && h.Err == "" && h.Status != transcript.Cancelled {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func histMatchesLive(h, l *transcript.Turn) bool {
+	if !matchesPrompt(h.Prompt, l.Prompt) {
+		return false
+	}
+	if h.Err != "" && h.Err != l.Err {
+		return false
+	}
+	if h.Status == transcript.Cancelled && l.Status != transcript.Cancelled {
+		return false
+	}
+	if len(h.Segments) > len(l.Segments) {
+		return false
+	}
+	for i, hs := range h.Segments {
+		if !segmentMatches(hs, l.Segments[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func segmentMatches(histSeg, liveSeg *transcript.Segment) bool {
+	if histSeg.Kind != liveSeg.Kind {
+		return false
+	}
+	switch histSeg.Kind {
+	case transcript.Tool:
+		if histSeg.Tool != liveSeg.Tool {
+			return false
+		}
+		if histSeg.Preview != "" && histSeg.Preview != liveSeg.Preview {
+			return false
+		}
+		if histSeg.Text != "" && !strings.HasPrefix(liveSeg.Text, histSeg.Text) {
+			return false
+		}
+		return true
+	default:
+		return strings.HasPrefix(liveSeg.Text, histSeg.Text)
+	}
 }
 
 // Send implements agio.Backend.
@@ -1020,6 +1147,7 @@ func (h *Host) switchAgent(c *conversation, tool agent.Tool) error {
 		go s.Close(closeGrace)
 	}
 	c.cursor, c.session, c.sentSettings, c.contextTokens = "", nil, agent.Settings{}, 0
+	c.savedTurns, c.hasSavedTurns = 0, false
 	c.handoff = len(c.turns) > 0 || len(c.earlier) > 0
 	return nil
 }

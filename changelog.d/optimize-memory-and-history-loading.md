@@ -5,3 +5,7 @@
 ### Changed
 
 - Use less memory loading saved histories and serving them to remote clients. (#46 by @oneo-me)
+
+### Fixed
+
+- Avoid duplicating live turns when reloading unloaded or lazy conversation histories. (#53 by @oneo-me)
