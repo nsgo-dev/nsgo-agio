@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -590,50 +591,297 @@ func toolText(raw json.RawMessage) string {
 	return strings.Join(parts, "\n")
 }
 
-// History reads a saved session by loading it in a new process, which
+// historyIdleTimeout bounds how long a pooled history process stays warm
+// after inactivity.
+const historyIdleTimeout = time.Minute
+
+// historyCloseGrace bounds the wait for a history process to exit after its
+// stdin closes.
+const historyCloseGrace = time.Second
+
+var _ io.Closer = (*Driver)(nil)
+
+// SetPoolHistory enables or disables keeping a warm history process across
+// History calls.
+func (d *Driver) SetPoolHistory(on bool) {
+	d.historyMu.Lock()
+	d.PoolHistory = on
+	d.historyMu.Unlock()
+}
+
+// Close stops the idle timer and terminates any warm history process.
+func (d *Driver) Close() error {
+	d.historyMu.Lock()
+	d.historyClosed = true
+	d.historyGen++
+	if d.historyTimer != nil {
+		d.historyTimer.Stop()
+		d.historyTimer = nil
+	}
+	hc := d.historyConn
+	d.historyConn = nil
+	d.historyMu.Unlock()
+	if hc != nil {
+		hc.close()
+	}
+	d.historyRunMu.Lock()
+	d.historyRunMu.Unlock()
+	return nil
+}
+
+func (d *Driver) poolHistory() bool {
+	d.historyMu.Lock()
+	defer d.historyMu.Unlock()
+	return d.PoolHistory && !d.historyClosed
+}
+
+func (d *Driver) idleTimeout() time.Duration {
+	if d.historyIdle > 0 {
+		return d.historyIdle
+	}
+	return historyIdleTimeout
+}
+
+func (d *Driver) expireHistory(gen uint64) {
+	d.historyMu.Lock()
+	if d.historyGen != gen || d.historyInUse || d.historyConn == nil {
+		d.historyMu.Unlock()
+		return
+	}
+	hc := d.historyConn
+	d.historyConn = nil
+	d.historyTimer = nil
+	d.historyMu.Unlock()
+	hc.close()
+}
+
+type historyConn struct {
+	conn      *conn
+	authed    bool
+	closeOnce sync.Once
+
+	updateMu sync.Mutex
+	onUpdate func(json.RawMessage)
+}
+
+func (d *Driver) dialHistory(dir string) (*historyConn, error) {
+	hc := &historyConn{}
+	c, err := d.connect(dir, nil, nil, func(c *conn) {
+		c.onUpdate = hc.handleUpdate
+	}, nil)
+	if err != nil {
+		return nil, err
+	}
+	hc.conn = c
+	return hc, nil
+}
+
+func (h *historyConn) setOnUpdate(fn func(json.RawMessage)) {
+	h.updateMu.Lock()
+	h.onUpdate = fn
+	h.updateMu.Unlock()
+}
+
+func (h *historyConn) handleUpdate(params json.RawMessage) {
+	h.updateMu.Lock()
+	defer h.updateMu.Unlock()
+	if h.onUpdate != nil {
+		h.onUpdate(params)
+	}
+}
+
+func (h *historyConn) dead() bool {
+	select {
+	case <-h.conn.proc.Done():
+		return true
+	default:
+	}
+	h.conn.mu.Lock()
+	defer h.conn.mu.Unlock()
+	return h.conn.closed
+}
+
+func (h *historyConn) close() {
+	h.closeOnce.Do(func() {
+		h.conn.proc.Close(historyCloseGrace)
+	})
+}
+
+func historyWorkDir() string {
+	dir := os.TempDir()
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return dir
+	}
+	return ""
+}
+
+// History reads a saved session by loading it in an ACP process, which
 // replays it as updates before the load returns. Replayed chunks are joined
 // into settled messages.
 func (d *Driver) History(cursor, dir string) ([]agent.Event, error) {
 	if cursor == "" {
 		return nil, fmt.Errorf("%s session is unknown", d.name())
 	}
+	if !d.poolHistory() {
+		hc, err := d.dialHistory(dir)
+		if err != nil {
+			return nil, err
+		}
+		defer hc.close()
+		events, _, err := d.loadHistoryOn(hc, cursor, dir)
+		return events, err
+	}
+	return d.pooledHistory(cursor, dir)
+}
+
+func (d *Driver) pooledHistory(cursor, dir string) ([]agent.Event, error) {
+	d.historyRunMu.Lock()
+	defer d.historyRunMu.Unlock()
+
+	d.historyMu.Lock()
+	if !d.PoolHistory || d.historyClosed {
+		d.historyMu.Unlock()
+		hc, err := d.dialHistory(dir)
+		if err != nil {
+			return nil, err
+		}
+		defer hc.close()
+		events, _, err := d.loadHistoryOn(hc, cursor, dir)
+		return events, err
+	}
+	d.historyGen++
+	if d.historyTimer != nil {
+		d.historyTimer.Stop()
+		d.historyTimer = nil
+	}
+	hc := d.historyConn
+	var stale *historyConn
+	if hc != nil && hc.dead() {
+		stale, hc, d.historyConn = hc, nil, nil
+	}
+	reused := hc != nil
+	if reused {
+		d.historyInUse = true
+	}
+	d.historyMu.Unlock()
+
+	if stale != nil {
+		stale.close()
+	}
+
+	acquireFresh := func() (*historyConn, error) {
+		fresh, err := d.dialHistory(historyWorkDir())
+		if err != nil {
+			return nil, err
+		}
+		d.historyMu.Lock()
+		if !d.PoolHistory || d.historyClosed {
+			d.historyMu.Unlock()
+			fresh.close()
+			return nil, agent.ErrClosed
+		}
+		d.historyConn = fresh
+		d.historyInUse = true
+		d.historyMu.Unlock()
+		return fresh, nil
+	}
+
+	if hc == nil {
+		var err error
+		hc, err = acquireFresh()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	events, keep, err := d.loadHistoryOn(hc, cursor, dir)
+	if err != nil && reused && (errors.Is(err, agent.ErrClosed) || hc.dead()) {
+		d.historyMu.Lock()
+		if d.historyConn == hc {
+			d.historyConn = nil
+		}
+		d.historyInUse = false
+		closed := !d.PoolHistory || d.historyClosed
+		d.historyMu.Unlock()
+		hc.close()
+		if closed {
+			return nil, err
+		}
+		hc, err = acquireFresh()
+		if err != nil {
+			return nil, err
+		}
+		events, keep, err = d.loadHistoryOn(hc, cursor, dir)
+	}
+
+	var toClose *historyConn
+	d.historyMu.Lock()
+	d.historyInUse = false
+	if !keep || !d.PoolHistory || d.historyClosed || hc.dead() {
+		if d.historyConn == hc {
+			d.historyConn = nil
+		}
+		toClose = hc
+	} else if d.historyConn == hc {
+		d.historyGen++
+		gen := d.historyGen
+		d.historyTimer = time.AfterFunc(d.idleTimeout(), func() {
+			d.expireHistory(gen)
+		})
+	}
+	d.historyMu.Unlock()
+	if toClose != nil {
+		toClose.close()
+	}
+	return events, err
+}
+
+func (d *Driver) loadHistoryOn(hc *historyConn, cursor, dir string) ([]agent.Event, bool, error) {
+	if !hc.conn.caps.LoadSession {
+		return nil, false, errNoSession
+	}
 	var (
-		mu     sync.Mutex
 		st     stream
 		events []agent.Event
 	)
-	c, err := d.dial(dir, nil, nil, func(c *conn) {
-		c.onUpdate = func(params json.RawMessage) {
-			var n notification
-			if json.Unmarshal(params, &n) != nil {
-				return
-			}
-			mu.Lock()
-			for _, ev := range st.events(n.Update, true) {
-				events = appendSettled(events, ev)
-			}
-			mu.Unlock()
+	reset := func() {
+		hc.updateMu.Lock()
+		st = stream{}
+		events = nil
+		hc.updateMu.Unlock()
+	}
+	hc.setOnUpdate(func(params json.RawMessage) {
+		var n notification
+		if json.Unmarshal(params, &n) != nil {
+			return
 		}
-	}, nil)
+		for _, ev := range st.events(n.Update, true) {
+			events = appendSettled(events, ev)
+		}
+	})
+	defer hc.setOnUpdate(nil)
+
+	params := d.withMeta(map[string]any{"sessionId": cursor, "cwd": dir, "mcpServers": []any{}}, "")
+	err := hc.conn.callInto(context.Background(), "session/load", params, nil)
+	if err != nil && !hc.authed && !hc.dead() && !errors.Is(err, agent.ErrClosed) && d.canAuth(hc.conn) {
+		if authErr := d.authenticate(hc.conn); authErr != nil {
+			return nil, false, authErr
+		}
+		hc.authed = true
+		reset()
+		err = hc.conn.callInto(context.Background(), "session/load", params, nil)
+	}
 	if err != nil {
-		return nil, err
+		return nil, !hc.dead() && !errors.Is(err, agent.ErrClosed), d.explain(err)
 	}
-	defer c.proc.Close(3 * time.Second)
-	if !c.caps.LoadSession {
-		return nil, errNoSession
-	}
-	if err := c.callInto(context.Background(), "session/load", d.withMeta(map[string]any{"sessionId": cursor, "cwd": dir, "mcpServers": []any{}}, ""), nil); err != nil {
-		return nil, err
-	}
-	mu.Lock()
-	defer mu.Unlock()
+	hc.setOnUpdate(nil)
 	// A user message's segment only joined its chunks.
 	for i := range events {
 		if events[i].Type == agent.UserMessage {
 			events[i].Segment = ""
 		}
 	}
-	return events, nil
+	return events, true, nil
 }
 
 // appendSettled coalesces consecutive chunks of a segment as they arrive.

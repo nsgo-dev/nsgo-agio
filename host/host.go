@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -307,10 +308,21 @@ func (h *Host) Close() error {
 			sessions = append(sessions, c.session)
 		}
 	}
+	var closers []io.Closer
+	for _, info := range h.tools {
+		if info != nil {
+			if closer, ok := info.driver.(io.Closer); ok {
+				closers = append(closers, closer)
+			}
+		}
+	}
 	h.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, s := range sessions {
 		wg.Go(func() { s.Close(closeGrace) })
+	}
+	for _, closer := range closers {
+		wg.Go(func() { _ = closer.Close() })
 	}
 	wg.Wait()
 	close(h.done)

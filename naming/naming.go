@@ -154,7 +154,11 @@ func (p Provider) Suggest(ctx context.Context, prompt string) (string, error) {
 		},
 	}
 	if effort := strings.TrimSpace(p.Effort); effort != "" {
-		request["reasoning_effort"] = effort
+		if low := strings.ToLower(effort); (low == "none" || low == "off") && p.isDeepSeek() {
+			request["thinking"] = map[string]any{"type": "disabled"}
+		} else {
+			request["reasoning_effort"] = effort
+		}
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
@@ -178,6 +182,17 @@ func (p Provider) Suggest(ctx context.Context, prompt string) (string, error) {
 		return "", errors.New("the response has no choices")
 	}
 	return parse(reply.Choices[0].Message.Content)
+}
+
+// isDeepSeek reports whether p targets DeepSeek, where turning reasoning off
+// uses thinking: {"type": "disabled"} rather than reasoning_effort.
+func (p Provider) isDeepSeek() bool {
+	base := strings.ToLower(strings.TrimSpace(p.BaseURL))
+	if strings.Contains(base, "openrouter.ai") || strings.Contains(base, "groq.com") {
+		return false
+	}
+	model := strings.ToLower(strings.TrimSpace(p.Model))
+	return strings.Contains(base, "deepseek") || strings.Contains(model, "deepseek")
 }
 
 // parse reads the JSON object in content, tolerating code fences and text
