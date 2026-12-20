@@ -40,6 +40,11 @@ type fakeMessage struct {
 // with AGIO_FAKE_FAST, "a-fast" runs "a" in fast mode.
 func fakeAgent() {
 	logFile, _ := os.OpenFile(os.Getenv("AGIO_FAKE_ACP"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if os.Getenv("AGIO_FAKE_LOG_PROC") != "" {
+		cwd, _ := os.Getwd()
+		fmt.Fprintf(logFile, "proc %d %s\n", os.Getpid(), cwd)
+		defer fmt.Fprintf(logFile, "exit %d\n", os.Getpid())
+	}
 	if len(os.Args) > 1 {
 		fmt.Fprintln(logFile, "args", strings.Join(os.Args[1:], " "))
 	}
@@ -51,6 +56,9 @@ func fakeAgent() {
 	send := func(v any) { out.Encode(v) }
 	reply := func(id json.RawMessage, result any) {
 		send(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	}
+	replyErr := func(id json.RawMessage, code int, message string) {
+		send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
 	}
 	notify := func(u map[string]any) {
 		send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "s1", "update": u}})
@@ -77,6 +85,7 @@ func fakeAgent() {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 1<<20), 1<<20)
 	var slow json.RawMessage
+	authed := false
 	for in.Scan() {
 		var m fakeMessage
 		if json.Unmarshal(in.Bytes(), &m) != nil {
@@ -84,9 +93,10 @@ func fakeAgent() {
 		}
 		fmt.Fprintln(logFile, m.Method, string(m.Params))
 		var p struct {
-			ConfigID string `json:"configId"`
-			Value    string `json:"value"`
-			Prompt   []struct {
+			SessionID string `json:"sessionId"`
+			ConfigID  string `json:"configId"`
+			Value     string `json:"value"`
+			Prompt    []struct {
 				Text string `json:"text"`
 			} `json:"prompt"`
 		}
@@ -96,6 +106,11 @@ func fakeAgent() {
 			reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true, "promptCapabilities": map[string]any{"image": true}},
 				"authMethods": []map[string]any{{"id": "login", "name": "Log in"}}})
 		case "authenticate":
+			if os.Getenv("AGIO_FAKE_FAIL_AUTH") != "" {
+				replyErr(m.ID, codeAuthRequired, "expired token")
+				continue
+			}
+			authed = true
 			reply(m.ID, map[string]any{})
 		case "session/new":
 			reply(m.ID, map[string]any{"sessionId": "s1", "configOptions": options()})
@@ -107,13 +122,40 @@ func fakeAgent() {
 			values[key] = p.Value
 			reply(m.ID, map[string]any{"configOptions": options()})
 		case "session/load":
-			notify(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "hi"}})
-			notify(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": " there"}})
-			notify(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "do"}})
-			notify(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "ne"}})
-			notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t0", "title": "List", "kind": "execute",
-				"rawInput": map[string]any{"command": "ls"}, "status": "completed", "content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": "a.go"}}}})
-			reply(m.ID, map[string]any{"configOptions": options()})
+			if marker := os.Getenv("AGIO_FAKE_CRASH_ONCE"); marker != "" {
+				if os.Remove(marker) == nil {
+					os.Exit(1)
+				}
+			}
+			if reqAuth := os.Getenv("AGIO_FAKE_REQUIRE_AUTH"); reqAuth != "" && !authed {
+				notify(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "partial"}})
+				if reqAuth == "rpc" {
+					replyErr(m.ID, -32603, "session requires sign-in")
+				} else {
+					replyErr(m.ID, codeAuthRequired, "authentication required")
+				}
+				continue
+			}
+			switch p.SessionID {
+			case "s2":
+				notify(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "second"}})
+				notify(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "reply two"}})
+				reply(m.ID, map[string]any{"configOptions": options()})
+			case "missing":
+				replyErr(m.ID, -32602, "session not found")
+			case "exit-after":
+				notify(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "bye"}})
+				reply(m.ID, map[string]any{"configOptions": options()})
+				return
+			default:
+				notify(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "hi"}})
+				notify(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": " there"}})
+				notify(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "do"}})
+				notify(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "ne"}})
+				notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t0", "title": "List", "kind": "execute",
+					"rawInput": map[string]any{"command": "ls"}, "status": "completed", "content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": "a.go"}}}})
+				reply(m.ID, map[string]any{"configOptions": options()})
+			}
 		case "session/prompt":
 			if len(p.Prompt) > 0 && p.Prompt[0].Text == "Slow" {
 				slow = m.ID
@@ -740,5 +782,238 @@ func TestToolOutputSkipsStreamedArgumentsAndReadsRawOutput(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("events: %+v", got)
+	}
+}
+
+func countPrefix(lines []string, prefix string) int {
+	n := 0
+	for _, line := range lines {
+		if strings.HasPrefix(line, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestHistorySkipsAuthenticateWhenLoadAllowsIt(t *testing.T) {
+	d, methods := fakeDriver(t)
+	d.AuthMethod = "login"
+	dir := t.TempDir()
+	events, err := d.History("s1", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 4 || events[0].Text != "hi there" || events[1].Text != "done" {
+		t.Fatalf("history: %+v", events)
+	}
+	log := methods()
+	if countPrefix(log, "authenticate ") != 0 {
+		t.Fatalf("History sent authenticate unnecessarily: %v", log)
+	}
+	if countPrefix(log, "initialize ") != 1 || countPrefix(log, "session/load ") != 1 {
+		t.Fatalf("unexpected RPC sequence: %v", log)
+	}
+}
+
+func TestHistoryFallsBackToAuthenticateWhenLoadRequiresIt(t *testing.T) {
+	for _, mode := range []string{"code", "rpc"} {
+		t.Run(mode, func(t *testing.T) {
+			d, methods := fakeDriver(t)
+			d.AuthMethod = "login"
+			d.Env = append(d.Env, "AGIO_FAKE_REQUIRE_AUTH="+mode)
+			events, err := d.History("s1", t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []agent.Event{
+				{Type: agent.UserMessage, Text: "hi there"},
+				{Type: agent.TextDone, Segment: "text-2", Text: "done"},
+				{Type: agent.ToolStart, Segment: "t0", Tool: "bash", Preview: "ls"},
+				{Type: agent.ToolEnd, Segment: "t0", Text: "a.go"},
+			}
+			if !slices.Equal(events, want) {
+				t.Fatalf("history: %+v, want %+v", events, want)
+			}
+			log := methods()
+			if countPrefix(log, "initialize ") != 1 ||
+				countPrefix(log, "authenticate ") != 1 ||
+				countPrefix(log, "session/load ") != 2 {
+				t.Fatalf("unexpected fallback RPC sequence: %v", log)
+			}
+		})
+	}
+
+	// Failed fallback authenticate reports sign-in failure as dial does.
+	d, _ := fakeDriver(t)
+	d.AuthMethod = "login"
+	d.Env = append(d.Env, "AGIO_FAKE_REQUIRE_AUTH=code", "AGIO_FAKE_FAIL_AUTH=1")
+	_, err := d.History("s1", t.TempDir())
+	if !errors.Is(err, errSignIn) || !strings.Contains(err.Error(), "sign in to CodeBuddy Code in a terminal first") {
+		t.Fatalf("auth failure err = %v", err)
+	}
+}
+
+func TestPoolHistoryReusesProcessRecoversAndClosesCleanly(t *testing.T) {
+	d, methods := fakeDriver(t)
+	d.AuthMethod = "login"
+	d.PoolHistory = true
+	crashMarker := filepath.Join(t.TempDir(), "crash-once")
+	d.Env = append(d.Env, "AGIO_FAKE_LOG_PROC=1", "AGIO_FAKE_REQUIRE_AUTH=code", "AGIO_FAKE_CRASH_ONCE="+crashMarker)
+	t.Cleanup(func() { d.Close() })
+
+	dir1, dir2 := t.TempDir(), t.TempDir()
+	ev1, err := d.History("s1", dir1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ev1) != 4 || ev1[0].Text != "hi there" {
+		t.Fatalf("ev1: %+v", ev1)
+	}
+
+	ev2, err := d.History("s2", dir2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want2 := []agent.Event{
+		{Type: agent.UserMessage, Text: "second"},
+		{Type: agent.TextDone, Segment: "text-2", Text: "reply two"},
+	}
+	if !slices.Equal(ev2, want2) {
+		t.Fatalf("ev2: %+v", ev2)
+	}
+
+	// A session/load error after authenticate already succeeded does not
+	// re-authenticate or tear down the warm process.
+	if _, err := d.History("missing", dir2); err == nil {
+		t.Fatal("expected error for missing session")
+	}
+	ev2Again, err := d.History("s2", dir2)
+	if err != nil || !slices.Equal(ev2Again, want2) {
+		t.Fatalf("after missing session: %+v, err=%v", ev2Again, err)
+	}
+
+	log := methods()
+	if countPrefix(log, "proc ") != 1 || countPrefix(log, "initialize ") != 1 || countPrefix(log, "authenticate ") != 1 {
+		t.Fatalf("expected 1 pooled process and 1 authenticate across calls: %v", log)
+	}
+	// Pooled background process must run in os.TempDir(), not dir1 or dir2,
+	// while session/load receives the caller's cwd.
+	var procLine string
+	for _, line := range log {
+		if strings.HasPrefix(line, "proc ") {
+			procLine = line
+			break
+		}
+	}
+	fields := strings.SplitN(procLine, " ", 3)
+	wantWorkDir, _ := filepath.EvalSymlinks(os.TempDir())
+	gotWorkDir, _ := filepath.EvalSymlinks(fields[2])
+	if wantWorkDir != "" && gotWorkDir != "" && gotWorkDir != wantWorkDir {
+		t.Fatalf("pooled process cwd = %q, want %q", gotWorkDir, wantWorkDir)
+	}
+	joined := strings.Join(log, "\n")
+	dir1JSON, _ := json.Marshal(dir1)
+	dir2JSON, _ := json.Marshal(dir2)
+	if !strings.Contains(joined, `"cwd":`+string(dir1JSON)) || !strings.Contains(joined, `"cwd":`+string(dir2JSON)) {
+		t.Fatalf("session/load missing caller cwd: %s", joined)
+	}
+
+	// Recovery 1: pooled process exits cleanly between calls.
+	if _, err := d.History("exit-after", dir1); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for countPrefix(methods(), "exit ") < 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if ev, err := d.History("s2", dir2); err != nil || !slices.Equal(ev, want2) {
+		t.Fatalf("recovery after process exit: %+v, err=%v", ev, err)
+	}
+	if countPrefix(methods(), "proc ") != 2 {
+		t.Fatalf("expected second process after exit: %v", methods())
+	}
+
+	// Recovery 2: warm process crashes mid-request during session/load.
+	if err := os.WriteFile(crashMarker, []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ev, err := d.History("s2", dir2); err != nil || !slices.Equal(ev, want2) {
+		t.Fatalf("recovery after mid-load crash: %+v, err=%v", ev, err)
+	}
+	if countPrefix(methods(), "proc ") != 3 {
+		t.Fatalf("expected third process after mid-load crash: %v", methods())
+	}
+
+	// Close terminates the active warm process cleanly.
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for countPrefix(methods(), "exit ") < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Note: the crashed process called os.Exit(1) bypassing defer, so clean exits = 2 ("exit-after" + Close).
+	if got := countPrefix(methods(), "exit "); got < 2 {
+		t.Fatalf("warm process did not exit on Close: exits=%d log=%v", got, methods())
+	}
+}
+
+func TestPoolHistoryExpiresAfterIdleTimeout(t *testing.T) {
+	d, methods := fakeDriver(t)
+	d.PoolHistory = true
+	d.historyIdle = 40 * time.Millisecond
+	d.Env = append(d.Env, "AGIO_FAKE_LOG_PROC=1")
+	t.Cleanup(func() { d.Close() })
+
+	if _, err := d.History("s1", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for countPrefix(methods(), "exit ") < 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if countPrefix(methods(), "exit ") != 1 {
+		t.Fatalf("idle warm process did not expire: %v", methods())
+	}
+}
+
+func TestPoolHistorySerializesConcurrentLoads(t *testing.T) {
+	d, methods := fakeDriver(t)
+	d.AuthMethod = "login"
+	d.PoolHistory = true
+	d.Env = append(d.Env, "AGIO_FAKE_LOG_PROC=1")
+	t.Cleanup(func() { d.Close() })
+
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := range 8 {
+		cursor := "s1"
+		wantPrompt := "hi there"
+		if i%2 == 1 {
+			cursor = "s2"
+			wantPrompt = "second"
+		}
+		wg.Go(func() {
+			ev, err := d.History(cursor, dir)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if len(ev) == 0 || ev[0].Text != wantPrompt {
+				errs <- fmt.Errorf("cursor %s got %+v", cursor, ev)
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if countPrefix(methods(), "proc ") != 1 {
+		t.Fatalf("expected 1 pooled process for concurrent loads: %v", methods())
 	}
 }

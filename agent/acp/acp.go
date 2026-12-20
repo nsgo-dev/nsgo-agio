@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/nsgo-agio/agent"
@@ -75,6 +76,18 @@ type Driver struct {
 	Env      []string
 	// NoMemory adds Spec.NoMemoryEnv to the CLI's environment.
 	NoMemory bool
+	// PoolHistory keeps an idle-expiring ACP process warm across History
+	// calls. Close releases it.
+	PoolHistory bool
+
+	historyIdle   time.Duration
+	historyRunMu  sync.Mutex
+	historyMu     sync.Mutex
+	historyConn   *historyConn
+	historyInUse  bool
+	historyClosed bool
+	historyTimer  *time.Timer
+	historyGen    uint64
 }
 
 // Script is the CLI's own executable or script, as shown to the user.
@@ -98,18 +111,36 @@ func (d *Driver) command(dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+func (d *Driver) connect(dir string, args []string, env map[string]string, setup func(*conn), onExit func(error)) (*conn, error) {
+	cmd := d.command(dir, args...)
+	cmd.Env = agent.MergeEnv(cmd.Environ(), env)
+	return dial(cmd, d.name(), setup, onExit)
+}
+
+func (d *Driver) canAuth(c *conn) bool {
+	return d.AuthMethod != "" && slices.Contains(c.authMethods, d.AuthMethod)
+}
+
+func (d *Driver) authenticate(c *conn) error {
+	if !d.canAuth(c) {
+		return nil
+	}
+	if err := c.callInto(context.Background(), "authenticate", map[string]any{"methodId": d.AuthMethod}, nil); err != nil {
+		return d.explain(fmt.Errorf("%w: %w", errSignIn, err))
+	}
+	return nil
+}
+
 // dial starts the CLI in dir and authenticates with the Spec's method when
 // the agent offers it.
 func (d *Driver) dial(dir string, args []string, env map[string]string, setup func(*conn), onExit func(error)) (*conn, error) {
-	cmd := d.command(dir, args...)
-	cmd.Env = agent.MergeEnv(cmd.Environ(), env)
-	c, err := dial(cmd, d.name(), setup, onExit)
-	if err != nil || d.AuthMethod == "" || !slices.Contains(c.authMethods, d.AuthMethod) {
-		return c, err
+	c, err := d.connect(dir, args, env, setup, onExit)
+	if err != nil {
+		return nil, err
 	}
-	if err := c.callInto(context.Background(), "authenticate", map[string]any{"methodId": d.AuthMethod}, nil); err != nil {
+	if err := d.authenticate(c); err != nil {
 		go c.proc.Close(3 * time.Second)
-		return nil, d.explain(fmt.Errorf("%w: %w", errSignIn, err))
+		return nil, err
 	}
 	return c, nil
 }

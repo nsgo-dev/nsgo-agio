@@ -40,6 +40,107 @@ func TestSuggest(t *testing.T) {
 	}
 }
 
+func TestSuggestDeepSeekAndOpenAIEfforts(t *testing.T) {
+	var got map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = nil
+		json.NewDecoder(r.Body).Decode(&got)
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"content": `{"title":"Fix latency"}`}}},
+		})
+	}))
+	defer server.Close()
+
+	cases := []struct {
+		name         string
+		baseURL      string
+		model        string
+		effort       string
+		wantEffort   string
+		wantDisabled bool
+	}{
+		{
+			name:         "deepseek model none disables thinking",
+			baseURL:      server.URL + "/v1",
+			model:        "deepseek-reasoner",
+			effort:       "none",
+			wantDisabled: true,
+		},
+		{
+			name:         "deepseek base URL none disables thinking",
+			baseURL:      server.URL + "/deepseek/v1",
+			model:        "custom-chat",
+			effort:       " NONE ",
+			wantDisabled: true,
+		},
+		{
+			name:         "deepseek off disables thinking",
+			baseURL:      server.URL + "/v1",
+			model:        "deepseek-chat",
+			effort:       "off",
+			wantDisabled: true,
+		},
+		{
+			name:       "deepseek low preserves reasoning_effort",
+			baseURL:    server.URL + "/deepseek/v1",
+			model:      "deepseek-chat",
+			effort:     "low",
+			wantEffort: "low",
+		},
+		{
+			name:       "deepseek high preserves reasoning_effort",
+			baseURL:    server.URL + "/v1",
+			model:      "deepseek-reasoner",
+			effort:     "high",
+			wantEffort: "high",
+		},
+		{
+			name:    "deepseek empty effort omits both",
+			baseURL: server.URL + "/v1",
+			model:   "deepseek-chat",
+			effort:  "",
+		},
+		{
+			name:       "openai none sends reasoning_effort none",
+			baseURL:    server.URL + "/v1",
+			model:      "gpt-5-mini",
+			effort:     "none",
+			wantEffort: "none",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Provider{BaseURL: tc.baseURL, Model: tc.model, Effort: tc.effort}
+			if _, err := p.Suggest(context.Background(), "Fix history loading latency"); err != nil {
+				t.Fatal(err)
+			}
+			gotEffort, hasEffort := got["reasoning_effort"]
+			gotThinking, hasThinking := got["thinking"]
+			if tc.wantDisabled {
+				if hasEffort {
+					t.Fatalf("unexpected reasoning_effort = %v", gotEffort)
+				}
+				thinking, _ := gotThinking.(map[string]any)
+				if !hasThinking || thinking["type"] != "disabled" {
+					t.Fatalf("thinking = %#v, want disabled", gotThinking)
+				}
+				return
+			}
+			if hasThinking {
+				t.Fatalf("unexpected thinking = %#v", gotThinking)
+			}
+			if tc.wantEffort == "" {
+				if hasEffort {
+					t.Fatalf("unexpected reasoning_effort = %v", gotEffort)
+				}
+			} else if gotEffort != tc.wantEffort {
+				t.Fatalf("reasoning_effort = %v, want %q", gotEffort, tc.wantEffort)
+			}
+		})
+	}
+}
+
 func TestSuggestErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {

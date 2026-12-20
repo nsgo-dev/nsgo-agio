@@ -3,7 +3,9 @@ package host
 import (
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
+	"reflect"
 	"slices"
 
 	agio "github.com/nsgo-dev/nsgo-agio"
@@ -140,8 +142,23 @@ func (h *Host) discover(tools []agent.Tool) {
 		for _, tool := range tools {
 			go func() {
 				info := h.discoverTool(tool, env)
+				select {
+				case <-h.done:
+					closeDriver(info.driver, nil)
+					return
+				default:
+				}
 				h.post(func() {
+					if h.closed {
+						closeDriver(info.driver, nil)
+						return
+					}
+					var prev agent.Driver
+					if old := h.tools[tool]; old != nil {
+						prev = old.driver
+					}
 					h.tools[tool] = info
+					closeDriver(prev, info.driver)
 					h.discovering--
 					// Saved conversations of a tool become readable once it is located,
 					// and those sent to while it was looked for start.
@@ -230,6 +247,9 @@ func (h *Host) discoverTool(tool agent.Tool, env []string) *toolInfo {
 			info.driver, info.path = d, d.Script()
 			info.version, _ = d.Version(ctx)
 		}
+		if pooler, ok := info.driver.(interface{ SetPoolHistory(bool) }); ok {
+			pooler.SetPoolHistory(true)
+		}
 	}
 	info.path = homeRelative(info.path, h.opts.Home)
 	if info.err == nil {
@@ -247,6 +267,23 @@ func homeRelative(path, home string) string {
 		return filepath.Join("~", rel)
 	}
 	return path
+}
+
+func sameDriver(a, b agent.Driver) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	return va.Type() == vb.Type() && va.Type().Comparable() && a == b
+}
+
+func closeDriver(d, keep agent.Driver) {
+	if d == nil || sameDriver(d, keep) {
+		return
+	}
+	if closer, ok := d.(io.Closer); ok {
+		go closer.Close()
+	}
 }
 
 // lookingFor reports whether an enabled tool is still being looked for.

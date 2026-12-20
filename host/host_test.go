@@ -14,6 +14,7 @@ import (
 
 	agio "github.com/nsgo-dev/nsgo-agio"
 	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/agent/acp"
 	"github.com/nsgo-dev/nsgo-agio/agent/claude"
 	"github.com/nsgo-dev/nsgo-agio/agent/codex"
 	"github.com/nsgo-dev/nsgo-agio/internal/fakeagent"
@@ -1368,5 +1369,117 @@ func TestNoBuiltinSkillsWiresDiscoveredDriversAndLeavesSuppliedAlone(t *testing.
 	_ = h.discoverTool(agent.Codex, env)
 	if suppliedClaude.NoBuiltinSkills || suppliedCodex.NoBuiltinSkills {
 		t.Fatalf("supplied drivers were mutated: claude=%v codex=%v", suppliedClaude.NoBuiltinSkills, suppliedCodex.NoBuiltinSkills)
+	}
+}
+
+type closableDriver struct {
+	*fakeagent.Driver
+	mu     sync.Mutex
+	pooled bool
+	closed int
+}
+
+func (d *closableDriver) SetPoolHistory(on bool) {
+	d.mu.Lock()
+	d.pooled = on
+	d.mu.Unlock()
+}
+
+func (d *closableDriver) Close() error {
+	d.mu.Lock()
+	d.closed++
+	d.mu.Unlock()
+	return nil
+}
+
+func (d *closableDriver) closeCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.closed
+}
+
+func TestHostPoolsHistoryOnDiscoveredDriversAndClosesReplacedOrStoppedDrivers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a Unix shell")
+	}
+	bin := t.TempDir()
+	for _, name := range []string{"agy", "codebuddy"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := []string{"PATH=" + bin}
+
+	probe := &Host{opts: Options{Home: t.TempDir()}}
+	for _, tool := range []agent.Tool{agent.Antigravity, agent.CodeBuddy} {
+		info := probe.discoverTool(tool, env)
+		ad, ok := info.driver.(*acp.Driver)
+		if !ok || !ad.PoolHistory {
+			t.Fatalf("%s discovered driver = %#v, want *acp.Driver with PoolHistory=true", tool, info.driver)
+		}
+		_ = ad.Close()
+	}
+
+	// Supplied drivers keep their caller-configured PoolHistory and are not
+	// closed when rediscovery keeps the same driver instance, only on Close
+	// or replacement.
+	d1 := &closableDriver{Driver: &fakeagent.Driver{}}
+	drivers := map[agent.Tool]agent.Driver{agent.Claude: d1}
+	h := New(Options{
+		Env:     []string{},
+		Tools:   []agent.Tool{agent.Claude},
+		Drivers: drivers,
+		Home:    t.TempDir(),
+	})
+	waitFor(t, h, func(s agio.State) bool { return !s.Discovering && s.Ready() })
+	if d1.pooled {
+		t.Fatal("SetPoolHistory was forced onto a supplied driver")
+	}
+
+	// Rediscovering the same supplied driver instance must not close it.
+	h.Discover()
+	waitFor(t, h, func(s agio.State) bool { return !s.Discovering && s.Ready() })
+	if got := d1.closeCount(); got != 0 {
+		t.Fatalf("unchanged driver closed on Discover: %d", got)
+	}
+
+	// Replacing the driver on Discover closes the previous driver.
+	d2 := &closableDriver{Driver: &fakeagent.Driver{}}
+	drivers[agent.Claude] = d2
+	h.Discover()
+	waitFor(t, h, func(s agio.State) bool { return !s.Discovering && s.Ready() })
+	deadline := time.Now().Add(2 * time.Second)
+	for d1.closeCount() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := d1.closeCount(); got != 1 {
+		t.Fatalf("replaced driver closeCount = %d, want 1", got)
+	}
+	if got := d2.closeCount(); got != 0 {
+		t.Fatalf("active driver closeCount = %d, want 0", got)
+	}
+
+	// Clearing the driver (tool no longer available) closes the previous driver.
+	delete(drivers, agent.Claude)
+	h.Discover()
+	waitFor(t, h, func(s agio.State) bool { return !s.Discovering && !s.Ready() })
+	deadline = time.Now().Add(2 * time.Second)
+	for d2.closeCount() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := d2.closeCount(); got != 1 {
+		t.Fatalf("cleared driver closeCount = %d, want 1", got)
+	}
+
+	// Restoring an active driver and closing Host closes it synchronously.
+	d3 := &closableDriver{Driver: &fakeagent.Driver{}}
+	drivers[agent.Claude] = d3
+	h.Discover()
+	waitFor(t, h, func(s agio.State) bool { return !s.Discovering && s.Ready() })
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := d3.closeCount(); got != 1 {
+		t.Fatalf("Host.Close driver closeCount = %d, want 1", got)
 	}
 }
