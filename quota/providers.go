@@ -706,8 +706,9 @@ func (s Source) antigravity(ctx context.Context) (Usage, error) {
 	return u, nil
 }
 
-// antigravityTokens lists agy's logins: the keychain's first, then the file
-// agy keeps its login in where it has no usable keychain.
+// antigravityTokens lists agy's logins: the keychain's first, then those of
+// the files agy uses instead over SSH or without a usable keychain, its
+// unified Google sign-in's before the older one's.
 func (s Source) antigravityTokens() []token {
 	var payloads []string
 	if s.Keychain != nil {
@@ -715,8 +716,10 @@ func (s Source) antigravityTokens() []token {
 			payloads = append(payloads, p)
 		}
 	}
-	if data, err := os.ReadFile(filepath.Join(s.Home, ".gemini", "antigravity-cli", "antigravity-oauth-token")); err == nil {
-		payloads = append(payloads, string(data))
+	for _, name := range []string{"antigravity-oauth-token-unified", "antigravity-oauth-token"} {
+		if data, err := os.ReadFile(filepath.Join(s.Home, ".gemini", "antigravity-cli", name)); err == nil {
+			payloads = append(payloads, string(data))
+		}
 	}
 	var tokens []token
 	for _, p := range payloads {
