@@ -636,6 +636,7 @@ func TestAntigravityReadsTheLoginFile(t *testing.T) {
 	const (
 		valid   = `{"token":{"access_token":"file-token","token_type":"Bearer","refresh_token":"refresh","expiry":"2026-08-07T14:00:00.633183+01:00","expires_in":3599},"auth_method":"consumer"}`
 		expired = `{"token":{"access_token":"old-file","expiry":"2026-08-07T11:59:00Z"}}`
+		unified = `{"token":{"access_token":"unified-token","token_type":"Bearer","refresh_token":"refresh","expiry":"2026-08-07T21:00:00.671080213+08:00"},"auth_method":"consumer","unified":true,"id_token_email":"user@example.com"}`
 	)
 	keychain := func(expiry string) func(string) (string, error) {
 		return antigravityKeychain(`{"token":{"access_token":"keychain-token","expiry":"` + expiry + `"}}`)
@@ -647,6 +648,7 @@ func TestAntigravityReadsTheLoginFile(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		keychain func(string) (string, error)
+		unified  string
 		file     string
 		want     string
 		err      error
@@ -657,6 +659,11 @@ func TestAntigravityReadsTheLoginFile(t *testing.T) {
 		{name: "file when the keychain is corrupt", keychain: raw("go-keyring-base64:%"), file: valid, want: "file-token"},
 		{name: "keychain before the file", keychain: keychain(later), file: valid, want: "keychain-token"},
 		{name: "keychain when the file is corrupt", keychain: keychain(later), file: `{"token":`, want: "keychain-token"},
+		{name: "unified file alone", unified: unified, want: "unified-token"},
+		{name: "unified file before the older one", unified: unified, file: valid, want: "unified-token"},
+		{name: "older file when the unified one expired", unified: expired, file: valid, want: "file-token"},
+		{name: "older file when the unified one is corrupt", unified: `{"token":`, file: valid, want: "file-token"},
+		{name: "keychain before the unified file", keychain: keychain(later), unified: unified, want: "keychain-token"},
 		{name: "both expired", keychain: keychain(earlier), file: expired, err: ErrExpired},
 		{name: "neither", err: ErrNoCredentials},
 		{name: "corrupt file", file: `{"token":`, err: ErrNoCredentials},
@@ -668,8 +675,12 @@ func TestAntigravityReadsTheLoginFile(t *testing.T) {
 			})
 			s := source(t, Antigravity, base)
 			s.Keychain = test.keychain
+			dir := filepath.Join(s.Home, ".gemini", "antigravity-cli")
+			if test.unified != "" {
+				write(t, filepath.Join(dir, "antigravity-oauth-token-unified"), test.unified)
+			}
 			if test.file != "" {
-				write(t, filepath.Join(s.Home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), test.file)
+				write(t, filepath.Join(dir, "antigravity-oauth-token"), test.file)
 			}
 			_, err := s.Fetch(context.Background(), Antigravity)
 			if !errors.Is(err, test.err) {
