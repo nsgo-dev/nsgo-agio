@@ -706,34 +706,39 @@ func (s Source) antigravity(ctx context.Context) (Usage, error) {
 	return u, nil
 }
 
-// antigravityTokens lists agy's login, which go-keyring stores as base64
-// JSON on macOS.
+// antigravityTokens lists agy's logins: the keychain's first, then the file
+// agy keeps its login in where it has no usable keychain.
 func (s Source) antigravityTokens() []token {
-	if s.Keychain == nil {
-		return nil
-	}
-	payload, err := s.Keychain(antigravityKeychainService)
-	if err != nil {
-		return nil
-	}
-	payload = strings.TrimSpace(payload)
-	if rest, ok := strings.CutPrefix(payload, "go-keyring-base64:"); ok {
-		data, err := base64.StdEncoding.DecodeString(rest)
-		if err != nil {
-			return nil
+	var payloads []string
+	if s.Keychain != nil {
+		if p, err := s.Keychain(antigravityKeychainService); err == nil {
+			payloads = append(payloads, p)
 		}
-		payload = string(data)
 	}
-	var v struct {
-		Token *struct {
-			Access string `json:"access_token"`
-			Expiry string `json:"expiry"`
-		} `json:"token"`
+	if data, err := os.ReadFile(filepath.Join(s.Home, ".gemini", "antigravity-cli", "antigravity-oauth-token")); err == nil {
+		payloads = append(payloads, string(data))
 	}
-	if json.Unmarshal([]byte(payload), &v) != nil || v.Token == nil {
-		return nil
+	var tokens []token
+	for _, p := range payloads {
+		data := []byte(strings.TrimSpace(p))
+		// go-keyring wraps what it stores on macOS in base64.
+		if rest, ok := strings.CutPrefix(string(data), "go-keyring-base64:"); ok {
+			var err error
+			if data, err = base64.StdEncoding.DecodeString(rest); err != nil {
+				continue
+			}
+		}
+		var v struct {
+			Token *struct {
+				Access string `json:"access_token"`
+				Expiry string `json:"expiry"`
+			} `json:"token"`
+		}
+		if json.Unmarshal(data, &v) == nil && v.Token != nil {
+			tokens = append(tokens, token{access: v.Token.Access, expires: parseTime(v.Token.Expiry)})
+		}
 	}
-	return []token{{access: v.Token.Access, expires: parseTime(v.Token.Expiry)}}
+	return tokens
 }
 
 type antigravitySummary struct {
