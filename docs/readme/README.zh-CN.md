@@ -96,6 +96,10 @@ Agio 在单进程中运行智能体；示例以服务端和客户端运行：
 
 发布说明见 [GitHub Releases](https://github.com/nsgo-dev/nsgo-agio/releases)，问题与计划见 [GitHub Issues](https://github.com/nsgo-dev/nsgo-agio/issues)。
 
+## 赞助
+
+<a href="https://blacksmith.sh"><img src="../../.github/sponsors/blacksmith-powered-wob.png" alt="CI powered by Blacksmith" width="300"></a>
+
 ## 许可证
 
 MIT，见 [LICENSE](../../LICENSE)。
