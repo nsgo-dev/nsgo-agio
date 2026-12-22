@@ -96,6 +96,10 @@ Run `go tool nsgo check` and `go tool nsgo test` from the repository root. See [
 
 Release notes are on [GitHub Releases](https://github.com/nsgo-dev/nsgo-agio/releases), and bugs and plans in [GitHub Issues](https://github.com/nsgo-dev/nsgo-agio/issues).
 
+## Sponsors
+
+<a href="https://blacksmith.sh"><img src=".github/sponsors/blacksmith-powered-wob.png" alt="CI powered by Blacksmith" width="300"></a>
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
