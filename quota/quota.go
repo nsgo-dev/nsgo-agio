@@ -4,10 +4,10 @@
 // windows from the ChatGPT backend and xAI's included usage from its billing
 // endpoint, each for a CLI's and pi's logins as separate accounts,
 // Antigravity's model quotas from Google's Code Assist backend with agy's
-// keychain login, DeepSeek's balance with pi's or the environment's API key,
-// and EveryAPI's wallet balance with its CLI's login or an API key. Credentials are
-// only read, never refreshed or written. Everything blocks on files and the
-// network and must run off the UI thread.
+// login from the keychain or its token file, DeepSeek's balance with pi's or
+// the environment's API key, and EveryAPI's wallet balance with its CLI's
+// login or an API key. Credentials are only read, never refreshed or written.
+// Everything blocks on files and the network and must run off the UI thread.
 package quota
 
 import (

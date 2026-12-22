@@ -632,6 +632,56 @@ func TestAntigravityReportsMissingAndExpiredLogins(t *testing.T) {
 	}
 }
 
+func TestAntigravityReadsTheLoginFile(t *testing.T) {
+	const (
+		valid   = `{"token":{"access_token":"file-token","token_type":"Bearer","refresh_token":"refresh","expiry":"2026-08-07T14:00:00.633183+01:00","expires_in":3599},"auth_method":"consumer"}`
+		expired = `{"token":{"access_token":"old-file","expiry":"2026-08-07T11:59:00Z"}}`
+	)
+	keychain := func(expiry string) func(string) (string, error) {
+		return antigravityKeychain(`{"token":{"access_token":"keychain-token","expiry":"` + expiry + `"}}`)
+	}
+	raw := func(payload string) func(string) (string, error) {
+		return func(string) (string, error) { return payload, nil }
+	}
+	const later, earlier = "2026-08-07T13:00:00Z", "2026-08-07T11:59:00Z"
+	for _, test := range []struct {
+		name     string
+		keychain func(string) (string, error)
+		file     string
+		want     string
+		err      error
+	}{
+		{name: "file without a keychain", file: valid, want: "file-token"},
+		{name: "file when the keychain has no login", keychain: func(string) (string, error) { return "", errors.New("missing") }, file: valid, want: "file-token"},
+		{name: "file when the keychain expired", keychain: keychain(earlier), file: valid, want: "file-token"},
+		{name: "file when the keychain is corrupt", keychain: raw("go-keyring-base64:%"), file: valid, want: "file-token"},
+		{name: "keychain before the file", keychain: keychain(later), file: valid, want: "keychain-token"},
+		{name: "keychain when the file is corrupt", keychain: keychain(later), file: `{"token":`, want: "keychain-token"},
+		{name: "both expired", keychain: keychain(earlier), file: expired, err: ErrExpired},
+		{name: "neither", err: ErrNoCredentials},
+		{name: "corrupt file", file: `{"token":`, err: ErrNoCredentials},
+		{name: "file without a token", file: `{"auth_method":"consumer"}`, err: ErrNoCredentials},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			base, headers := server(t, map[string]func(http.ResponseWriter){
+				"/v1alpha/remote:getUserQuotaSummary": reply(200, antigravitySummaryBody),
+			})
+			s := source(t, Antigravity, base)
+			s.Keychain = test.keychain
+			if test.file != "" {
+				write(t, filepath.Join(s.Home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), test.file)
+			}
+			_, err := s.Fetch(context.Background(), Antigravity)
+			if !errors.Is(err, test.err) {
+				t.Fatalf("err = %v, want %v", err, test.err)
+			}
+			if test.want != "" && headers.Get("Authorization") != "Bearer "+test.want {
+				t.Fatalf("authorization %q, want %q", headers.Get("Authorization"), test.want)
+			}
+		})
+	}
+}
+
 func TestAntigravityModelsUseItsAccount(t *testing.T) {
 	if p, ok := For(agent.Model{Tool: agent.Antigravity, ID: "claude-opus-5-5-low"}); !ok || p != Antigravity {
 		t.Fatalf("For = %q, %v", p, ok)
