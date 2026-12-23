@@ -126,10 +126,9 @@ func (a App) sidebar(cx *core.Scope, selected, page *core.Signal[string]) core.N
 		var sections []ui.SidebarSection
 		cx.Untrack(func() {
 			msgs := locales.For(cx)
-			colors := ui.ColorsOf(cx)
 			groups := taskGroups(msgs, m.State(), time.Now())
 			if len(groups) == 0 {
-				note := ui.Text(msgs.NoTasks(), 13, ui.Regular, colors.Muted)
+				note := core.Text{Content: msgs.NoTasks(), Style: core.Style{FontSize: 13, FontWeight: ui.Regular, Color: core.ColorTextMuted}}
 				sections = []ui.SidebarSection{{Note: note}}
 				return
 			}
@@ -139,7 +138,7 @@ func (a App) sidebar(cx *core.Scope, selected, page *core.Signal[string]) core.N
 					items = append(items, a.taskItem(msgs, c))
 				}
 				sections = append(sections, ui.SidebarSection{Title: g.title, Collapsible: true, Items: items, TestID: "tasks-" + g.key,
-					Trailing: ui.Text(strconv.Itoa(len(g.tasks)), 11, ui.Regular, colors.Muted),
+					Trailing: core.Text{Content: strconv.Itoa(len(g.tasks)), Style: core.Style{FontSize: 11, FontWeight: ui.Regular, Color: core.ColorTextMuted}},
 					Open:     func() bool { folds.Get(); return !closed[g.key] },
 					OnOpenChange: func(open bool) {
 						closed[g.key] = !open
@@ -189,10 +188,10 @@ func (r taskRow) Render(cx *core.Scope) core.Node {
 	colors := ui.ColorsOf(cx)
 	msgs := locales.For(cx)
 	conv := func() *agio.Conversation { return r.m.Conversation(r.id) }
-	title := ui.Text(r.title, 13.5, ui.Regular, colors.Text)
+	title := core.Text{Content: r.title, Style: core.Style{FontSize: 13.5, FontWeight: ui.Regular, Color: core.ColorText}}
 	title.MaxLines = 1
 	title.Style = title.Style.Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
-	dir := ui.Text(r.dir, 12, ui.Regular, colors.Muted)
+	dir := core.Text{Content: r.dir, Style: core.Style{FontSize: 12, FontWeight: ui.Regular, Color: core.ColorTextMuted}}
 	dir.MaxLines = 1
 	dir.Style = dir.Style.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
 	worked := live(r.m, func() string {
@@ -212,7 +211,7 @@ func (r taskRow) Render(cx *core.Scope) core.Node {
 		}
 		return duration(msgs, d)
 	})
-	clock := ui.Textf(worked, 12, ui.Regular, colors.Muted)
+	clock := core.Text{ContentFunc: worked, Style: core.Style{FontSize: 12, FontWeight: ui.Regular, Color: core.ColorTextMuted}}
 	clock.Style.FlexShrink = core.NoShrink
 	clock.StyleFunc = live(r.m, func() core.Style {
 		if running(conv()) {

@@ -430,7 +430,9 @@ func (a *app) launcherIcon(kind, id string) core.Node {
 	if l := launchers.Resolve(a.installed, kind, id); l != nil && l.Icon != nil && (id == "" || l.ID == id) {
 		return core.Image{Source: core.ImageSource{Data: l.Icon}, Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), FlexShrink: core.NoShrink}}
 	}
-	return core.Func(func(cx *core.Scope) core.Node { return ui.Icon(launcherGlyph(kind), 14, ui.ColorsOf(cx).Muted) })
+	return core.Func(func(cx *core.Scope) core.Node {
+		return core.Icon{SVG: launcherGlyph(kind)(), Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: core.ColorTextMuted}}
+	})
 }
 
 // launcherName labels a choice; automatic names the launcher it resolves to.

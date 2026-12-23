@@ -378,7 +378,7 @@ func (a *app) providerCategories() []ui.SettingsCategory {
 		return []ui.SettingsCategory{{
 			ID: noProvidersCategory, Title: m.ProviderEmpty(), Section: section,
 			Placeholder: core.Func(func(cx *core.Scope) core.Node {
-				t := ui.Text(m.ProviderEmpty(), 11.375, ui.Regular, ui.ColorsOf(cx).Muted)
+				t := core.Text{Content: m.ProviderEmpty(), Style: core.Style{FontSize: 11.375, FontWeight: ui.Regular, Color: core.ColorTextMuted}}
 				t.Style = t.Style.Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
 				return t
 			}),
@@ -641,7 +641,7 @@ func (a *app) providerModels(p modelProvider) ui.SettingsGroup {
 			return a.providerModelRow(cx, p.ID, core.Untracked(cx, item))
 		})
 	empty := core.Show{When: func() bool { return len(now().Models) == 0 }, Then: func(cx *core.Scope) core.Node {
-		return ui.Text(m.ProviderModelsEmpty(), 13, ui.Regular, ui.ColorsOf(cx).Text)
+		return core.Text{Content: m.ProviderModelsEmpty(), Style: core.Style{FontSize: 13, FontWeight: ui.Regular, Color: core.ColorText}}
 	}}
 	group.Items = append(group.Items, ui.SettingsItem{ID: "models", Title: m.ProviderModels(), Keywords: keywords,
 		Content: core.View{Style: core.Style{Gap: 20}, Children: []core.Node{empty, rows}}})
@@ -708,7 +708,7 @@ func (a *app) provider(id string) (modelProvider, bool) {
 func modelID(id string) core.Node {
 	return core.Func(func(cx *core.Scope) core.Node {
 		colors := ui.ColorsOf(cx)
-		t := ui.Text(id, 13, ui.Regular, colors.Muted)
+		t := core.Text{Content: id, Style: core.Style{FontSize: 13, FontWeight: ui.Regular, Color: core.ColorTextMuted}}
 		t.Style.FlexShrink, t.Style.MinWidth = core.Shrink(1), core.Pt(0)
 		return core.View{
 			StyleFunc: func() core.Style {

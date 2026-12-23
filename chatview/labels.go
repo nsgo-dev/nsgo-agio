@@ -145,7 +145,7 @@ func activity(m locales.Messages, s *transcript.Segment) chat.Activity {
 	switch kind {
 	case "think":
 		act.Icon, act.Detail = lucide.Brain, agent.FirstLine(s.Text)
-		act.Content = func(cx *core.Scope) core.Node { return segmentBody(cx, body, false) }
+		act.Content = func(*core.Scope) core.Node { return segmentBody(body, false) }
 		return act
 	case "run":
 		act.Icon, act.Detail = lucide.Terminal, s.Preview
@@ -162,7 +162,7 @@ func activity(m locales.Messages, s *transcript.Segment) chat.Activity {
 	}
 	if strings.TrimSpace(s.Text) != "" {
 		act.Mono, act.MaxHeight = true, 320
-		act.Content = func(cx *core.Scope) core.Node { return segmentBody(cx, body, true) }
+		act.Content = func(*core.Scope) core.Node { return segmentBody(body, true) }
 	}
 	return act
 }

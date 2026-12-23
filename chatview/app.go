@@ -319,7 +319,7 @@ func (a App) toolbar(cx *core.Scope, msgs locales.Messages, openSettings func())
 	if a.Model == nil {
 		return []core.Node{gear}
 	}
-	return []core.Node{gear, ui.Spacer{}, quotaRings(cx, a.Model, a.QuotaEnabled, a.QuotaInfo)}
+	return []core.Node{gear, core.Spacer(), quotaRings(cx, a.Model, a.QuotaEnabled, a.QuotaInfo)}
 }
 
 // bindShortcuts binds the shortcuts the macOS menu bar has: with Command

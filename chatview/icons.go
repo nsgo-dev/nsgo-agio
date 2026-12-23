@@ -9,7 +9,6 @@ import (
 	"github.com/nsgo-dev/nsgo-agio/quota"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
-	"github.com/nsgo-dev/nsgo/ui"
 	ailogo "github.com/yldm-tech/ai-logo/nsgo"
 )
 
@@ -157,14 +156,13 @@ func quotaIcon(p quota.Provider) func() *core.SVG {
 }
 
 // mark draws a mark at size, its currentColor the text's.
-func mark(cx *core.Scope, icon func() *core.SVG, size core.Points) core.Node {
-	return core.Icon{SVGFunc: icon, Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: core.NoShrink},
-		StyleFunc: ui.Colored(ui.ColorsOf(cx).Text)}
+func mark(icon func() *core.SVG, size core.Points) core.Node {
+	return core.Icon{SVGFunc: icon, Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: core.NoShrink, Color: core.ColorText}}
 }
 
 // leading is a mark as a chip's or option's leading content.
 func leading(icon func() *core.SVG) func(cx *core.Scope, size core.Points) core.Node {
-	return func(cx *core.Scope, size core.Points) core.Node { return mark(cx, icon, size-1) }
+	return func(_ *core.Scope, size core.Points) core.Node { return mark(icon, size-1) }
 }
 
 // monoSVG parses monochrome variants of a currentColor SVG: black for
