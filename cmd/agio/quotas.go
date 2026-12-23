@@ -108,12 +108,10 @@ func (a *app) quotaInfo(p quota.Provider) chatview.QuotaInfo {
 // for CLI accounts and configured model services.
 func (a *app) quotaSettings() ui.SettingsCategory {
 	m := a.msgs()
-	colors := ui.ColorsOf(a.cx)
 	leadingIcon := func(icon func() *core.SVG) core.Node {
 		return core.Icon{
-			SVGFunc:   icon,
-			Style:     core.Style{Width: core.Pt(16), Height: core.Pt(16), FlexShrink: core.NoShrink},
-			StyleFunc: ui.Colored(colors.Text),
+			SVGFunc: icon,
+			Style:   core.Style{Width: core.Pt(16), Height: core.Pt(16), FlexShrink: core.NoShrink, Color: core.ColorText},
 		}
 	}
 	accountItems := make([]ui.SettingsItem, 0, len(quotaAccounts))

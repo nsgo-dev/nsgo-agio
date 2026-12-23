@@ -357,17 +357,17 @@ func quotaLine(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider
 	colors := ui.ColorsOf(cx)
 	name, icon, _ := resolveQuotaInfo(info, p)
 	summary := live(m, func() chat.QuotaRow { r, _ := quotaSummary(msgs, providerQuota(m.State(), p), m.now()); return r })
-	value := ui.Textf(live(m, func() string {
+	value := core.Text{ContentFunc: live(m, func() string {
 		q := providerQuota(m.State(), p)
 		if r, ok := quotaSummary(msgs, q, m.now()); ok {
 			return r.Value
 		}
 		return quotaStatus(msgs, q)
-	}), 12, ui.Regular, colors.Muted)
+	}), Style: core.Style{FontSize: 12, FontWeight: ui.Regular, Color: core.ColorTextMuted}}
 	value.Style.FlexShrink = core.NoShrink
-	children := []core.Node{row(6, mark(cx, icon, 13), fillLine(name, 12.5, colors.Text), value)}
+	children := []core.Node{row(6, mark(icon, 13), fillLine(name, 12.5, core.ColorText), value)}
 	if r, ok := quotaSummary(msgs, providerQuota(m.State(), p), time.Time{}); ok && r.Fraction >= 0 {
-		children = append(children, core.View{Style: core.Style{Height: core.Pt(4), CornerRadius: 2, Overflow: core.Hidden}, StyleFunc: ui.Filled(colors.Track),
+		children = append(children, core.View{Style: core.Style{Height: core.Pt(4), CornerRadius: 2, Overflow: core.Hidden, Background: ui.ColorTrack},
 			Children: []core.Node{core.View{Style: core.Style{Height: core.Pct(100), CornerRadius: 2}, StyleFunc: func() core.Style {
 				f := summary().Fraction
 				fill := colors.Accent()
@@ -385,7 +385,7 @@ func quotaLine(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider
 		Label: msgs.QuotaDetails(name), TestID: "quota-" + string(p),
 		Style: core.Style{Padding: core.Symmetric(6, 8), CornerRadius: 6, Gap: 6, MinWidth: core.Pt(0)},
 		StyleFunc: func() core.Style {
-			s := core.Style{Hover: &core.Style{Background: ui.Alpha(colors.Text(), .05)}, Focus: ui.FocusRing(cx, -2)}
+			s := core.Style{Hover: &core.Style{Background: ui.Alpha(colors.Text(), .05)}, Focus: ui.FocusRing(-2)}
 			if open.Get() {
 				s.Background = ui.Alpha(colors.Text(), .05)
 			}
@@ -508,13 +508,13 @@ func quotaRing(cx *core.Scope, m *Model, msgs locales.Messages, p quota.Provider
 		Label: msgs.QuotaDetails(name), TestID: "quota-" + string(p),
 		Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), CornerRadius: 8, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
 		StyleFunc: func() core.Style {
-			s := core.Style{Hover: &core.Style{Background: ui.Alpha(colors.Text(), .05)}, Focus: ui.FocusRing(cx, -2)}
+			s := core.Style{Hover: &core.Style{Background: ui.Alpha(colors.Text(), .05)}, Focus: ui.FocusRing(-2)}
 			if open.Get() {
 				s.Background = ui.Alpha(colors.Text(), .05)
 			}
 			return s
 		},
-		Trigger:    core.View{Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, Children: []core.Node{ring, mark(cx, icon, 10)}},
+		Trigger:    core.View{Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}, Children: []core.Node{ring, mark(icon, 10)}},
 		PopupStyle: core.Style{Width: core.Pt(320), MaxWidth: core.Pct(100), Padding: core.All(14), Gap: 14},
 		PopupStyleFunc: func() core.Style {
 			return ui.FinOf(cx).Menu().Over(core.Style{CornerRadius: ui.RadiusCard, BorderWidth: 1, Color: colors.Text()})

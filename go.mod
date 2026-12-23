@@ -3,7 +3,7 @@ module github.com/nsgo-dev/nsgo-agio
 go 1.27.5
 
 require (
-	github.com/nsgo-dev/nsgo v0.7.0
+	github.com/nsgo-dev/nsgo v0.7.1-nightly.20261222.0.20261223032243-0d43b84ea3bb
 	github.com/yldm-tech/ai-logo/nsgo v1.22.0
 	go.yaml.in/yaml/v3 v3.0.6
 )

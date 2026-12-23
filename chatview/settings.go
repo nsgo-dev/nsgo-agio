@@ -186,10 +186,9 @@ type Agents struct{ Model *Model }
 // Render implements core.Node.
 func (v Agents) Render(cx *core.Scope) core.Node {
 	m := v.Model
-	colors := ui.ColorsOf(cx)
 	return region(m, func() string { return agentsKey(cx, m) }, func(cx *core.Scope) core.Node {
 		g := agentSettings(m, locales.For(cx)).Groups[0]
-		return column(8, row(8, append([]core.Node{ui.Text(g.Title, 13, ui.Medium, colors.Text), ui.Spacer{}}, g.Actions...)...), g.Items[0].Content)
+		return column(8, row(8, append([]core.Node{core.Text{Content: g.Title, Style: core.Style{FontSize: 13, FontWeight: ui.Medium, Color: core.ColorText}}, core.Spacer()}, g.Actions...)...), g.Items[0].Content)
 	})
 }
 
@@ -321,7 +320,7 @@ func toolCard(m *Model, msgs locales.Messages, id agent.Tool) core.Node {
 		colors := ui.ColorsOf(cx)
 		s := m.State()
 		t := tool(m, id)
-		status := ui.Text(toolStatus(msgs, t, s.Discovering), 11.375, ui.Regular, colors.Muted)
+		status := core.Text{Content: toolStatus(msgs, t, s.Discovering), Style: core.Style{FontSize: 11.375, FontWeight: ui.Regular, Color: core.ColorTextMuted}}
 		line := core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4, Wrap: core.Wrap, MinWidth: core.Pt(0)},
 			Children: []core.Node{status}}
 		if t.Ready() {
@@ -329,9 +328,9 @@ func toolCard(m *Model, msgs locales.Messages, id agent.Tool) core.Node {
 		}
 		info := core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), AlignItems: core.AlignCenter, Gap: 12},
 			Children: []core.Node{
-				mark(cx, toolIcon(id), 20),
+				mark(toolIcon(id), 20),
 				core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 4},
-					Children: []core.Node{ui.Text(id.Name(), 13, ui.Regular, colors.Text), line}},
+					Children: []core.Node{core.Text{Content: id.Name(), Style: core.Style{FontSize: 13, FontWeight: ui.Regular, Color: core.ColorText}}, line}},
 			}}
 		children := []core.Node{info}
 		if t.Path != "" {
@@ -383,7 +382,7 @@ func modelsPopover(cx *core.Scope, m *Model, msgs locales.Messages, id agent.Too
 	}
 	return base.Popover{Open: open.Get, OnOpenChange: func(v bool, _ base.Reason) { open.Set(v); query.Set("") }, Placement: core.PlaceBottom, Align: core.AlignStart, Offset: 4, Margin: 8,
 		Label: msgs.ToolModels(id.Name()), TestID: "models-" + string(id),
-		Trigger:    ui.Textf(live(m, func() string { return modelsSummary(msgs, tool(m, id)) }), 11.375, ui.Regular, colors.Accent),
+		Trigger:    core.Text{ContentFunc: live(m, func() string { return modelsSummary(msgs, tool(m, id)) }), Style: core.Style{FontSize: 11.375, FontWeight: ui.Regular, Color: core.ColorAccent}},
 		PopupStyle: core.Style{Width: core.Pt(400), MaxWidth: core.Pct(100), Gap: 0},
 		PopupStyleFunc: func() core.Style {
 			return ui.FinOf(cx).Menu().Over(core.Style{CornerRadius: ui.RadiusCard, BorderWidth: 1, Color: colors.Text()})
@@ -398,13 +397,13 @@ func modelsPopover(cx *core.Scope, m *Model, msgs locales.Messages, id agent.Too
 					Disabled: live(m, func() bool { return enabled(matches()) == 0 }),
 					OnPress:  func() { enable(core.Untracked(cx, matches), false) }},
 			}},
-			core.View{Style: core.Style{Height: core.Pt(1)}, StyleFunc: ui.Filled(colors.Border)},
+			core.View{Style: core.Style{Height: core.Pt(1), Background: core.ColorBorder}},
 			core.Scroll{Style: core.Style{MaxHeight: core.Pt(340)}, Children: []core.Node{
 				core.View{Style: core.Style{Padding: core.Edges{Top: 4, Right: 8, Bottom: 8, Left: 8}, Gap: 1}, Children: []core.Node{
 					core.Dynamic(func(cx *core.Scope) core.Node {
 						list := matches()
 						if len(list) == 0 {
-							t := ui.Text(msgs.NoResults(), 12.5, ui.Regular, colors.Muted)
+							t := core.Text{Content: msgs.NoResults(), Style: core.Style{FontSize: 12.5, FontWeight: ui.Regular, Color: core.ColorTextMuted}}
 							t.Style.Padding = core.All(8)
 							return t
 						}
@@ -412,12 +411,12 @@ func modelsPopover(cx *core.Scope, m *Model, msgs locales.Messages, id agent.Too
 						group := ""
 						for i, mo := range list {
 							if heading := mo.Provider; (mo.Tool == agent.Pi || mo.Tool == agent.Builtin) && heading != "" && (i == 0 || heading != group) {
-								t := ui.Text(heading, 11.5, ui.Regular, colors.Muted)
+								t := core.Text{Content: heading, Style: core.Style{FontSize: 11.5, FontWeight: ui.Regular, Color: core.ColorTextMuted}}
 								t.Style.Padding = core.Edges{Top: 8, Right: 8, Bottom: 3, Left: 8}
 								rows = append(rows, t)
 								group = heading
 							}
-							rows = append(rows, modelCheckbox(cx, m, mo))
+							rows = append(rows, modelCheckbox(m, mo))
 						}
 						return core.View{Style: core.Style{Gap: 1}, Children: rows}
 					})}}}},
@@ -425,13 +424,13 @@ func modelsPopover(cx *core.Scope, m *Model, msgs locales.Messages, id agent.Too
 }
 
 // modelCheckbox turns one model on or off.
-func modelCheckbox(cx *core.Scope, m *Model, mo agent.Model) core.Node {
+func modelCheckbox(m *Model, mo agent.Model) core.Node {
 	key := mo.Key()
 	return core.View{Style: core.Style{Direction: core.Row, MinWidth: core.Pt(0), Padding: core.Symmetric(5, 8), Gap: 8, AlignItems: core.AlignCenter}, Children: []core.Node{
 		ui.Checkbox{Text: mo.Name, Style: core.Style{MaxWidth: core.Pt(220), FlexShrink: core.NoShrink}, TestID: "model-" + key,
 			Checked:  live(m, func() bool { return !slices.Contains(tool(m, mo.Tool).DisabledModels, mo.ID) }),
 			OnChange: func(on bool) { m.Do(func(b agio.Backend) error { return b.EnableModels([]string{key}, on) }, nil) }},
-		fillLine(modelDetail(mo), 11.5, ui.ColorsOf(cx).Muted),
+		fillLine(modelDetail(mo), 11.5, core.ColorTextMuted),
 	}}
 }
 
@@ -455,8 +454,8 @@ func modelDetail(m agent.Model) string {
 }
 
 // fillLine is a line of text that takes the room left in its row.
-func fillLine(text string, size core.Points, color func() core.Color) core.Text {
-	t := ui.Text(text, size, ui.Regular, color)
+func fillLine(text string, size core.Points, color core.Color) core.Text {
+	t := core.Text{Content: text, Style: core.Style{FontSize: size, FontWeight: ui.Regular, Color: color}}
 	t.MaxLines = 1
 	t.Style = t.Style.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
 	return t

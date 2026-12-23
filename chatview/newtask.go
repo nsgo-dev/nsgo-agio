@@ -66,7 +66,6 @@ func (c Composer) Render(cx *core.Scope) core.Node {
 // hero greets New task: the app's icon and a question naming the project
 // the task works in, which the name, in the accent color, chooses.
 func (a App) hero(cx *core.Scope, draft func() string) core.Node {
-	colors := ui.ColorsOf(cx)
 	msgs := locales.For(cx)
 	var children []core.Node
 	if a.Icon != nil {
@@ -80,11 +79,11 @@ func (a App) hero(cx *core.Scope, draft func() string) core.Node {
 		if text == "" {
 			return core.Group(nil)
 		}
-		return ui.Text(text, 24, ui.Semibold, colors.Text)
+		return core.Text{Content: text, Style: core.Style{FontSize: 24, FontWeight: ui.Semibold, Color: core.ColorText}}
 	}
 	heading := core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, MinWidth: core.Pt(0)},
 		Children: []core.Node{part(before), a.projectPicker(cx, draft), part(after)}}
-	detail := ui.Text(msgs.HeroDetail(), 13.5, ui.Regular, colors.Muted)
+	detail := core.Text{Content: msgs.HeroDetail(), Style: core.Style{FontSize: 13.5, FontWeight: ui.Regular, Color: core.ColorTextMuted}}
 	detail.Style = detail.Style.Merge(core.Style{TextAlign: core.TextAlignCenter, MaxWidth: core.Pt(420)})
 	children = append(children, heading, detail)
 	return core.View{Style: core.Style{AlignItems: core.AlignCenter, Gap: 8, MinWidth: core.Pt(0), Padding: core.Edges{Bottom: 28}}, Children: children}
@@ -103,12 +102,12 @@ func (a App) projectPicker(cx *core.Scope, draft func() string) core.Node {
 			m.Do(func(b agio.Backend) error { return b.Choose(id, agio.Choice{Dir: &d}) }, nil)
 		}
 	}
-	name := ui.Textf(func() string {
+	name := core.Text{ContentFunc: func() string {
 		if d := dir(); d != "" {
 			return pathBase(d)
 		}
 		return msgs.ChooseProject()
-	}, 24, ui.Semibold, colors.Accent)
+	}, Style: core.Style{FontSize: 24, FontWeight: ui.Semibold, Color: core.ColorAccent}}
 	name.MaxLines = 1
 	name.Style = name.Style.Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})
 	face := core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, MinWidth: core.Pt(0), MaxWidth: core.Pt(360),
