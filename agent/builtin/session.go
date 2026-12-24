@@ -505,7 +505,11 @@ func (s *session) wrote() {
 }
 
 func (s *session) systemPrompt(prov apiProvider) string {
-	return buildSystemPrompt(s.root, s.dir, s.extraSystem, s.skills, s.mcp, prov, s.mcpLazy, s.driver != nil && s.driver.ProgressUpdates)
+	identity, progress := "", false
+	if s.driver != nil {
+		identity, progress = s.driver.Identity, s.driver.ProgressUpdates
+	}
+	return buildSystemPrompt(identity, s.root, s.dir, s.extraSystem, s.skills, s.mcp, prov, s.mcpLazy, progress)
 }
 
 func (s *session) clearKeepaliveSnapshot() {

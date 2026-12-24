@@ -113,6 +113,11 @@ func (m ModelConfig) endpoint() string {
 type Driver struct {
 	// Models returns the models currently available to the built-in agent.
 	Models func() []ModelConfig
+	// Identity opens the system prompt by saying who the agent is, such as "You
+	// are Ada, a personal assistant."; empty says it is a coding agent. How the
+	// harness works always follows. Sessions do not store it, so a resumed one
+	// uses the current value.
+	Identity string
 	// SessionsDir is where session directories (transcript.json, journal.jsonl,
 	// log/outputs/, .state/) live. Empty falls back to a subdirectory of the
 	// user cache directory or os.TempDir().
