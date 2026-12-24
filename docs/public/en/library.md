@@ -57,7 +57,7 @@ Agents do not keep the system prompt, skills, MCP servers and environment your a
 
 Set them for every agent in `host.Options` or for one conversation in `agio.Create`:
 
-- **System prompt**, appended to the agent's own.
+- **System prompt**, appended to the agent's own. To replace who the built-in agent says it is, set `builtin.Driver.Identity`; how its harness works stays in the prompt.
 - **Skills**: directories holding `SKILL.md`, offered in each CLI's own way.
 - **MCP servers** over stdio or streamable HTTP, beside the CLI's own.
 - **Environment** set over the agent's, seen by the commands it runs.

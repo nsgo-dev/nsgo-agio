@@ -11,10 +11,14 @@ import (
 	"github.com/nsgo-dev/nsgo-agio/agent"
 )
 
-// buildSystemPrompt constructs FreeHand's minimal runtime description (~200
-// words), followed by the session's custom system prompt, skill index, MCP
-// server instructions (or lazy discovery list) and optional progress guidance.
-func buildSystemPrompt(sessionDir, workDir, extraPrompt string, skills []string, mcp *mcpHub, prov apiProvider, mcpLazy, progressUpdates bool) string {
+// defaultIdentity opens the system prompt when Driver.Identity is empty.
+const defaultIdentity = "You are a coding agent."
+
+// buildSystemPrompt says who the agent is, then constructs FreeHand's minimal
+// runtime description (~200 words), followed by the session's custom system
+// prompt, skill index, MCP server instructions (or lazy discovery list) and
+// optional progress guidance.
+func buildSystemPrompt(identity, sessionDir, workDir, extraPrompt string, skills []string, mcp *mcpHub, prov apiProvider, mcpLazy, progressUpdates bool) string {
 	transcriptPath := filepath.Join(sessionDir, "transcript.json")
 	shellName := "bash"
 	if runtime.GOOS == "windows" {
@@ -41,7 +45,16 @@ func buildSystemPrompt(sessionDir, workDir, extraPrompt string, skills []string,
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.
+	if identity = strings.TrimSpace(identity); identity != "" {
+		// An application's text may end in a list or heading, so the runtime
+		// description starts a paragraph of its own.
+		b.WriteString(identity)
+		b.WriteString("\n\n")
+	} else {
+		b.WriteString(defaultIdentity)
+		b.WriteString(" ")
+	}
+	fmt.Fprintf(&b, `You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.
 
 Working directory: %s
 %s
