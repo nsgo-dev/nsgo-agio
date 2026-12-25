@@ -163,7 +163,9 @@ func prepareCompactionWith(items []map[string]any, keepTokens int64, c compactio
 			turnStart = i
 		}
 	}
-	split := !c.isUserStart(items[cut]) && turnStart < cut
+	// Right after a previous summary there is no earlier history to set apart from
+	// the split turn, so all of it updates that summary, which may hold the request.
+	split := !c.isUserStart(items[cut]) && turnStart < cut && (start == 0 || turnStart > start)
 	plan := &compactionPlan{cut: cut, previous: previous, kept: items[cut:]}
 	if split {
 		plan.history = items[start:turnStart]
