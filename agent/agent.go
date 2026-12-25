@@ -294,10 +294,13 @@ const (
 	Cancelled
 	// Settled ends the current run; Aborted when it was stopped.
 	Settled
+	// StreamDelta carries model output streamed outside a text or thinking
+	// segment, such as tool-call arguments.
+	StreamDelta
 )
 
 var eventNames = [...]string{"started", "user_message", "text_delta", "text_done", "thinking_delta", "thinking_done",
-	"tool_start", "tool_output", "tool_end", "usage", "title", "error", "cancelled", "settled"}
+	"tool_start", "tool_output", "tool_end", "usage", "title", "error", "cancelled", "settled", "stream_delta"}
 
 // String names the event type in snake case, as exports record it.
 func (t EventType) String() string {

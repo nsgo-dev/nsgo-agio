@@ -312,3 +312,63 @@ done
 		t.Fatalf("requests missing steer command: %s", reqs)
 	}
 }
+
+func TestTranslateStreamsToolCallDeltasAndPopulatesUsageTokensAndGenerating(t *testing.T) {
+	var events []agent.Event
+	s := &session{emitter: agent.NewEmitter(func(e agent.Event) { events = append(events, e) }), ready: make(chan struct{})}
+	close(s.ready)
+	s.emitter.Open()
+
+	s.translate(Event{Type: "agent_start"})
+	s.translate(Event{Type: "message_start", Message: &Message{Role: "assistant"}})
+	if s.callStarted.IsZero() {
+		t.Fatal("assistant message_start did not set callStarted")
+	}
+	s.callStarted = time.Now().Add(-2 * time.Second)
+	s.translate(Event{Type: "message_update", AssistantMessageEvent: &StreamEvent{Type: "toolcall_start", ID: "tc1", ToolName: "edit"}})
+	s.translate(Event{Type: "message_update", AssistantMessageEvent: &StreamEvent{Type: "toolcall_delta", Delta: `{"path":"a.go"}`}})
+	s.translate(Event{Type: "message_update", AssistantMessageEvent: &StreamEvent{Type: "toolcall_delta", Delta: ""}})
+	s.translate(Event{
+		Type: "message_end",
+		Message: &Message{
+			Role:    "assistant",
+			Content: Content{{Type: "text", Text: "done"}},
+			Usage:   &Usage{Input: 100, CacheRead: 800, CacheWrite: 300, Output: 60, TotalTokens: 1260},
+		},
+	})
+	if !s.callStarted.IsZero() {
+		t.Fatal("message_end did not clear callStarted")
+	}
+
+	var deltas []string
+	var usage agent.Event
+	for _, e := range events {
+		if e.Type == agent.StreamDelta {
+			deltas = append(deltas, e.Text)
+		}
+		if e.Type == agent.Usage {
+			usage = e
+		}
+	}
+	if len(deltas) != 1 || deltas[0] != `{"path":"a.go"}` {
+		t.Fatalf("StreamDelta events = %q", deltas)
+	}
+	if usage.Tokens != 1260 || usage.Input != 1200 || usage.Output != 60 || usage.Generating < 2*time.Second {
+		t.Fatalf("live usage = %+v, want Tokens=1260 Input=1200 Output=60 Generating>=2s", usage)
+	}
+
+	// Saved session history populates Input and Output without live Generating.
+	hist := HistoryEvents([]Message{
+		{Role: "user", Content: Content{{Type: "text", Text: "hi"}}, Timestamp: 1000},
+		{
+			Role:      "assistant",
+			Content:   Content{{Type: "text", Text: "hello"}},
+			Usage:     &Usage{Input: 50, CacheRead: 400, CacheWrite: 50, Output: 25},
+			Timestamp: 2000,
+		},
+	})
+	turns := transcript.FromHistory(hist)
+	if len(turns) != 1 || turns[0].Input != 500 || turns[0].Output != 25 || turns[0].Generating != 0 {
+		t.Fatalf("history turn = %+v, want Input=500 Output=25 Generating=0", turns)
+	}
+}

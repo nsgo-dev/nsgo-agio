@@ -150,7 +150,8 @@ type session struct {
 	// ready is closed once client is set; the reader may start first.
 	ready chan struct{}
 	// message counts assistant messages so content indexes stay distinct.
-	message int
+	message     int
+	callStarted time.Time
 
 	mu      sync.Mutex
 	running bool
@@ -231,6 +232,7 @@ func (s *session) translate(e Event) {
 	emit := s.emitter.Emit
 	switch e.Type {
 	case "agent_start", "turn_start":
+		s.callStarted = time.Time{}
 		s.setRunning(true)
 		emit(agent.Event{Type: agent.Started})
 	case "message_start":
@@ -242,6 +244,7 @@ func (s *session) translate(e Event) {
 			emit(agent.Event{Type: agent.UserMessage, Text: e.Message.Content.Text()})
 		case "assistant":
 			s.message++
+			s.callStarted = time.Now()
 		}
 	case "message_update":
 		u := e.AssistantMessageEvent
@@ -260,6 +263,10 @@ func (s *session) translate(e Event) {
 			emit(agent.Event{Type: agent.ThinkingDone, Segment: id, Text: u.Content})
 		case "toolcall_start":
 			emit(agent.Event{Type: agent.ToolStart, Segment: u.ID, Tool: u.ToolName})
+		case "toolcall_delta":
+			if u.Delta != "" {
+				emit(agent.Event{Type: agent.StreamDelta, Text: u.Delta})
+			}
 		case "toolcall_end":
 			if u.ToolCall != nil {
 				emit(agent.Event{Type: agent.ToolStart, Segment: u.ToolCall.ID, Tool: u.ToolCall.Name, Preview: agent.Preview(u.ToolCall.Arguments)})
@@ -270,7 +277,12 @@ func (s *session) translate(e Event) {
 		}
 	case "message_end":
 		if e.Message != nil && e.Message.Role == "assistant" {
-			for _, ev := range assistantEvents(e.Message, s.segment) {
+			var generating time.Duration
+			if !s.callStarted.IsZero() {
+				generating = time.Since(s.callStarted)
+				s.callStarted = time.Time{}
+			}
+			for _, ev := range assistantEvents(e.Message, s.segment, generating) {
 				emit(ev)
 			}
 		}
@@ -310,6 +322,7 @@ func (s *session) translate(e Event) {
 			emit(agent.Event{Type: agent.Error, Text: e.Error})
 		}
 	case "agent_settled":
+		s.callStarted = time.Time{}
 		s.setRunning(false)
 		emit(agent.Event{Type: agent.Settled, Aborted: e.Aborted})
 		go func() {
@@ -324,7 +337,7 @@ func (s *session) translate(e Event) {
 }
 
 // assistantEvents reconciles a message with its authoritative final content.
-func assistantEvents(m *Message, segment func(int) string) []agent.Event {
+func assistantEvents(m *Message, segment func(int) string, generating time.Duration) []agent.Event {
 	var events []agent.Event
 	at := time.Time{}
 	if m.Timestamp > 0 {
@@ -354,8 +367,16 @@ func assistantEvents(m *Message, segment func(int) string) []agent.Event {
 	case "aborted":
 		events = append(events, agent.Event{Type: agent.Cancelled, Time: at})
 	}
-	if n := m.Usage.ContextTokens(); n > 0 {
-		events = append(events, agent.Event{Type: agent.Usage, Tokens: n, Time: at})
+	if m.Usage != nil {
+		tokens := m.Usage.ContextTokens()
+		in := m.Usage.Input + m.Usage.CacheRead + m.Usage.CacheWrite
+		out := m.Usage.Output
+		if out <= 0 {
+			generating = 0
+		}
+		if tokens > 0 || in > 0 || out > 0 {
+			events = append(events, agent.Event{Type: agent.Usage, Tokens: tokens, Input: in, Output: out, Generating: generating, Time: at})
+		}
 	}
 	return events
 }

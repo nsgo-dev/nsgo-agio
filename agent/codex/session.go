@@ -109,7 +109,8 @@ type session struct {
 	// outputs accumulate streamed command output by item.
 	outputs map[string]string
 	// reasoning is the last reasoning part, to separate parts.
-	reasoning string
+	reasoning   string
+	callStarted time.Time
 	// retrying is set while a reported connection error is being retried;
 	// it is only used on the reader goroutine.
 	retrying bool
@@ -260,7 +261,7 @@ func (s *session) handle(m message) {
 		json.Unmarshal(m.Params, &p)
 		s.mu.Lock()
 		s.begin()
-		s.turn, s.reasoning = p.Turn.ID, ""
+		s.turn, s.reasoning, s.callStarted = p.Turn.ID, "", time.Time{}
 		s.mu.Unlock()
 		s.retrying = false
 		emit(agent.Event{Type: agent.Started})
@@ -280,6 +281,9 @@ func (s *session) handle(m message) {
 			return
 		}
 		if head.Type != "userMessage" {
+			if !done {
+				s.noteCallStarted()
+			}
 			s.recovered()
 		}
 		if done {
@@ -293,6 +297,7 @@ func (s *session) handle(m message) {
 	case "item/agentMessage/delta":
 		var p delta
 		if json.Unmarshal(m.Params, &p) == nil && p.Delta != "" {
+			s.noteCallStarted()
 			s.recovered()
 			emit(agent.Event{Type: agent.TextDelta, Segment: p.ItemID, Text: p.Delta})
 		}
@@ -301,6 +306,7 @@ func (s *session) handle(m message) {
 		if json.Unmarshal(m.Params, &p) != nil || p.Delta == "" {
 			return
 		}
+		s.noteCallStarted()
 		s.recovered()
 		// Parts arrive without separators of their own.
 		part := p.ItemID + "/" + string(p.SummaryIndex) + string(p.ContentIndex)
@@ -347,8 +353,13 @@ func (s *session) handle(m message) {
 				in, out = 0, 0
 			}
 			s.tokensIn, s.tokensOut, s.countedTokens = total.InputTokens, total.OutputTokens, true
+			var generating time.Duration
+			if out > 0 && !s.callStarted.IsZero() {
+				generating = time.Since(s.callStarted)
+				s.callStarted = time.Time{}
+			}
 			s.mu.Unlock()
-			emit(agent.Event{Type: agent.Usage, Tokens: p.TokenUsage.Last.TotalTokens, Window: p.TokenUsage.ModelContextWindow, Input: max(in, 0), Output: max(out, 0)})
+			emit(agent.Event{Type: agent.Usage, Tokens: p.TokenUsage.Last.TotalTokens, Window: p.TokenUsage.ModelContextWindow, Input: max(in, 0), Output: max(out, 0), Generating: generating})
 		}
 	case "thread/name/updated":
 		var p struct {
@@ -381,9 +392,18 @@ func (s *session) handle(m message) {
 		emit(agent.Event{Type: agent.Settled, Aborted: p.Turn.Status == "interrupted"})
 		s.mu.Lock()
 		s.end()
+		s.callStarted = time.Time{}
 		s.outputs = map[string]string{}
 		s.mu.Unlock()
 	}
+}
+
+func (s *session) noteCallStarted() {
+	s.mu.Lock()
+	if s.callStarted.IsZero() {
+		s.callStarted = time.Now()
+	}
+	s.mu.Unlock()
 }
 
 // recovered clears a retried error once the turn produces output again.

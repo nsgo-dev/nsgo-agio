@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo-agio/agent"
 	"github.com/nsgo-dev/nsgo-agio/transcript"
@@ -137,8 +139,7 @@ type session struct {
 	running  bool
 	aborting bool
 	settled  chan struct{}
-	// stream is only used on the reader goroutine.
-	stream stream
+	stream   stream
 }
 
 func (s *session) exited() {
@@ -149,6 +150,7 @@ func (s *session) exited() {
 
 // end closes the current run; the caller holds mu.
 func (s *session) end() {
+	s.stream.resetRun()
 	if s.running {
 		s.running, s.aborting = false, false
 		close(s.settled)
@@ -160,6 +162,7 @@ func (s *session) Prompt(ctx context.Context, p agent.Prompt) error {
 	if !s.running {
 		s.running, s.settled = true, make(chan struct{})
 	}
+	s.stream.resetRun()
 	settled := s.settled
 	s.mu.Unlock()
 	blocks := []map[string]any{{"type": "text", "text": p.Message()}}
@@ -195,6 +198,10 @@ func (s *session) await(ch <-chan result, settled chan struct{}) {
 		return
 	}
 	aborted := s.aborting || res.StopReason == "cancelled"
+	var finalUsage *agent.Event
+	if !aborted && r.err == nil {
+		finalUsage = s.stream.finishStep(s.stream.clock())
+	}
 	s.mu.Unlock()
 	switch {
 	case aborted:
@@ -206,6 +213,9 @@ func (s *session) await(ch <-chan result, settled chan struct{}) {
 		s.emitter.Emit(agent.Event{Type: agent.Error, Text: "The run reached the maximum number of model requests"})
 	case res.StopReason == "refusal":
 		s.emitter.Emit(agent.Event{Type: agent.Error, Text: "The agent refused to continue"})
+	}
+	if finalUsage != nil {
+		s.emitter.Emit(*finalUsage)
 	}
 	s.emitter.Emit(agent.Event{Type: agent.Settled, Aborted: aborted})
 	s.mu.Lock()
@@ -258,6 +268,9 @@ func (s *session) request(method string, params json.RawMessage) (any, *rpcError
 	case "elicitation/create":
 		return map[string]any{"action": "decline"}, nil
 	case "session/request_permission":
+		s.mu.Lock()
+		s.stream.notePermission(s.stream.clock())
+		s.mu.Unlock()
 	default:
 		return nil, errMethodNotFound
 	}
@@ -382,13 +395,24 @@ func (s *session) update(params json.RawMessage) {
 	}
 	s.mu.Lock()
 	loading, running := s.loading, s.running
+	var events []agent.Event
+	if !loading {
+		events = s.stream.events(n.Update, false)
+		if !running {
+			s.stream.resetRun()
+		}
+	}
 	s.mu.Unlock()
 	if loading {
 		return
 	}
-	for _, e := range s.stream.events(n.Update, false) {
+	for _, e := range events {
 		switch e.Type {
-		case agent.Usage, agent.Title:
+		case agent.Usage:
+			if e.Output > 0 && !running {
+				continue
+			}
+		case agent.Title:
 		default:
 			if !running {
 				continue
@@ -431,7 +455,89 @@ type stream struct {
 	kind, message, segment string
 	n                      int
 	// kinds holds each tool call's kind.
-	kinds map[string]string
+	kinds      map[string]string
+	stepStart  time.Time
+	stepEnd    time.Time
+	stepStream transcript.Stream
+	rawTokens  map[string]int64
+	now        func() time.Time
+}
+
+func (st *stream) clock() time.Time {
+	if st.now != nil {
+		return st.now()
+	}
+	return time.Now()
+}
+
+func (st *stream) resetRun() {
+	st.kind, st.message, st.segment = "", "", ""
+	st.stepStart, st.stepEnd = time.Time{}, time.Time{}
+	st.stepStream = transcript.Stream{}
+	clear(st.rawTokens)
+}
+
+func (st *stream) notePermission(at time.Time) {
+	if !st.stepStart.IsZero() && st.stepEnd.IsZero() && !at.Before(st.stepStart) {
+		st.stepEnd = at
+	}
+}
+
+func addStreamText(s *transcript.Stream, text string) {
+	for _, r := range text {
+		if r < utf8.RuneSelf {
+			s.Bytes++
+		} else {
+			s.Runes++
+		}
+	}
+}
+
+func estimateRawTokens(raw json.RawMessage) int64 {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0
+	}
+	var s transcript.Stream
+	addStreamText(&s, string(trimmed))
+	return s.Tokens()
+}
+
+func (st *stream) rawDelta(toolCallID string, raw json.RawMessage) int64 {
+	est := estimateRawTokens(raw)
+	if est <= 0 {
+		return 0
+	}
+	if st.rawTokens == nil {
+		st.rawTokens = map[string]int64{}
+	}
+	prev := st.rawTokens[toolCallID]
+	if est <= prev {
+		return 0
+	}
+	st.rawTokens[toolCallID] = est
+	return est - prev
+}
+
+func (st *stream) stepDuration(now time.Time) time.Duration {
+	end := now
+	if !st.stepEnd.IsZero() && !st.stepEnd.Before(st.stepStart) {
+		end = st.stepEnd
+	}
+	return max(0, end.Sub(st.stepStart))
+}
+
+func (st *stream) finishStep(now time.Time) *agent.Event {
+	tokens := st.stepStream.Tokens()
+	if st.stepStart.IsZero() || tokens <= 0 {
+		st.stepStart, st.stepEnd = time.Time{}, time.Time{}
+		st.stepStream = transcript.Stream{}
+		return nil
+	}
+	gen := st.stepDuration(now)
+	st.stepStart, st.stepEnd = time.Time{}, time.Time{}
+	st.stepStream = transcript.Stream{}
+	return &agent.Event{Type: agent.Usage, Output: tokens, Generating: gen}
 }
 
 func (st *stream) chunk(kind, message string) string {
@@ -453,10 +559,24 @@ func (st *stream) events(u update, history bool) []agent.Event {
 		}
 	case "agent_message_chunk":
 		if text := blockText(u.Content); text != "" {
+			if !history {
+				if st.stepStart.IsZero() {
+					st.stepStart = st.clock()
+				}
+				st.stepEnd = time.Time{}
+				addStreamText(&st.stepStream, text)
+			}
 			return []agent.Event{{Type: agent.TextDelta, Segment: st.chunk("text", u.MessageID), Text: text}}
 		}
 	case "agent_thought_chunk":
 		if text := blockText(u.Content); text != "" {
+			if !history {
+				if st.stepStart.IsZero() {
+					st.stepStart = st.clock()
+				}
+				st.stepEnd = time.Time{}
+				addStreamText(&st.stepStream, text)
+			}
 			return []agent.Event{{Type: agent.ThinkingDelta, Segment: st.chunk("thinking", u.MessageID), Text: text}}
 		}
 	case "tool_call", "tool_call_update":
@@ -465,6 +585,21 @@ func (st *stream) events(u update, history bool) []agent.Event {
 			return nil
 		}
 		var events []agent.Event
+		if !history {
+			now := st.clock()
+			rawDelta := st.rawDelta(u.ToolCallID, u.RawInput)
+			if !st.stepStart.IsZero() {
+				gen := st.stepDuration(now)
+				out := st.stepStream.Tokens() + rawDelta
+				st.stepStart, st.stepEnd = time.Time{}, time.Time{}
+				st.stepStream = transcript.Stream{}
+				if out > 0 {
+					events = append(events, agent.Event{Type: agent.Usage, Output: out, Generating: gen})
+				}
+			} else if rawDelta > 0 {
+				events = append(events, agent.Event{Type: agent.Usage, Output: rawDelta})
+			}
+		}
 		title := ""
 		if u.Title != nil {
 			title = *u.Title

@@ -156,7 +156,7 @@ func messageHistoryEvents(m *Message, segment func(int) string) []agent.Event {
 	case "user":
 		return []agent.Event{{Type: agent.UserMessage, Text: m.Content.Text(), Time: time.UnixMilli(m.Timestamp)}}
 	case "assistant":
-		return assistantEvents(m, segment)
+		return assistantEvents(m, segment, 0)
 	case "toolResult":
 		return []agent.Event{{Type: agent.ToolEnd, Segment: m.ToolCallID, Tool: m.ToolName, Text: transcript.BoundOutput(m.Content.Text()), Failed: m.IsError}}
 	}

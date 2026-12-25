@@ -154,6 +154,18 @@ func TestAStreamingReplyEstimatesItsTokensUntilTheyAreReported(t *testing.T) {
 	if turn.Stream != (Stream{}) {
 		t.Fatal("a settled turn keeps its estimate")
 	}
+
+	// StreamDelta advances Stream without adding or changing segments.
+	toolTurn := New("t2", "call", nil, time.Unix(0, 0))
+	oldTool := Clone([]*Turn{toolTurn})
+	toolTurn.Apply(agent.Event{Type: agent.StreamDelta, Text: `{"command":"echo hello"}`, Time: time.Unix(12, 0)})
+	if len(toolTurn.Segments) != 0 || toolTurn.Stream.Tokens() != 6 || !toolTurn.Stream.Since.Equal(time.Unix(12, 0)) {
+		t.Fatalf("StreamDelta segments=%d stream=%+v", len(toolTurn.Segments), toolTurn.Stream)
+	}
+	tp, ok := Diff(oldTool, []*Turn{toolTurn})
+	if !ok || len(tp.Turns) != 1 || tp.Turns[0].Header != nil || len(tp.Turns[0].Segments) != 0 || tp.Turns[0].Stream == nil {
+		t.Fatalf("StreamDelta patch = %+v", tp)
+	}
 }
 
 func TestOnlyTimedWritingSetsTheSpeed(t *testing.T) {

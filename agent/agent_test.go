@@ -51,4 +51,7 @@ func TestEmitterQueuesUntilOpen(t *testing.T) {
 	if len(got) != 2 || got[0] != Started || got[1] != Settled {
 		t.Fatalf("order: %v", got)
 	}
+	if StreamDelta.String() != "stream_delta" {
+		t.Fatalf("StreamDelta.String() = %q", StreamDelta.String())
+	}
 }

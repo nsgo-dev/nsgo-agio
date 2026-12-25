@@ -70,7 +70,8 @@ var Parameters = map[string][]string{
 	"CountList":               {"count"},
 	"CountTool":               {"count"},
 	"WorkedFor":               {"duration"},
-	"TurnTokens":              {"tokens"},
+	"TurnInputTokens":         {"tokens"},
+	"TurnOutputTokens":        {"tokens"},
 	"TurnSpeed":               {"speed"},
 	"WorkingFor":              {"duration"},
 	"StoppedAfter":            {"duration"},
@@ -118,7 +119,8 @@ type Translation struct {
 	CountList               func(count int) string
 	CountTool               func(count int) string
 	WorkedFor               func(duration string) string
-	TurnTokens              func(tokens string) string
+	TurnInputTokens         func(tokens string) string
+	TurnOutputTokens        func(tokens string) string
 	TurnSpeed               func(speed string) string
 	WorkingFor              func(duration string) string
 	StoppedAfter            func(duration string) string
@@ -436,7 +438,8 @@ func init() {
 		i18n.MessageSpec{Key: "countList", Params: []i18n.Param{{Name: "count", Kind: i18n.ParamInt}}},
 		i18n.MessageSpec{Key: "countTool", Params: []i18n.Param{{Name: "count", Kind: i18n.ParamInt}}},
 		i18n.MessageSpec{Key: "workedFor", Params: []i18n.Param{{Name: "duration", Kind: i18n.ParamString}}},
-		i18n.MessageSpec{Key: "turnTokens", Params: []i18n.Param{{Name: "tokens", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "turnInputTokens", Params: []i18n.Param{{Name: "tokens", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "turnOutputTokens", Params: []i18n.Param{{Name: "tokens", Kind: i18n.ParamString}}},
 		i18n.MessageSpec{Key: "turnSpeed", Params: []i18n.Param{{Name: "speed", Kind: i18n.ParamString}}},
 		i18n.MessageSpec{Key: "workingFor", Params: []i18n.Param{{Name: "duration", Kind: i18n.ParamString}}},
 		i18n.MessageSpec{Key: "stoppedAfter", Params: []i18n.Param{{Name: "duration", Kind: i18n.ParamString}}},
@@ -539,8 +542,11 @@ func Supply(lang string, t Translation) {
 	if t.WorkedFor != nil {
 		s.WorkedFor = t.WorkedFor
 	}
-	if t.TurnTokens != nil {
-		s.TurnTokens = t.TurnTokens
+	if t.TurnInputTokens != nil {
+		s.TurnInputTokens = t.TurnInputTokens
+	}
+	if t.TurnOutputTokens != nil {
+		s.TurnOutputTokens = t.TurnOutputTokens
 	}
 	if t.TurnSpeed != nil {
 		s.TurnSpeed = t.TurnSpeed
@@ -1588,45 +1594,88 @@ func (msgs Messages) WorkedFor(duration string) string {
 	}
 }
 
-// TurnTokens says "{tokens} tokens"
+// TurnInputTokens says "{tokens} in"
 // in the language the app shows under cx.
-func TurnTokens(cx *core.Scope, tokens string) string { return For(cx).TurnTokens(tokens) }
+func TurnInputTokens(cx *core.Scope, tokens string) string { return For(cx).TurnInputTokens(tokens) }
 
-// TurnTokens is the package's TurnTokens in the language of msgs.
-func (msgs Messages) TurnTokens(tokens string) string {
+// TurnInputTokens is the package's TurnInputTokens in the language of msgs.
+func (msgs Messages) TurnInputTokens(tokens string) string {
 	if i18n.IsPseudo(msgs.lang) {
-		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.TurnTokens(tokens))
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.TurnInputTokens(tokens))
 	}
 	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
 		if lang != "" {
 			if msgs.overlay != nil {
-				if t, ok := msgs.overlay.Format(lang, msgs.hc, "turnTokens", tokens); ok {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "turnInputTokens", tokens); ok {
 					return t
 				}
 			}
 			if s != nil {
-				if f := (*s)[lang].TurnTokens; f != nil {
+				if f := (*s)[lang].TurnInputTokens; f != nil {
 					return f(tokens)
 				}
 			}
 		} else {
 			if msgs.overlay != nil {
-				if t, ok := msgs.overlay.Format(Source, msgs.hc, "turnTokens", tokens); ok {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "turnInputTokens", tokens); ok {
 					return t
 				}
 			}
 			if s != nil {
-				if f := (*s)[Source].TurnTokens; f != nil {
+				if f := (*s)[Source].TurnInputTokens; f != nil {
 					return f(tokens)
 				}
 			}
 		}
 		switch lang {
 		case "", "en":
-			return msgs.arg(tokens) + " tokens"
+			return msgs.arg(tokens) + " in"
 		case "zh-Hans":
-			return tokens + " tokens"
+			return "输入 " + tokens
+		}
+	}
+}
+
+// TurnOutputTokens says "{tokens} out"
+// in the language the app shows under cx.
+func TurnOutputTokens(cx *core.Scope, tokens string) string { return For(cx).TurnOutputTokens(tokens) }
+
+// TurnOutputTokens is the package's TurnOutputTokens in the language of msgs.
+func (msgs Messages) TurnOutputTokens(tokens string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.TurnOutputTokens(tokens))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "turnOutputTokens", tokens); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].TurnOutputTokens; f != nil {
+					return f(tokens)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "turnOutputTokens", tokens); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].TurnOutputTokens; f != nil {
+					return f(tokens)
+				}
+			}
+		}
+		switch lang {
+		case "", "en":
+			return msgs.arg(tokens) + " out"
+		case "zh-Hans":
+			return "输出 " + tokens
 		}
 	}
 }

@@ -417,3 +417,72 @@ func TestDisablesRequestUserInputInConfigAndRejectsServerRequests(t *testing.T) 
 		t.Fatalf("requestUserInput was not rejected with -32601: %s", requests)
 	}
 }
+
+func TestTokenUsageReportsGeneratingFromResponseStart(t *testing.T) {
+	var events []agent.Event
+	s := &session{
+		emitter:       agent.NewEmitter(func(e agent.Event) { events = append(events, e) }),
+		outputs:       map[string]string{},
+		countedTokens: false, // resumed thread: first usage report is baseline only
+	}
+	s.emitter.Open()
+	send := func(raw string) {
+		t.Helper()
+		var m message
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			t.Fatal(err)
+		}
+		s.handle(m)
+	}
+
+	send(`{"method":"turn/started","params":{"turn":{"id":"u1"}}}`)
+	send(`{"method":"item/started","params":{"item":{"type":"userMessage","id":"i0"}}}`)
+	if !s.callStarted.IsZero() {
+		t.Fatal("userMessage started callStarted")
+	}
+
+	// Resumed baseline token report (out == 0) leaves callStarted untouched.
+	send(`{"method":"item/started","params":{"item":{"type":"reasoning","id":"r1"}}}`)
+	if s.callStarted.IsZero() {
+		t.Fatal("reasoning item/started did not set callStarted")
+	}
+	s.callStarted = time.Now().Add(-4 * time.Second)
+	started := s.callStarted
+	send(`{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"totalTokens":500},"total":{"inputTokens":450,"outputTokens":50},"modelContextWindow":200000}}}`)
+	if !s.callStarted.Equal(started) {
+		t.Fatal("baseline token report consumed callStarted")
+	}
+
+	// Later summary delta keeps the earlier item/started timestamp; tokenUsage consumes it.
+	send(`{"method":"item/reasoning/summaryTextDelta","params":{"itemId":"r1","delta":"Think","summaryIndex":0}}`)
+	if !s.callStarted.Equal(started) {
+		t.Fatal("summaryTextDelta overwrote earlier callStarted")
+	}
+	send(`{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"totalTokens":620},"total":{"inputTokens":450,"outputTokens":170},"modelContextWindow":200000}}}`)
+	if !s.callStarted.IsZero() {
+		t.Fatal("tokenUsage did not clear callStarted")
+	}
+
+	// A delta before item/started also starts callStarted, and turn/completed clears any unconsumed timestamp.
+	send(`{"method":"item/agentMessage/delta","params":{"itemId":"m2","delta":"hi"}}`)
+	if s.callStarted.IsZero() {
+		t.Fatal("agentMessage delta did not set callStarted")
+	}
+	send(`{"method":"turn/completed","params":{"turn":{"id":"u1","status":"completed"}}}`)
+	if !s.callStarted.IsZero() {
+		t.Fatal("turn/completed did not clear callStarted")
+	}
+
+	var usages []agent.Event
+	for _, e := range events {
+		if e.Type == agent.Usage {
+			usages = append(usages, e)
+		}
+	}
+	if len(usages) != 2 || usages[0].Output != 0 || usages[0].Generating != 0 {
+		t.Fatalf("baseline usage = %+v", usages)
+	}
+	if usages[1].Output != 120 || usages[1].Generating < 4*time.Second {
+		t.Fatalf("timed usage = %+v, want Output=120 Generating>=4s", usages[1])
+	}
+}
