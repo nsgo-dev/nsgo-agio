@@ -706,30 +706,48 @@ func TestATurnSaysItsTokensAndSpeed(t *testing.T) {
 	app.Type("id:composer", "hello")
 	app.Press("role:button Send")
 	// The fake agent read 1200 tokens and wrote 60 in 2s.
-	app.WaitUntil(5*time.Second, func() bool { return hasText(app, "1.3k tokens · 30 tok/s") })
+	app.WaitUntil(5*time.Second, func() bool { return hasText(app, "1.2k in · 60 out · 30 tok/s") })
 
 	// A running turn counts what its call has read and is writing, and how fast, as it goes.
 	app.Type("id:composer", "stream")
 	app.Press("role:button Send")
 	app.WaitUntil(5*time.Second, func() bool {
 		return slices.ContainsFunc(app.Texts(), func(s string) bool {
-			return strings.HasPrefix(s, "600 tokens · ") && strings.HasSuffix(s, " tok/s")
+			return strings.HasPrefix(s, "500 in · 100 out · ") && strings.HasSuffix(s, " tok/s")
 		})
 	})
 
 	msgs := locales.In("en")
 	turn := &transcript.Turn{Status: transcript.Completed, Started: time.Unix(0, 0), Ended: time.Unix(20, 0), Input: 900, Output: 50}
 	// Time spent waiting for calls is no writing speed.
-	if got := turnStats(msgs, turn, time.Unix(30, 0)); !slices.Equal(got, []string{"950 tokens"}) {
+	if got := turnStats(msgs, turn, time.Unix(30, 0)); !slices.Equal(got, []string{"900 in", "50 out"}) {
 		t.Fatalf("stats without timed writing: %q", got)
 	}
 	running := &transcript.Turn{Status: transcript.Running, Started: time.Unix(0, 0), Input: 1000, Output: 30, Paced: 30, Generating: time.Second, Stream: transcript.Stream{Bytes: 160, Since: time.Unix(8, 0)}}
-	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.1k tokens", "20 tok/s"}) {
+	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.0k in", "70 out", "20 tok/s"}) {
 		t.Fatalf("stats while a call streams: %q", got)
 	}
+	// Between calls, during tool execution or compaction, a running turn hides stale tok/s.
 	running.Stream = transcript.Stream{}
-	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.0k tokens", "30 tok/s"}) {
+	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.0k in", "30 out"}) {
 		t.Fatalf("stats between calls: %q", got)
+	}
+	running.Status = transcript.Completed
+	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.0k in", "30 out", "30 tok/s"}) {
+		t.Fatalf("stats once settled: %q", got)
+	}
+	// Agents like ACP that report output alone omit input tokens; Simplified Chinese formats both cleanly.
+	outOnly := &transcript.Turn{Status: transcript.Completed, Output: 60, Paced: 60, Generating: 2 * time.Second}
+	if got := turnStats(msgs, outOnly, time.Unix(10, 0)); !slices.Equal(got, []string{"60 out", "30 tok/s"}) {
+		t.Fatalf("output-only stats (en): %q", got)
+	}
+	zh := locales.In("zh-Hans")
+	if got := turnStats(zh, outOnly, time.Unix(10, 0)); !slices.Equal(got, []string{"输出 60", "30 tok/s"}) {
+		t.Fatalf("output-only stats (zh-Hans): %q", got)
+	}
+	fullZh := &transcript.Turn{Status: transcript.Completed, Input: 1200, Output: 60, Paced: 60, Generating: 2 * time.Second}
+	if got := turnStats(zh, fullZh, time.Unix(10, 0)); !slices.Equal(got, []string{"输入 1.2k", "输出 60", "30 tok/s"}) {
+		t.Fatalf("full stats (zh-Hans): %q", got)
 	}
 	if turnStats(msgs, &transcript.Turn{}, time.Unix(0, 0)) != nil {
 		t.Fatal("a turn without tokens has stats")

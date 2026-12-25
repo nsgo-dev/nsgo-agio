@@ -1063,7 +1063,7 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 	default:
 		if t != nil {
 			c.promptEcho = false
-			if e.Time.IsZero() && (e.Type == agent.TextDelta || e.Type == agent.ThinkingDelta) {
+			if e.Time.IsZero() && (e.Type == agent.TextDelta || e.Type == agent.ThinkingDelta || e.Type == agent.StreamDelta) {
 				// The turn times how fast its reply streams.
 				e.Time = now
 			}

@@ -141,6 +141,8 @@ func (t *Turn) Apply(e agent.Event) {
 		s := t.Segment(e.Segment, Thinking)
 		s.Text = e.Text
 		s.Status = Completed
+	case agent.StreamDelta:
+		t.stream(e)
 	case agent.ToolStart:
 		s := t.Segment(e.Segment, Tool)
 		if e.Tool != "" {

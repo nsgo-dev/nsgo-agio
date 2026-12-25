@@ -723,3 +723,123 @@ func TestHistoryBoundsToolOutputsEarly(t *testing.T) {
 		t.Fatalf("turns = %+v", turns)
 	}
 }
+
+func TestMessageDeltaReportsGeneratingFromMessageStartAndStreamsInputJSON(t *testing.T) {
+	var events []agent.Event
+	s := &session{
+		emitter: agent.NewEmitter(func(e agent.Event) { events = append(events, e) }),
+		stream:  streamState{blocks: map[string]int{}},
+		running: true,
+		settled: make(chan struct{}),
+	}
+	s.emitter.Open()
+
+	s.handle(nil, []byte(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","usage":{"input_tokens":500}}}}`))
+	if s.stream.callStarted.IsZero() {
+		t.Fatal("message_start did not record callStarted")
+	}
+	// Backdate callStarted to simulate 5s of hidden thinking before summarized thinking/tool JSON.
+	s.stream.callStarted = time.Now().Add(-5 * time.Second)
+	s.handle(nil, []byte(`{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tu1","name":"Edit"}}}`))
+	s.handle(nil, []byte(`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"main.go\"}"}}}`))
+	s.handle(nil, []byte(`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":""}}}`))
+	s.handle(nil, []byte(`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":300}}}`))
+
+	if !s.stream.callStarted.IsZero() {
+		t.Fatal("message_delta did not consume callStarted")
+	}
+	var streamDeltas []string
+	var outUsage agent.Event
+	for _, e := range events {
+		if e.Type == agent.StreamDelta {
+			streamDeltas = append(streamDeltas, e.Text)
+		}
+		if e.Type == agent.Usage && e.Output > 0 {
+			outUsage = e
+		}
+	}
+	if !slices.Equal(streamDeltas, []string{`{"file_path":"main.go"}`}) {
+		t.Fatalf("streamDeltas = %q", streamDeltas)
+	}
+	if outUsage.Output != 300 || outUsage.Generating < 5*time.Second {
+		t.Fatalf("outUsage = %+v, want Output=300 Generating>=5s", outUsage)
+	}
+}
+
+func TestCompactionSystemRecordsAndHistoryEmitCompactStepAndContextTokens(t *testing.T) {
+	var events []agent.Event
+	s := &session{
+		emitter: agent.NewEmitter(func(e agent.Event) { events = append(events, e) }),
+		stream:  streamState{blocks: map[string]int{}},
+		running: true,
+		settled: make(chan struct{}),
+	}
+	s.emitter.Open()
+
+	for _, line := range []string{
+		`{"type":"system","subtype":"status","status":"compacting"}`,
+		`{"type":"system","subtype":"status","status":"compacting"}`,
+		`{"type":"system","subtype":"compact_boundary","compactMetadata":{"preTokens":160000,"postTokens":22000}}`,
+		`{"type":"system","subtype":"status","status":null}`,
+		`{"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":140000,"post_tokens":18000}}`,
+	} {
+		s.handle(nil, []byte(line))
+	}
+
+	want := []agent.Event{
+		{Type: agent.ToolStart, Segment: "compact-1", Tool: "compact", Preview: "context"},
+		{Type: agent.ToolEnd, Segment: "compact-1", Tool: "compact", Text: "160000 → 22000 tokens"},
+		{Type: agent.Usage, Tokens: 22000},
+		{Type: agent.ToolStart, Segment: "compact-2", Tool: "compact", Preview: "context"},
+		{Type: agent.ToolEnd, Segment: "compact-2", Tool: "compact", Text: "140000 → 18000 tokens"},
+		{Type: agent.Usage, Tokens: 18000},
+	}
+	if !slices.Equal(events, want) {
+		t.Fatalf("live compaction events:\ngot  %+v\nwant %+v", events, want)
+	}
+
+	// History also emits settled compact steps and postTokens usage across compact_boundary.
+	dir := t.TempDir()
+	d := &Driver{Env: []string{"CLAUDE_CONFIG_DIR=" + dir}}
+	project := filepath.Join(dir, "projects", "-work-demo")
+	if err := os.MkdirAll(project, 0755); err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-10-09T10:00:00Z","message":{"role":"user","content":"Long task"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-10-09T10:00:02Z","message":{"content":[{"type":"text","text":"Working"}],"usage":{"input_tokens":150000,"output_tokens":500}}}`,
+		`{"type":"system","subtype":"compact_boundary","uuid":"sc1","parentUuid":"a1","isSidechain":true,"compactMetadata":{"preTokens":50000,"postTokens":5000}}`,
+		`{"type":"system","subtype":"compact_boundary","uuid":"cb1","parentUuid":null,"logicalParentUuid":"a1","timestamp":"2026-10-09T10:00:05Z","compactMetadata":{"preTokens":150500,"postTokens":21000}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"cb1","timestamp":"2026-10-09T10:00:08Z","message":{"content":[{"type":"text","text":"Finished"}]}}`,
+	}
+	if err := os.WriteFile(filepath.Join(project, "compact.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	hist, err := d.History("compact", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compactStart, compactEnd, compactUsage *agent.Event
+	for i := range hist {
+		e := &hist[i]
+		if e.Type == agent.ToolStart && e.Tool == "compact" {
+			compactStart = e
+		}
+		if e.Type == agent.ToolEnd && e.Tool == "compact" {
+			compactEnd = e
+		}
+		if e.Type == agent.Usage && e.Tokens == 21000 {
+			compactUsage = e
+		}
+		if e.Segment == "compact-sc1" {
+			t.Fatalf("sidechain compact_boundary leaked into history: %+v", e)
+		}
+	}
+	if compactStart == nil || compactStart.Preview != "context" || compactEnd == nil || compactEnd.Text != "150500 → 21000 tokens" || compactUsage == nil {
+		t.Fatalf("history compaction events missing: %+v", hist)
+	}
+	turns := transcript.FromHistory(hist)
+	if len(turns) != 1 || turns[0].Prompt != "Long task" || turns[0].Final().Text != "Finished" {
+		t.Fatalf("compacted history turns = %+v", turns)
+	}
+}
