@@ -725,6 +725,13 @@ func (s *session) executeTool(ctx context.Context, tc chatToolCall, callIdx int)
 		s.recordJournal(startEv)
 		s.emit.Emit(startEv)
 
+		if refusal, cancelled := s.approve(ctx, ToolCall{ID: segID, Tool: "bash", Input: json.RawMessage(tc.Arguments)}); refusal != "" {
+			endEv := agent.Event{Type: agent.ToolEnd, Segment: segID, Tool: "bash", Text: refusal, Failed: true, Time: time.Now()}
+			s.recordJournal(endEv)
+			s.emit.Emit(endEv)
+			return refusal, cancelled
+		}
+
 		if blocked, reason := runPreBashHooks(ctx, s.hooks, s.dir, s.env, hookPayload{
 			Event:       "pre_bash",
 			Session:     s.cursor,
@@ -799,7 +806,9 @@ func (s *session) executeTool(ctx context.Context, tc chatToolCall, callIdx int)
 
 		outDir := filepath.Join(s.root, "log", "outputs")
 		baseName := fmt.Sprintf("t%03d_c%d", s.meta.Turn, callIdx)
-		text, failed, cancelled := s.mcp.executeLazy(ctx, args, outDir, baseName, s.maxOut)
+		text, failed, cancelled := s.mcp.executeLazy(ctx, args, outDir, baseName, s.maxOut, func(tool string, input json.RawMessage) (string, bool) {
+			return s.approve(ctx, ToolCall{ID: segID, Tool: tool, Input: input})
+		})
 		endEv := agent.Event{Type: agent.ToolEnd, Segment: segID, Tool: "mcp", Text: text, Failed: failed, Time: time.Now()}
 		s.recordJournal(endEv)
 		s.emit.Emit(endEv)
@@ -820,6 +829,12 @@ func (s *session) executeTool(ctx context.Context, tc chatToolCall, callIdx int)
 			s.recordJournal(endEv)
 			s.emit.Emit(endEv)
 			return msg, false
+		}
+		if refusal, cancelled := s.approve(ctx, ToolCall{ID: segID, Tool: displayTool, Input: json.RawMessage(tc.Arguments)}); refusal != "" {
+			endEv := agent.Event{Type: agent.ToolEnd, Segment: segID, Tool: displayTool, Text: refusal, Failed: true, Time: time.Now()}
+			s.recordJournal(endEv)
+			s.emit.Emit(endEv)
+			return refusal, cancelled
 		}
 		res, err := mt.client.call(ctx, mt.toolName, json.RawMessage(tc.Arguments))
 		if ctx.Err() != nil {

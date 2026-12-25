@@ -162,6 +162,12 @@ type Driver struct {
 	// subprocesses while keeping AGIO_SESSION and explicit Set entries. Nil
 	// preserves the full session environment.
 	ShellEnvPolicy *ShellEnvPolicy
+	// ApproveTool, when set, decides whether each shell command and MCP tool
+	// call may run; an error keeps it from running and is what the model reads
+	// instead of a result. It is called after the call's ToolStart event and
+	// before PreBash hooks, may block, such as on a user, and must return once
+	// ctx ends. It must not wait for the session's Abort or Close.
+	ApproveTool func(ctx context.Context, call ToolCall) error
 	// Hooks optionally configures shell commands run at session lifecycle points
 	// (OnSessionStart, PreBash, PostBash, PostTurn).
 	Hooks *HooksConfig
