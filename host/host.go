@@ -103,18 +103,20 @@ type Options struct {
 type Host struct {
 	opts Options
 
-	mu          sync.Mutex
-	discovering int
-	rediscover  bool
-	tools       map[agent.Tool]*toolInfo
-	disabled    map[agent.Tool]bool
-	models      map[string]bool // turned off
-	lastModel   string
+	mu             sync.Mutex
+	discovering    int
+	rediscover     bool
+	tools          map[agent.Tool]*toolInfo
+	disabled       map[agent.Tool]bool
+	models         map[string]bool // turned off
+	disabledByTool map[agent.Tool][]string
+	lastModel      string
 	// env is the login environment once read.
 	env           []string
 	enabledQuotas []quota.Provider
 	quotas        map[quota.Provider]*quotaState
 	conversations []*conversation
+	convByID      map[string]*conversation
 	closed        bool
 	historySem    chan struct{}
 
@@ -145,7 +147,7 @@ func New(o Options) *Host {
 		concurrency = defaultHistoryConcurrency
 	}
 	h := &Host{opts: o, tools: map[agent.Tool]*toolInfo{}, disabled: map[agent.Tool]bool{},
-		models: map[string]bool{}, lastModel: o.LastModel, enabledQuotas: canonicalQuotas(o.Quotas), quotas: map[quota.Provider]*quotaState{}, wake: make(chan struct{}, 1),
+		models: map[string]bool{}, disabledByTool: map[agent.Tool][]string{}, lastModel: o.LastModel, enabledQuotas: canonicalQuotas(o.Quotas), quotas: map[quota.Provider]*quotaState{}, convByID: map[string]*conversation{}, wake: make(chan struct{}, 1),
 		historySem: make(chan struct{}, concurrency),
 		watchers:   map[int]func(){}, kick: make(chan struct{}, 1), done: make(chan struct{})}
 	if o.StateDir != "" {
@@ -159,6 +161,7 @@ func New(o Options) *Host {
 	for _, key := range o.DisabledModels {
 		h.models[key] = true
 	}
+	h.rebuildDisabledByTool()
 	go h.loop()
 	go h.publish()
 	h.Discover()
@@ -178,7 +181,19 @@ func (h *Host) post(fn func()) {
 	}
 }
 
+func (h *Host) rebuildDisabledByTool() {
+	clear(h.disabledByTool)
+	for key := range h.models {
+		kt, id := agent.ParseKey(key)
+		h.disabledByTool[kt] = append(h.disabledByTool[kt], id)
+	}
+	for _, list := range h.disabledByTool {
+		slices.Sort(list)
+	}
+}
+
 func (h *Host) loop() {
+	var scratch []func()
 	for {
 		select {
 		case <-h.wake:
@@ -188,9 +203,10 @@ func (h *Host) loop() {
 		for {
 			h.queueMu.Lock()
 			batch := h.queue
-			h.queue = nil
+			h.queue = scratch[:0]
 			h.queueMu.Unlock()
 			if len(batch) == 0 {
+				scratch = batch
 				break
 			}
 			h.mu.Lock()
@@ -198,6 +214,8 @@ func (h *Host) loop() {
 				fn()
 			}
 			h.mu.Unlock()
+			clear(batch)
+			scratch = batch[:0]
 			h.changed()
 		}
 	}
@@ -225,6 +243,14 @@ func (h *Host) changed() {
 }
 
 func (h *Host) publish() {
+	timer := time.NewTimer(publishInterval)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
 	for {
 		select {
 		case <-h.kick:
@@ -240,8 +266,9 @@ func (h *Host) publish() {
 		for _, fn := range fns {
 			fn()
 		}
+		timer.Reset(publishInterval)
 		select {
-		case <-time.After(publishInterval):
+		case <-timer.C:
 		case <-h.done:
 			return
 		}
@@ -271,24 +298,30 @@ func (h *Host) StateSummary() agio.State { return h.state(false) }
 func (h *Host) state(withTurns bool) agio.State {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s := agio.State{Discovering: h.discovering > 0, LastModel: h.lastModel}
-	for _, tool := range h.opts.Tools {
-		t := agio.Tool{Tool: tool}
-		if info := h.tools[tool]; info != nil {
-			t = info.state(tool)
-		}
-		t.Disabled = h.disabled[tool]
-		for key := range h.models {
-			if kt, id := agent.ParseKey(key); kt == tool {
-				t.DisabledModels = append(t.DisabledModels, id)
+	s := agio.State{
+		Discovering: h.discovering > 0,
+		LastModel:   h.lastModel,
+	}
+	if len(h.opts.Tools) > 0 {
+		s.Tools = make([]agio.Tool, len(h.opts.Tools))
+		for i, tool := range h.opts.Tools {
+			t := agio.Tool{Tool: tool}
+			if info := h.tools[tool]; info != nil {
+				t = info.state(tool)
 			}
+			t.Disabled = h.disabled[tool]
+			if off := h.disabledByTool[tool]; len(off) > 0 {
+				t.DisabledModels = slices.Clone(off)
+			}
+			s.Tools[i] = t
 		}
-		slices.Sort(t.DisabledModels)
-		s.Tools = append(s.Tools, t)
 	}
 	s.Quotas = h.quotaStates()
-	for _, c := range h.conversations {
-		s.Conversations = append(s.Conversations, h.snapshot(c, withTurns))
+	if len(h.conversations) > 0 {
+		s.Conversations = make([]*agio.Conversation, len(h.conversations))
+		for i, c := range h.conversations {
+			s.Conversations[i] = h.snapshot(c, withTurns)
+		}
 	}
 	return s
 }
@@ -376,7 +409,8 @@ func (h *Host) Create(o agio.Create) (string, error) {
 		c := &conversation{id: newID(), title: o.Title, dir: o.Dir, system: joinPrompts(h.opts.SystemPrompt, o.SystemPrompt), skills: skills, mcp: servers, env: maps.Clone(o.Env), model: o.Model, effort: o.Effort, tier: o.Tier,
 			cursor: o.Cursor, earlier: slices.Clone(o.Earlier), bound: resumed, created: created, updated: updated, loaded: !resumed,
 			handoff: o.Cursor == "" && len(o.Earlier) > 0}
-		h.conversations = append([]*conversation{c}, h.conversations...)
+		h.conversations = slices.Insert(h.conversations, 0, c)
+		h.convByID[c.id] = c
 		if !h.opts.LazyHistory {
 			h.loadHistory(c)
 		}
@@ -396,6 +430,7 @@ func (h *Host) Remove(id string) error {
 		}
 		c := h.conversations[i]
 		h.conversations = slices.Delete(h.conversations, i, i+1)
+		delete(h.convByID, id)
 		c.stopGen++
 		c.pending, c.steered = nil, nil
 		session, c.session, c.removed = c.session, nil, true
@@ -408,12 +443,7 @@ func (h *Host) Remove(id string) error {
 }
 
 func (h *Host) find(id string) *conversation {
-	for _, c := range h.conversations {
-		if c.id == id {
-			return c
-		}
-	}
-	return nil
+	return h.convByID[id]
 }
 
 func newID() string {

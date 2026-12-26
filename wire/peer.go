@@ -2,6 +2,7 @@ package wire
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -10,6 +11,52 @@ import (
 	"io"
 	"sync"
 )
+
+const (
+	// maxPooledBuf caps buffers returned to encodePool / kept as Peer.rbuf.
+	maxPooledBuf = 256 << 10
+)
+
+var encodePool = sync.Pool{
+	New: func() any { return bytes.NewBuffer(make([]byte, 0, 1024)) },
+}
+
+func getEncodeBuf() *bytes.Buffer {
+	buf := encodePool.Get().(*bytes.Buffer)
+	buf.Reset()
+	return buf
+}
+
+func putEncodeBuf(buf *bytes.Buffer) {
+	if buf.Cap() <= maxPooledBuf {
+		encodePool.Put(buf)
+	}
+}
+
+// encodeJSON marshals v into buf without a trailing newline.
+func encodeJSON(buf *bytes.Buffer, v any) ([]byte, error) {
+	enc := json.NewEncoder(buf)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	b := buf.Bytes()
+	if len(b) > 0 && b[len(b)-1] == '\n' {
+		b = b[:len(b)-1]
+	}
+	return b, nil
+}
+
+type wireCall struct {
+	ID     uint64 `json:"id,omitempty"`
+	Method string `json:"method,omitempty"`
+	Params any    `json:"params"`
+}
+
+type wireReply struct {
+	ID     uint64 `json:"id,omitempty"`
+	Result any    `json:"result,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
 
 // maxFrame bounds one frame, which holds at most a state publication.
 const maxFrame = 256 << 20
@@ -101,8 +148,9 @@ func (p *Peer) fail(err error) {
 }
 
 func (p *Peer) read() {
+	var rbuf []byte
 	for {
-		kind, payload, err := readFrame(p.r)
+		kind, payload, err := readFrame(p.r, &rbuf)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				err = ErrClosed
@@ -134,21 +182,24 @@ func (p *Peer) dispatch(m Message) {
 		var once sync.Once
 		p.handler.Request(m.Method, m.Params, func(result any, err error) {
 			once.Do(func() {
-				reply := Message{ID: m.ID}
+				buf := getEncodeBuf()
+				defer putEncodeBuf(buf)
+				var data []byte
 				if err != nil {
-					reply.Error = err.Error()
-					if reply.Error == "" {
-						reply.Error = "error"
+					msg := err.Error()
+					if msg == "" {
+						msg = "error"
 					}
-				} else if result != nil {
-					data, err := json.Marshal(result)
-					if err != nil {
-						reply.Error = err.Error()
-					} else {
-						reply.Result = data
+					data, _ = encodeJSON(buf, wireReply{ID: m.ID, Error: msg})
+				} else {
+					var encErr error
+					data, encErr = encodeJSON(buf, wireReply{ID: m.ID, Result: result})
+					if encErr != nil {
+						buf.Reset()
+						data, _ = encodeJSON(buf, wireReply{ID: m.ID, Error: encErr.Error()})
 					}
 				}
-				p.write(reply)
+				p.writeFrame(frameMessage, nil, data)
 			})
 		})
 	case m.ID != 0:
@@ -193,10 +244,6 @@ func (p *Peer) Send(method string, params any) (<-chan Message, error) {
 }
 
 func (p *Peer) send(method string, params any) (uint64, <-chan Message, error) {
-	data, err := json.Marshal(params)
-	if err != nil {
-		return 0, nil, err
-	}
 	ch := make(chan Message, 1)
 	p.mu.Lock()
 	if p.err != nil {
@@ -208,7 +255,18 @@ func (p *Peer) send(method string, params any) (uint64, <-chan Message, error) {
 	id := p.next
 	p.pending[id] = ch
 	p.mu.Unlock()
-	if err := p.write(Message{ID: id, Method: method, Params: data}); err != nil {
+	buf := getEncodeBuf()
+	data, err := encodeJSON(buf, wireCall{ID: id, Method: method, Params: params})
+	if err != nil {
+		putEncodeBuf(buf)
+		p.mu.Lock()
+		delete(p.pending, id)
+		p.mu.Unlock()
+		return 0, nil, err
+	}
+	err = p.writeFrame(frameMessage, nil, data)
+	putEncodeBuf(buf)
+	if err != nil {
 		p.mu.Lock()
 		delete(p.pending, id)
 		p.mu.Unlock()
@@ -238,15 +296,9 @@ func (e *RemoteError) Error() string { return e.Message }
 
 // Notify sends an event.
 func (p *Peer) Notify(method string, params any) error {
-	data, err := json.Marshal(params)
-	if err != nil {
-		return err
-	}
-	return p.write(Message{Method: method, Params: data})
-}
-
-func (p *Peer) write(m Message) error {
-	data, err := json.Marshal(m)
+	buf := getEncodeBuf()
+	defer putEncodeBuf(buf)
+	data, err := encodeJSON(buf, wireCall{Method: method, Params: params})
 	if err != nil {
 		return err
 	}
@@ -285,7 +337,7 @@ func (p *Peer) writeFrame(kind byte, head, body []byte) error {
 	return err
 }
 
-func readFrame(r *bufio.Reader) (byte, []byte, error) {
+func readFrame(r *bufio.Reader, scratch *[]byte) (byte, []byte, error) {
 	var prefix [5]byte
 	if _, err := io.ReadFull(r, prefix[:]); err != nil {
 		return 0, nil, err
@@ -294,12 +346,21 @@ func readFrame(r *bufio.Reader) (byte, []byte, error) {
 	if n > maxFrame {
 		return 0, nil, fmt.Errorf("frame of %d bytes exceeds the limit", n)
 	}
-	payload := make([]byte, n)
+	kind := prefix[4]
+	var payload []byte
+	if kind == frameMessage && n <= maxPooledBuf {
+		if uint32(cap(*scratch)) < n {
+			*scratch = make([]byte, n)
+		}
+		payload = (*scratch)[:n]
+	} else {
+		payload = make([]byte, n)
+	}
 	if _, err := io.ReadFull(r, payload); err != nil {
 		if errors.Is(err, io.EOF) {
 			err = io.ErrUnexpectedEOF
 		}
 		return 0, nil, err
 	}
-	return prefix[4], payload, nil
+	return kind, payload, nil
 }

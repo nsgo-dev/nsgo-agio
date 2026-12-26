@@ -5,7 +5,7 @@
 package transcript
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -74,8 +74,8 @@ func New(id, prompt string, files []string, now time.Time) *Turn {
 
 // Segment returns the segment id, adding it with kind when it is new.
 func (t *Turn) Segment(id, kind string) *Segment {
-	for _, s := range t.Segments {
-		if s.ID == id {
+	for i := len(t.Segments) - 1; i >= 0; i-- {
+		if s := t.Segments[i]; s.ID == id {
 			return s
 		}
 	}
@@ -212,13 +212,20 @@ func (t *Turn) stream(e agent.Event) {
 	if t.Stream.Since.IsZero() {
 		t.Stream.Since = e.Time
 	}
-	for _, r := range e.Text {
-		if r < utf8.RuneSelf {
-			t.Stream.Bytes++
-		} else {
-			t.Stream.Runes++
+	text := e.Text
+	var ascii, nonASCII int64
+	for i := 0; i < len(text); {
+		if text[i] < utf8.RuneSelf {
+			ascii++
+			i++
+			continue
 		}
+		_, size := utf8.DecodeRuneInString(text[i:])
+		nonASCII++
+		i += size
 	}
+	t.Stream.Bytes += ascii
+	t.Stream.Runes += nonASCII
 }
 
 func (t *Turn) endStream() { t.Stream = Stream{} }
@@ -232,12 +239,12 @@ func FromHistory(events []agent.Event) []*Turn {
 			if current != nil {
 				current.Finish(Completed, current.Ended)
 			}
-			current = &Turn{ID: fmt.Sprintf("history-%d", i), Prompt: e.Text, Status: Running, Started: e.Time}
+			current = &Turn{ID: "history-" + strconv.Itoa(i), Prompt: e.Text, Status: Running, Started: e.Time}
 			turns = append(turns, current)
 			continue
 		}
 		if current == nil {
-			current = &Turn{ID: fmt.Sprintf("history-%d", i), Status: Running}
+			current = &Turn{ID: "history-" + strconv.Itoa(i), Status: Running}
 			turns = append(turns, current)
 		}
 		current.Apply(e)

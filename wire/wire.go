@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -162,10 +163,11 @@ type session struct {
 	closed   chan struct{}
 
 	// Writer-owned: what the client was sent.
-	sentHead          []byte
-	sentConversations []byte
+	sentHead          Head
+	sentConversations []*agio.Conversation
 	sentTurns         map[string][]*transcript.Turn
 	sentTurnsRev      map[string]uint64
+	seen              map[string]struct{}
 }
 
 func (s *session) changed() {
@@ -177,6 +179,14 @@ func (s *session) changed() {
 
 // write publishes what changed at most once per publishInterval.
 func (s *session) write() {
+	timer := time.NewTimer(publishInterval)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
 	for {
 		select {
 		case <-s.kick:
@@ -193,8 +203,9 @@ func (s *session) write() {
 				}
 			}
 		}
+		timer.Reset(publishInterval)
 		select {
-		case <-time.After(publishInterval):
+		case <-timer.C:
 		case <-s.closed:
 			return
 		}
@@ -215,20 +226,21 @@ func (s *session) delta() *State {
 	if s.sentTurns == nil {
 		out.Reset, changed, s.sentTurns = true, true, map[string][]*transcript.Turn{}
 		s.sentTurnsRev = map[string]uint64{}
+		s.seen = make(map[string]struct{}, len(st.Conversations))
+	} else {
+		clear(s.seen)
 	}
 	head := Head{Discovering: st.Discovering, Tools: st.Tools, Quotas: st.Quotas, LastModel: st.LastModel}
-	if data, _ := json.Marshal(head); out.Reset || string(data) != string(s.sentHead) {
-		s.sentHead, out.Head, changed = data, &head, true
+	if out.Reset || !headEqual(s.sentHead, head) {
+		s.sentHead, out.Head, changed = head, &head, true
 	}
-	if data, _ := json.Marshal(st.Conversations); out.Reset || string(data) != string(s.sentConversations) {
-		s.sentConversations, changed = data, true
+	if out.Reset || !conversationsEqual(s.sentConversations, st.Conversations) {
 		// An empty list, not null, says the last one went.
 		list := append([]*agio.Conversation{}, st.Conversations...)
-		out.Conversations = &list
+		s.sentConversations, out.Conversations, changed = list, &list, true
 	}
-	seen := map[string]bool{}
 	for _, c := range st.Conversations {
-		seen[c.ID] = true
+		s.seen[c.ID] = struct{}{}
 		var turns []*transcript.Turn
 		if isReader {
 			prevRev, hadRev := s.sentTurnsRev[c.ID]
@@ -261,12 +273,12 @@ func (s *session) delta() *State {
 		s.sentTurns[c.ID] = turns
 	}
 	for id := range s.sentTurns {
-		if !seen[id] {
+		if _, ok := s.seen[id]; !ok {
 			delete(s.sentTurns, id)
 		}
 	}
 	for id := range s.sentTurnsRev {
-		if !seen[id] {
+		if _, ok := s.seen[id]; !ok {
 			delete(s.sentTurnsRev, id)
 		}
 	}
@@ -274,6 +286,137 @@ func (s *session) delta() *State {
 		return nil
 	}
 	return out
+}
+
+func timeEqual(a, b time.Time) bool {
+	if a.IsZero() && b.IsZero() {
+		return true
+	}
+	if !a.Equal(b) {
+		return false
+	}
+	_, za := a.Zone()
+	_, zb := b.Zone()
+	return za == zb
+}
+
+func headEqual(a, b Head) bool {
+	if a.Discovering != b.Discovering || a.LastModel != b.LastModel {
+		return false
+	}
+	if len(a.Tools) != len(b.Tools) || len(a.Quotas) != len(b.Quotas) {
+		return false
+	}
+	for i := range a.Tools {
+		if !toolEqual(a.Tools[i], b.Tools[i]) {
+			return false
+		}
+	}
+	for i := range a.Quotas {
+		if !quotaEqual(a.Quotas[i], b.Quotas[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func toolEqual(a, b agio.Tool) bool {
+	if a.Tool != b.Tool || a.Path != b.Path || a.Version != b.Version || a.Err != b.Err || a.Disabled != b.Disabled {
+		return false
+	}
+	if !slices.Equal(a.DisabledModels, b.DisabledModels) {
+		return false
+	}
+	if a.Catalog.Model != b.Catalog.Model || a.Catalog.Effort != b.Catalog.Effort || len(a.Catalog.Models) != len(b.Catalog.Models) {
+		return false
+	}
+	if len(a.Catalog.Models) == 0 && (a.Catalog.Models == nil) != (b.Catalog.Models == nil) {
+		return false
+	}
+	for i := range a.Catalog.Models {
+		ma, mb := a.Catalog.Models[i], b.Catalog.Models[i]
+		if ma.Tool != mb.Tool || ma.ID != mb.ID || ma.Name != mb.Name || ma.Provider != mb.Provider ||
+			ma.Detail != mb.Detail || ma.DefaultEffort != mb.DefaultEffort ||
+			ma.ContextWindow != mb.ContextWindow || ma.Images != mb.Images || ma.Default != mb.Default {
+			return false
+		}
+		if !slices.Equal(ma.Efforts, mb.Efforts) || !slices.Equal(ma.Tiers, mb.Tiers) {
+			return false
+		}
+	}
+	return true
+}
+
+func quotaEqual(a, b agio.Quota) bool {
+	if a.Provider != b.Provider || a.Err != b.Err || a.Expired != b.Expired ||
+		a.NoCredentials != b.NoCredentials || a.Status != b.Status || a.Message != b.Message ||
+		a.Checking != b.Checking || !timeEqual(a.Checked, b.Checked) || !timeEqual(a.Next, b.Next) {
+		return false
+	}
+	if (a.Usage == nil) != (b.Usage == nil) {
+		return false
+	}
+	if a.Usage == nil {
+		return true
+	}
+	ua, ub := a.Usage, b.Usage
+	if ua.Plan != ub.Plan || len(ua.Windows) != len(ub.Windows) || len(ua.Balances) != len(ub.Balances) {
+		return false
+	}
+	for i := range ua.Windows {
+		wa, wb := ua.Windows[i], ub.Windows[i]
+		if wa.Minutes != wb.Minutes || wa.Scope != wb.Scope || wa.Percent != wb.Percent || !timeEqual(wa.ResetsAt, wb.ResetsAt) {
+			return false
+		}
+	}
+	return slices.Equal(ua.Balances, ub.Balances)
+}
+
+func conversationsEqual(a, b []*agio.Conversation) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !conversationEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func conversationEqual(a, b *agio.Conversation) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	if a.ID != b.ID || a.Title != b.Title || a.Dir != b.Dir || a.Model != b.Model ||
+		a.Effort != b.Effort || a.Tier != b.Tier || a.Cursor != b.Cursor ||
+		a.Bound != b.Bound || a.Starting != b.Starting || a.Running != b.Running ||
+		a.Loading != b.Loading || a.Err != b.Err || a.ContextTokens != b.ContextTokens ||
+		a.ContextWindow != b.ContextWindow || a.TurnCount != b.TurnCount ||
+		a.HistoryLoaded != b.HistoryLoaded || !timeEqual(a.Created, b.Created) || !timeEqual(a.Updated, b.Updated) {
+		return false
+	}
+	if !slices.Equal(a.Earlier, b.Earlier) {
+		return false
+	}
+	if (a.LastTurn == nil) != (b.LastTurn == nil) {
+		return false
+	}
+	if a.LastTurn != nil && *a.LastTurn != *b.LastTurn {
+		return false
+	}
+	if len(a.Queued) != len(b.Queued) {
+		return false
+	}
+	for i := range a.Queued {
+		if a.Queued[i].ID != b.Queued[i].ID || a.Queued[i].Text != b.Queued[i].Text || !slices.Equal(a.Queued[i].Files, b.Queued[i].Files) {
+			return false
+		}
+	}
+	return true
 }
 
 var errHello = errors.New("hello first")

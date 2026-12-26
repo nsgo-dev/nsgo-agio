@@ -51,25 +51,48 @@ func (t *Turn) header() Header {
 		Input: t.Input, Output: t.Output, Paced: t.Paced, Generating: t.Generating}
 }
 
-func (h Header) equal(o Header) bool {
-	return h.Prompt == o.Prompt && slices.Equal(h.Files, o.Files) && h.Status == o.Status &&
-		h.Started.Equal(o.Started) && h.Ended.Equal(o.Ended) && h.Err == o.Err &&
-		h.Input == o.Input && h.Output == o.Output && h.Paced == o.Paced && h.Generating == o.Generating
+func headerEqual(a, b *Turn) bool {
+	return a.Prompt == b.Prompt && slices.Equal(a.Files, b.Files) && a.Status == b.Status &&
+		a.Started.Equal(b.Started) && a.Ended.Equal(b.Ended) && a.Err == b.Err &&
+		a.Input == b.Input && a.Output == b.Output && a.Paced == b.Paced && a.Generating == b.Generating
 }
 
 // Clone copies turns so later changes to them leave the copy alone. Strings
 // are shared, so a clone is cheap.
 func Clone(turns []*Turn) []*Turn {
+	if len(turns) == 0 {
+		return []*Turn{}
+	}
+	totalSegs := 0
+	for _, t := range turns {
+		totalSegs += len(t.Segments)
+	}
 	c := make([]*Turn, len(turns))
+	turnsBuf := make([]Turn, len(turns))
+	var segsBuf []Segment
+	var segPtrs []*Segment
+	if totalSegs > 0 {
+		segsBuf = make([]Segment, totalSegs)
+		segPtrs = make([]*Segment, totalSegs)
+	}
+	off := 0
 	for i, t := range turns {
-		copy := *t
-		copy.Files = slices.Clone(t.Files)
-		copy.Segments = make([]*Segment, len(t.Segments))
-		for j, s := range t.Segments {
-			seg := *s
-			copy.Segments[j] = &seg
+		cp := &turnsBuf[i]
+		*cp = *t
+		cp.Files = slices.Clone(t.Files)
+		if n := len(t.Segments); n > 0 {
+			for j, s := range t.Segments {
+				segsBuf[off+j] = *s
+				segPtrs[off+j] = &segsBuf[off+j]
+			}
+			cp.Segments = segPtrs[off : off+n : off+n]
+			off += n
+		} else if t.Segments != nil {
+			cp.Segments = []*Segment{}
+		} else {
+			cp.Segments = nil
 		}
-		c[i] = &copy
+		c[i] = cp
 	}
 	return c
 }
@@ -87,8 +110,11 @@ func Diff(old, cur []*Turn) (Patch, bool) {
 			return Patch{}, false
 		}
 		p := Patch{Reset: true}
-		for _, t := range cur {
-			p.Turns = append(p.Turns, full(t))
+		if len(cur) > 0 {
+			p.Turns = make([]TurnPatch, len(cur))
+			for i, t := range cur {
+				p.Turns[i] = full(t)
+			}
 		}
 		return p, true
 	}
@@ -112,15 +138,22 @@ func full(t *Turn) TurnPatch {
 		st := t.Stream
 		tp.Stream = &st
 	}
-	for _, s := range t.Segments {
-		tp.Segments = append(tp.Segments, SegmentPatch{Segment: *s})
+	if len(t.Segments) > 0 {
+		tp.Segments = make([]SegmentPatch, len(t.Segments))
+		for i, s := range t.Segments {
+			tp.Segments[i] = SegmentPatch{Segment: *s}
+		}
 	}
 	return tp
 }
 
 func diffTurn(old, cur *Turn) (TurnPatch, bool) {
+	if old == cur {
+		return TurnPatch{}, false
+	}
 	tp := TurnPatch{ID: cur.ID}
-	if h := cur.header(); !h.equal(old.header()) {
+	if !headerEqual(old, cur) {
+		h := cur.header()
 		tp.Header = &h
 	}
 	if cur.Stream != old.Stream {
@@ -151,11 +184,17 @@ func diffTurn(old, cur *Turn) (TurnPatch, bool) {
 // survives.
 func Apply(turns []*Turn, p Patch) []*Turn {
 	if p.Reset {
-		byID := map[string]*Turn{}
-		for _, t := range turns {
-			byID[t.ID] = t
+		var byID map[string]*Turn
+		if len(turns) > 0 {
+			byID = make(map[string]*Turn, len(turns))
+			for _, t := range turns {
+				byID[t.ID] = t
+			}
 		}
-		turns = nil
+		var out []*Turn
+		if len(p.Turns) > 0 {
+			out = make([]*Turn, 0, len(p.Turns))
+		}
 		for _, tp := range p.Turns {
 			t := byID[tp.ID]
 			if t == nil {
@@ -164,19 +203,25 @@ func Apply(turns []*Turn, p Patch) []*Turn {
 				t.Segments = nil
 			}
 			applyTurn(t, tp)
-			turns = append(turns, t)
+			out = append(out, t)
 		}
-		return turns
+		return out
 	}
 	for _, tp := range p.Turns {
-		i := slices.IndexFunc(turns, func(t *Turn) bool { return t.ID == tp.ID })
-		if i < 0 {
+		idx := -1
+		for i := len(turns) - 1; i >= 0; i-- {
+			if turns[i].ID == tp.ID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
 			t := &Turn{ID: tp.ID}
 			applyTurn(t, tp)
 			turns = append(turns, t)
 			continue
 		}
-		applyTurn(turns[i], tp)
+		applyTurn(turns[idx], tp)
 	}
 	return turns
 }
@@ -189,10 +234,25 @@ func applyTurn(t *Turn, tp TurnPatch) {
 	if tp.Stream != nil {
 		t.Stream = *tp.Stream
 	}
+	if len(tp.Segments) == 0 {
+		return
+	}
+	var slab []Segment
+	slabIdx := 0
+	if len(t.Segments) == 0 {
+		slab = make([]Segment, len(tp.Segments))
+		t.Segments = make([]*Segment, 0, len(tp.Segments))
+	}
 	for _, sp := range tp.Segments {
 		s := t.find(sp.ID)
 		if s == nil {
-			s = &Segment{ID: sp.ID}
+			if slabIdx < len(slab) {
+				s = &slab[slabIdx]
+				slabIdx++
+			} else {
+				s = &Segment{}
+			}
+			s.ID = sp.ID
 			t.Segments = append(t.Segments, s)
 		}
 		text := sp.Text
@@ -205,8 +265,8 @@ func applyTurn(t *Turn, tp TurnPatch) {
 }
 
 func (t *Turn) find(id string) *Segment {
-	for _, s := range t.Segments {
-		if s.ID == id {
+	for i := len(t.Segments) - 1; i >= 0; i-- {
+		if s := t.Segments[i]; s.ID == id {
 			return s
 		}
 	}

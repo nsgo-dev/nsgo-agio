@@ -22,11 +22,12 @@ import (
 // driver even when its catalog failed, so saved conversations stay
 // readable.
 type toolInfo struct {
-	driver  agent.Driver
-	path    string
-	version string
-	catalog agent.Catalog
-	err     error
+	driver     agent.Driver
+	path       string
+	version    string
+	catalog    agent.Catalog
+	modelIndex map[string]int
+	err        error
 }
 
 func (t *toolInfo) ready() bool { return t != nil && t.err == nil && t.driver != nil }
@@ -106,6 +107,7 @@ func (h *Host) EnableModels(keys []string, on bool) error {
 				h.models[key] = true
 			}
 		}
+		h.rebuildDisabledByTool()
 		return nil
 	})
 }
@@ -258,6 +260,14 @@ func (h *Host) discoverTool(tool agent.Tool, env []string) *toolInfo {
 	if info.err == nil && len(info.catalog.Models) == 0 {
 		info.err = errNoModels
 	}
+	if len(info.catalog.Models) > 0 {
+		info.modelIndex = make(map[string]int, len(info.catalog.Models))
+		for i, m := range info.catalog.Models {
+			if _, exists := info.modelIndex[m.ID]; !exists {
+				info.modelIndex[m.ID] = i
+			}
+		}
+	}
 	return info
 }
 
@@ -321,6 +331,12 @@ func (h *Host) historyDriver(tool agent.Tool) agent.Driver {
 func (h *Host) model(key string) (agent.Model, bool) {
 	tool, id := agent.ParseKey(key)
 	if t := h.usable(tool); t != nil {
+		if t.modelIndex != nil {
+			if i, ok := t.modelIndex[id]; ok {
+				return t.catalog.Models[i], true
+			}
+			return agent.Model{}, false
+		}
 		for _, m := range t.catalog.Models {
 			if m.ID == id {
 				return m, true
