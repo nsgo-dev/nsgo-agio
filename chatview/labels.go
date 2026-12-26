@@ -2,7 +2,7 @@ package chatview
 
 import (
 	"fmt"
-	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,7 +20,7 @@ func activityKind(s *transcript.Segment) string {
 	if s.Kind == transcript.Thinking {
 		return "think"
 	}
-	switch strings.ToLower(s.Tool) {
+	switch s.Tool {
 	case "bash":
 		return "run"
 	case "read":
@@ -32,7 +32,48 @@ func activityKind(s *transcript.Segment) string {
 	case "ls":
 		return "list"
 	}
+	switch {
+	case strings.EqualFold(s.Tool, "bash"):
+		return "run"
+	case strings.EqualFold(s.Tool, "read"):
+		return "read"
+	case strings.EqualFold(s.Tool, "edit"), strings.EqualFold(s.Tool, "write"):
+		return "edit"
+	case strings.EqualFold(s.Tool, "grep"), strings.EqualFold(s.Tool, "find"), strings.EqualFold(s.Tool, "web_search"):
+		return "search"
+	case strings.EqualFold(s.Tool, "ls"):
+		return "list"
+	}
 	return "tool"
+}
+
+const (
+	kindRun = iota
+	kindRead
+	kindEdit
+	kindSearch
+	kindList
+	kindTool
+	kindCount
+)
+
+var kindNames = [kindCount]string{"run", "read", "edit", "search", "list", "tool"}
+
+func activityKindIndex(kind string) int {
+	switch kind {
+	case "run":
+		return kindRun
+	case "read":
+		return kindRead
+	case "edit":
+		return kindEdit
+	case "search":
+		return kindSearch
+	case "list":
+		return kindList
+	default:
+		return kindTool
+	}
 }
 
 func actionName(m locales.Messages, kind string) string {
@@ -71,28 +112,41 @@ func activityCount(m locales.Messages, kind string, count int) string {
 
 // groupTitle summarizes a group, such as "Ran 2 commands · 1 file read".
 func groupTitle(m locales.Messages, group []*transcript.Segment, running bool) string {
-	counts := map[string]int{}
-	var order []string
+	var counts [kindCount]int
+	var order [kindCount]uint8
+	nOrder := 0
 	pending := false
 	for _, s := range group {
 		kind := activityKind(s)
 		if kind == "think" {
 			continue // reasoning is not something the agent ran
 		}
-		if counts[kind] == 0 {
-			order = append(order, kind)
+		idx := activityKindIndex(kind)
+		if counts[idx] == 0 {
+			order[nOrder] = uint8(idx)
+			nOrder++
 		}
-		counts[kind]++
+		counts[idx]++
 		pending = pending || s.Status == transcript.Running
 	}
-	if len(order) == 0 {
+	if nOrder == 0 {
 		return m.Thought()
 	}
-	var parts []string
-	for _, kind := range order {
-		parts = append(parts, activityCount(m, kind, counts[kind]))
+	var activities string
+	if nOrder == 1 {
+		idx := order[0]
+		activities = activityCount(m, kindNames[idx], counts[idx])
+	} else {
+		var b strings.Builder
+		for i := range nOrder {
+			if i > 0 {
+				b.WriteString(" · ")
+			}
+			idx := order[i]
+			b.WriteString(activityCount(m, kindNames[idx], counts[idx]))
+		}
+		activities = b.String()
 	}
-	activities := strings.Join(parts, " · ")
 	if running && pending {
 		return m.Running(activities)
 	}
@@ -110,12 +164,12 @@ func steps(m locales.Messages, t *transcript.Turn, markdown func(text string) ch
 		if len(group) == 0 {
 			return
 		}
-		step := chat.Step{ID: "g-" + group[0].ID, Title: groupTitle(m, group, running)}
-		for _, s := range group {
-			step.Activities = append(step.Activities, activity(m, s))
+		acts := make([]chat.Activity, len(group))
+		for i, s := range group {
+			acts[i] = activity(m, s)
 		}
-		out = append(out, step)
-		group = nil
+		out = append(out, chat.Step{ID: "g-" + group[0].ID, Title: groupTitle(m, group, running), Activities: acts})
+		group = group[:0]
 	}
 	for _, s := range t.Segments {
 		if s == final {
@@ -285,14 +339,21 @@ func formatTokens(n int64) string {
 	case n >= 1000:
 		return fmt.Sprintf("%.1fk", float64(n)/1e3)
 	}
-	return fmt.Sprint(n)
+	return strconv.FormatInt(n, 10)
 }
 
 // pathBase is a path's last element, on any system's paths.
 func pathBase(p string) string {
-	p = strings.TrimRight(strings.ReplaceAll(p, `\`, "/"), "/")
-	if p == "" {
+	end := len(p)
+	for end > 0 && (p[end-1] == '/' || p[end-1] == '\\') {
+		end--
+	}
+	if end == 0 {
 		return ""
 	}
-	return path.Base(p)
+	start := end
+	for start > 0 && p[start-1] != '/' && p[start-1] != '\\' {
+		start--
+	}
+	return p[start:end]
 }
