@@ -876,3 +876,115 @@ func TestRemovingAnAttachmentLeavesTheSameFileAttachedAgain(t *testing.T) {
 		t.Fatalf("removing one of six attachments of the same file left %d", n)
 	}
 }
+
+func TestPathBase(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"", ""},
+		{"/", ""},
+		{"///", ""},
+		{`\\\`, ""},
+		{"plain.go", "plain.go"},
+		{"/a/b/c.go", "c.go"},
+		{"/a/b/c/", "c"},
+		{`C:\Users\dev\main.go`, "main.go"},
+		{`C:\Users\dev\`, "dev"},
+		{`a\b/c\`, "c"},
+	} {
+		if got := pathBase(tc.in); got != tc.want {
+			t.Errorf("pathBase(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+type countingStateReader struct {
+	*host.Host
+	mu          sync.Mutex
+	stateCalls  int
+	turnsByConv map[string]int
+}
+
+func (c *countingStateReader) State() agio.State {
+	c.mu.Lock()
+	c.stateCalls++
+	c.mu.Unlock()
+	return c.Host.State()
+}
+
+func (c *countingStateReader) ConversationTurns(id string, sinceRev uint64) (string, uint64, []*transcript.Turn, bool, bool) {
+	c.mu.Lock()
+	if c.turnsByConv == nil {
+		c.turnsByConv = map[string]int{}
+	}
+	c.turnsByConv[id]++
+	c.mu.Unlock()
+	return c.Host.ConversationTurns(id, sinceRev)
+}
+
+func TestModelRefreshUsesStateReaderAndCachesUnchangedTurns(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	obs := &countingStateReader{Host: h}
+
+	id1, err := h.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2, err := h.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := Bind(cx, obs)
+		return core.View{Children: []core.Node{
+			core.Text{ContentFunc: live(m, func() string {
+				c1, c2 := m.Conversation(id1), m.Conversation(id2)
+				s1, s2 := "", ""
+				if len(c1.Turns) > 0 && c1.Turns[len(c1.Turns)-1].Final() != nil {
+					s1 = c1.Turns[len(c1.Turns)-1].Final().Text
+				}
+				if len(c2.Turns) > 0 && c2.Turns[len(c2.Turns)-1].Final() != nil {
+					s2 = c2.Turns[len(c2.Turns)-1].Final().Text
+				}
+				return s1 + "|" + s2
+			})},
+		}}
+	}, nsgotest.Size(400, 300))
+	app.WaitUntil(5*time.Second, func() bool { return h.StateSummary().Ready() })
+
+	if err := h.Send(id1, agio.Message{Text: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Send(id2, agio.Message{Text: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	app.WaitUntil(5*time.Second, func() bool {
+		return hasText(app, "echo: first|echo: second")
+	})
+
+	obs.mu.Lock()
+	stateCalls := obs.stateCalls
+	id2Before := obs.turnsByConv[id2]
+	obs.mu.Unlock()
+	if stateCalls != 0 {
+		t.Fatalf("Model called full State() %d times instead of StateReader", stateCalls)
+	}
+
+	// Sending another turn to id1 must not re-fetch turns for id2.
+	if err := h.Send(id1, agio.Message{Text: "third"}); err != nil {
+		t.Fatal(err)
+	}
+	app.WaitUntil(5*time.Second, func() bool {
+		return hasText(app, "echo: third|echo: second")
+	})
+
+	obs.mu.Lock()
+	id2After := obs.turnsByConv[id2]
+	obs.mu.Unlock()
+	if id2After != id2Before {
+		t.Fatalf("unchanged conversation %s had ConversationTurns called %d extra times", id2, id2After-id2Before)
+	}
+}

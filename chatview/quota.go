@@ -19,27 +19,39 @@ import (
 	"github.com/nsgo-dev/nsgo/ui/chat"
 )
 
+func quotaWindowRow(msgs locales.Messages, w quota.Window, now time.Time) chat.QuotaRow {
+	left := min(max(100-w.Percent, 0), 100)
+	row := chat.QuotaRow{Label: quotaWindowLabel(msgs, w), Value: msgs.QuotaLeft(fmt.Sprintf("%.0f", left)), Fraction: left / 100, Pace: quotaPace(w, now)}
+	if !w.ResetsAt.IsZero() {
+		row.Detail = quotaReset(msgs, w.ResetsAt, now)
+	}
+	return row
+}
+
+func quotaBalanceRow(msgs locales.Messages, b quota.Balance) chat.QuotaRow {
+	label := msgs.QuotaBalance()
+	if b.Spent {
+		label = msgs.QuotaSpent()
+	}
+	return chat.QuotaRow{Label: label, Value: formatBalance(b), Fraction: -1}
+}
+
 // quotaRows are an account's limits as rows: a bar of what is left for
 // each window, marked with its pace, and an amount for each balance.
 func quotaRows(msgs locales.Messages, q *agio.Quota, now time.Time) []chat.QuotaRow {
 	if q.Usage == nil {
 		return nil
 	}
-	var rows []chat.QuotaRow
+	total := len(q.Usage.Windows) + len(q.Usage.Balances)
+	if total == 0 {
+		return nil
+	}
+	rows := make([]chat.QuotaRow, 0, total)
 	for _, w := range q.Usage.Windows {
-		left := min(max(100-w.Percent, 0), 100)
-		row := chat.QuotaRow{Label: quotaWindowLabel(msgs, w), Value: msgs.QuotaLeft(fmt.Sprintf("%.0f", left)), Fraction: left / 100, Pace: quotaPace(w, now)}
-		if !w.ResetsAt.IsZero() {
-			row.Detail = quotaReset(msgs, w.ResetsAt, now)
-		}
-		rows = append(rows, row)
+		rows = append(rows, quotaWindowRow(msgs, w, now))
 	}
 	for _, b := range q.Usage.Balances {
-		label := msgs.QuotaBalance()
-		if b.Spent {
-			label = msgs.QuotaSpent()
-		}
-		rows = append(rows, chat.QuotaRow{Label: label, Value: formatBalance(b), Fraction: -1})
+		rows = append(rows, quotaBalanceRow(msgs, b))
 	}
 	return rows
 }
@@ -259,14 +271,14 @@ func quotaSummary(msgs locales.Messages, q *agio.Quota, now time.Time) (chat.Quo
 		if len(u.Balances) == 0 {
 			return chat.QuotaRow{}, false
 		}
-		index = len(u.Windows)
+		r := quotaBalanceRow(msgs, u.Balances[0])
+		if u.Balances[0].Spent {
+			// Alone, a sum spent would read as a balance.
+			r.Value = msgs.QuotaSpentAmount(r.Value)
+		}
+		return r, true
 	}
-	r := quotaRows(msgs, q, now)[index]
-	if b := index - len(u.Windows); b >= 0 && u.Balances[b].Spent {
-		// Alone, a sum spent would read as a balance.
-		r.Value = msgs.QuotaSpentAmount(r.Value)
-	}
-	return r, true
+	return quotaWindowRow(msgs, u.Windows[index], now), true
 }
 
 func quotaWindowBefore(a, b quota.Window) bool {
@@ -312,17 +324,34 @@ func quotas(cx *core.Scope, m *Model, enabled func(quota.Provider) bool, info fu
 	key := func() string {
 		msgs := locales.For(cx)
 		var b strings.Builder
-		fmt.Fprint(&b, i18n.Language(cx))
+		b.WriteString(i18n.Language(cx))
 		for _, q := range m.State().Quotas {
 			if !visible(&q) {
 				continue
 			}
 			name, _, _ := resolveQuotaInfo(info, q.Provider)
 			r, ok := quotaSummary(msgs, &q, time.Time{})
-			fmt.Fprint(&b, "\x01", quotaFailed(&q))
-			fmt.Fprint(&b, "\x00", q.Provider, "\x01", name, "\x01", quotaNote(msgs, &q), "\x01", ok && r.Fraction >= 0)
+			b.WriteByte('\x01')
+			if quotaFailed(&q) != 0 {
+				b.WriteByte('1')
+			} else {
+				b.WriteByte('0')
+			}
+			b.WriteByte('\x00')
+			b.WriteString(string(q.Provider))
+			b.WriteByte('\x01')
+			b.WriteString(name)
+			b.WriteByte('\x01')
+			b.WriteString(quotaNote(msgs, &q))
+			b.WriteByte('\x01')
+			if ok && r.Fraction >= 0 {
+				b.WriteByte('1')
+			} else {
+				b.WriteByte('0')
+			}
 			if q.Usage != nil {
-				fmt.Fprint(&b, "\x01", q.Usage.Plan)
+				b.WriteByte('\x01')
+				b.WriteString(q.Usage.Plan)
 			}
 		}
 		return b.String()
@@ -444,11 +473,14 @@ func quotaRings(cx *core.Scope, m *Model, enabled func(quota.Provider) bool, inf
 	// The rings follow which accounts show; each draws its own share.
 	key := func() string {
 		var b strings.Builder
-		fmt.Fprint(&b, i18n.Language(cx))
+		b.WriteString(i18n.Language(cx))
 		for _, item := range m.State().Quotas {
 			if visible(&item) {
 				name, _, _ := resolveQuotaInfo(info, item.Provider)
-				fmt.Fprint(&b, "\x00", item.Provider, "\x01", name)
+				b.WriteByte('\x00')
+				b.WriteString(string(item.Provider))
+				b.WriteByte('\x01')
+				b.WriteString(name)
 			}
 		}
 		return b.String()

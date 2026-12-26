@@ -1,7 +1,6 @@
 package chatview
 
 import (
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,16 +59,29 @@ var periods = []period{
 	{"older", locales.Messages.Older, -1},
 }
 
-// periodOf is the index of the period of a task last active at t.
-func periodOf(now, t time.Time) int {
+func periodCutoffs(now time.Time) [4]time.Time {
 	y, mo, d := now.Date()
 	midnight := time.Date(y, mo, d, 0, 0, 0, 0, now.Location())
-	for i, p := range periods {
-		if p.days < 0 || !t.Before(midnight.AddDate(0, 0, -p.days)) {
+	return [4]time.Time{
+		midnight,
+		midnight.AddDate(0, 0, -1),
+		midnight.AddDate(0, 0, -7),
+		midnight.AddDate(0, 0, -30),
+	}
+}
+
+func periodOfWithCutoffs(cutoffs [4]time.Time, t time.Time) int {
+	for i, c := range cutoffs {
+		if !t.Before(c) {
 			return i
 		}
 	}
 	return len(periods) - 1
+}
+
+// periodOf is the index of the period of a task last active at t.
+func periodOf(now, t time.Time) int {
+	return periodOfWithCutoffs(periodCutoffs(now), t)
 }
 
 // taskGroup is a sidebar group's key, title and tasks.
@@ -81,21 +93,26 @@ type taskGroup struct {
 // taskGroups are the running tasks, then the others by period, most
 // recently active first; drafts are left out and empty groups too.
 func taskGroups(msgs locales.Messages, s agio.State, now time.Time) []taskGroup {
-	var list []*agio.Conversation
+	list := make([]*agio.Conversation, 0, len(s.Conversations))
 	for _, c := range s.Conversations {
 		if !draft(c) {
 			list = append(list, c)
 		}
 	}
-	slices.SortStableFunc(list, func(x, y *agio.Conversation) int { return lastActive(y).Compare(lastActive(x)) })
-	groups := []taskGroup{{key: "running", title: msgs.RunningTasks()}}
-	for _, p := range periods {
-		groups = append(groups, taskGroup{key: p.key, title: p.name(msgs)})
+	if len(list) == 0 {
+		return nil
 	}
+	slices.SortStableFunc(list, func(x, y *agio.Conversation) int { return lastActive(y).Compare(lastActive(x)) })
+	groups := make([]taskGroup, 1+len(periods))
+	groups[0] = taskGroup{key: "running", title: msgs.RunningTasks()}
+	for i, p := range periods {
+		groups[1+i] = taskGroup{key: p.key, title: p.name(msgs)}
+	}
+	cutoffs := periodCutoffs(now)
 	for _, c := range list {
 		i := 0
 		if !running(c) {
-			i = 1 + periodOf(now, lastActive(c))
+			i = 1 + periodOfWithCutoffs(cutoffs, lastActive(c))
 		}
 		groups[i].tasks = append(groups[i].tasks, c)
 	}
@@ -112,11 +129,16 @@ func (a App) sidebar(cx *core.Scope, selected, page *core.Signal[string]) core.N
 	key := core.NewMemo(cx, live(m, func() string {
 		msgs := locales.For(cx)
 		var b strings.Builder
-		fmt.Fprint(&b, i18n.Language(cx), ";")
+		b.WriteString(i18n.Language(cx))
+		b.WriteByte(';')
 		for _, g := range taskGroups(msgs, m.State(), time.Now()) {
-			fmt.Fprint(&b, g.key, ":")
+			b.WriteString(g.key)
+			b.WriteByte(':')
 			for _, c := range g.tasks {
-				fmt.Fprint(&b, c.ID, c.Title, c.Dir, ",")
+				b.WriteString(c.ID)
+				b.WriteString(c.Title)
+				b.WriteString(c.Dir)
+				b.WriteByte(',')
 			}
 		}
 		return b.String()

@@ -9,19 +9,27 @@ import (
 	"time"
 
 	agio "github.com/nsgo-dev/nsgo-agio"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 	"github.com/nsgo-dev/nsgo/core"
 )
+
+type cachedTurns struct {
+	rev   uint64
+	turns []*transcript.Turn
+}
 
 // Model follows a backend on the engine: State reads its latest snapshot
 // and follows it, and requests run off the engine, as a remote backend
 // answers over the network.
 type Model struct {
 	// Keep, when set, makes a file the user pastes or drops into a composer one the backend reads, returning its path there for agio.Message.Files; it runs off the engine. Without it a composer takes no files, as a server cannot read this computer's.
-	Keep    func(f core.File) (string, error)
-	backend agio.Backend
-	cx      *core.Scope
-	state   agio.State
-	rev     *core.Signal[uint64]
+	Keep     func(f core.File) (string, error)
+	backend  agio.Backend
+	cx       *core.Scope
+	state    agio.State
+	convByID map[string]*agio.Conversation
+	turns    map[string]cachedTurns
+	rev      *core.Signal[uint64]
 	// clock ticks each second while an agent works, for its timer, or
 	// limits show, for their countdowns.
 	clock *core.Signal[time.Time]
@@ -32,8 +40,9 @@ type Model struct {
 // Bind follows b for as long as cx lives. It leaves closing b to the
 // caller.
 func Bind(cx *core.Scope, b agio.Backend) *Model {
-	m := &Model{backend: b, cx: cx, state: b.State(), rev: core.NewSignal(cx, uint64(0)),
+	m := &Model{backend: b, cx: cx, rev: core.NewSignal(cx, uint64(0)),
 		clock: core.NewSignal(cx, time.Now()), notice: core.NewSignal(cx, "")}
+	m.loadState()
 	stop := b.Watch(func() { cx.Post(m.refresh) })
 	done := make(chan struct{})
 	go func() {
@@ -66,7 +75,14 @@ func (m *Model) State() agio.State {
 
 // Conversation is the conversation id, or an empty one while it is unknown.
 func (m *Model) Conversation(id string) *agio.Conversation {
-	if c := m.State().Conversation(id); c != nil {
+	m.rev.Get()
+	if m.convByID != nil {
+		if c := m.convByID[id]; c != nil {
+			return c
+		}
+		return &agio.Conversation{ID: id}
+	}
+	if c := m.state.Conversation(id); c != nil {
 		return c
 	}
 	return &agio.Conversation{ID: id}
@@ -75,8 +91,68 @@ func (m *Model) Conversation(id string) *agio.Conversation {
 // Notice is why the last request failed, empty once one succeeded.
 func (m *Model) Notice() string { return m.notice.Get() }
 
+func (m *Model) loadState() {
+	if sr, ok := m.backend.(agio.StateReader); ok {
+		st := sr.StateSummary()
+		if m.turns == nil {
+			m.turns = make(map[string]cachedTurns, len(st.Conversations))
+		}
+		if m.convByID == nil {
+			m.convByID = make(map[string]*agio.Conversation, len(st.Conversations))
+		} else {
+			clear(m.convByID)
+		}
+		for _, c := range st.Conversations {
+			m.convByID[c.ID] = c
+			cached, has := m.turns[c.ID]
+			if has && cached.rev == c.TurnsRev {
+				c.Turns = cached.turns
+				continue
+			}
+			if !has && c.TurnsRev == 0 {
+				m.turns[c.ID] = cachedTurns{}
+				continue
+			}
+			var prevRev uint64
+			if has {
+				prevRev = cached.rev
+			}
+			_, rev, turns, changed, exists := sr.ConversationTurns(c.ID, prevRev)
+			if !exists {
+				continue
+			}
+			if changed {
+				m.turns[c.ID] = cachedTurns{rev: rev, turns: turns}
+				c.Turns = turns
+			} else if has {
+				m.turns[c.ID] = cachedTurns{rev: rev, turns: cached.turns}
+				c.Turns = cached.turns
+			} else {
+				m.turns[c.ID] = cachedTurns{rev: rev}
+			}
+		}
+		for id := range m.turns {
+			if _, ok := m.convByID[id]; !ok {
+				delete(m.turns, id)
+			}
+		}
+		m.state = st
+		return
+	}
+	st := m.backend.State()
+	if m.convByID == nil {
+		m.convByID = make(map[string]*agio.Conversation, len(st.Conversations))
+	} else {
+		clear(m.convByID)
+	}
+	for _, c := range st.Conversations {
+		m.convByID[c.ID] = c
+	}
+	m.state = st
+}
+
 func (m *Model) refresh() {
-	m.state = m.backend.State()
+	m.loadState()
 	m.rev.Update(func(n uint64) uint64 { return n + 1 })
 }
 
