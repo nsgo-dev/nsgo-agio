@@ -484,13 +484,19 @@ func (st *stream) notePermission(at time.Time) {
 }
 
 func addStreamText(s *transcript.Stream, text string) {
-	for _, r := range text {
-		if r < utf8.RuneSelf {
-			s.Bytes++
-		} else {
-			s.Runes++
+	var ascii, nonASCII int64
+	for i := 0; i < len(text); {
+		if text[i] < utf8.RuneSelf {
+			ascii++
+			i++
+			continue
 		}
+		_, size := utf8.DecodeRuneInString(text[i:])
+		nonASCII++
+		i += size
 	}
+	s.Bytes += ascii
+	s.Runes += nonASCII
 }
 
 func estimateRawTokens(raw json.RawMessage) int64 {
@@ -499,7 +505,16 @@ func estimateRawTokens(raw json.RawMessage) int64 {
 		return 0
 	}
 	var s transcript.Stream
-	addStreamText(&s, string(trimmed))
+	for i := 0; i < len(trimmed); {
+		if trimmed[i] < utf8.RuneSelf {
+			s.Bytes++
+			i++
+			continue
+		}
+		_, size := utf8.DecodeRune(trimmed[i:])
+		s.Runes++
+		i += size
+	}
 	return s.Tokens()
 }
 
@@ -698,11 +713,23 @@ func blockText(raw json.RawMessage) string {
 
 // rawText is a tool's raw output when it is a string or a text block.
 func rawText(raw json.RawMessage) string {
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return text
+	for _, b := range raw {
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '"':
+			var text string
+			if json.Unmarshal(raw, &text) == nil {
+				return text
+			}
+			return ""
+		case '{':
+			return blockText(raw)
+		default:
+			return ""
+		}
 	}
-	return blockText(raw)
+	return ""
 }
 
 // toolText joins the text of a tool call's content, which replaces earlier

@@ -275,23 +275,41 @@ func runTokens(raw json.RawMessage) (in, out int64) {
 	return u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens, u.OutputTokens
 }
 
-// resultText joins a tool result's text content, a string or blocks.
-func resultText(raw json.RawMessage) string {
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return text
-	}
-	var blocks []struct {
-		Type, Text string
-	}
-	json.Unmarshal(raw, &blocks)
-	var parts []string
-	for _, b := range blocks {
-		if b.Type == "text" && b.Text != "" {
-			parts = append(parts, b.Text)
+func firstJSONByte(raw json.RawMessage) byte {
+	for _, b := range raw {
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		default:
+			return b
 		}
 	}
-	return strings.Join(parts, "\n")
+	return 0
+}
+
+// resultText joins a tool result's text content, a string or blocks.
+func resultText(raw json.RawMessage) string {
+	switch firstJSONByte(raw) {
+	case '"':
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			return text
+		}
+	case '[':
+		var blocks []struct {
+			Type, Text string
+		}
+		if json.Unmarshal(raw, &blocks) == nil {
+			var parts []string
+			for _, b := range blocks {
+				if b.Type == "text" && b.Text != "" {
+					parts = append(parts, b.Text)
+				}
+			}
+			return strings.Join(parts, "\n")
+		}
+	}
+	return ""
 }
 
 func newSessionID() string {

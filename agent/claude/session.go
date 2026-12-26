@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -108,6 +109,20 @@ type streamState struct {
 	// compactions counts context compaction steps; compactID is the open one.
 	compactions int
 	compactID   string
+	// Cached segment ID for the current streaming block.
+	segMsg string
+	segIdx int
+	segID  string
+}
+
+func (st *streamState) segment(index int) string {
+	if st.segID != "" && st.segMsg == st.message && st.segIdx == index {
+		return st.segID
+	}
+	st.segMsg = st.message
+	st.segIdx = index
+	st.segID = st.message + "-" + strconv.Itoa(index)
+	return st.segID
 }
 
 func (s *session) args() []string {
@@ -396,14 +411,19 @@ func (m *apiMessage) blocks() []block {
 	if m == nil {
 		return nil
 	}
-	var blocks []block
-	if json.Unmarshal(m.Content, &blocks) != nil {
+	switch firstJSONByte(m.Content) {
+	case '[':
+		var blocks []block
+		if json.Unmarshal(m.Content, &blocks) == nil {
+			return blocks
+		}
+	case '"':
 		var text string
 		if json.Unmarshal(m.Content, &text) == nil && text != "" {
-			blocks = []block{{Type: "text", Text: text}}
+			return []block{{Type: "text", Text: text}}
 		}
 	}
-	return blocks
+	return nil
 }
 
 func (s *session) handle(proc *agent.Process, line []byte) {
@@ -439,10 +459,10 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		if json.Unmarshal(r.Event, &e) != nil {
 			return
 		}
-		segment := fmt.Sprintf("%s-%d", st.message, e.Index)
 		switch e.Type {
 		case "message_start":
 			st.message = e.Message.ID
+			st.segID = ""
 			st.callStarted = time.Now()
 			if in, _ := runTokens(e.Message.Usage); in > 0 {
 				st.input += in
@@ -473,9 +493,9 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		case "content_block_delta":
 			switch {
 			case e.Delta.Type == "text_delta" && e.Delta.Text != "":
-				emit(agent.Event{Type: agent.TextDelta, Segment: segment, Text: e.Delta.Text})
+				emit(agent.Event{Type: agent.TextDelta, Segment: st.segment(e.Index), Text: e.Delta.Text})
 			case e.Delta.Type == "thinking_delta" && e.Delta.Thinking != "":
-				emit(agent.Event{Type: agent.ThinkingDelta, Segment: segment, Text: e.Delta.Thinking})
+				emit(agent.Event{Type: agent.ThinkingDelta, Segment: st.segment(e.Index), Text: e.Delta.Thinking})
 			case e.Delta.Type == "input_json_delta" && e.Delta.PartialJSON != "":
 				emit(agent.Event{Type: agent.StreamDelta, Text: e.Delta.PartialJSON})
 			}
@@ -489,7 +509,7 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		for _, b := range m.blocks() {
 			index := st.blocks[m.ID]
 			st.blocks[m.ID] = index + 1
-			if ev, ok := blockEvent(b, fmt.Sprintf("%s-%d", m.ID, index), time.Time{}); ok {
+			if ev, ok := blockEvent(b, m.ID+"-"+strconv.Itoa(index), time.Time{}); ok {
 				emit(ev)
 			}
 		}
@@ -765,7 +785,7 @@ func historyEvents(f *os.File) ([]agent.Event, error) {
 			}
 		case e.Type == "assistant" && e.Message != nil:
 			for j, b := range e.Message.blocks() {
-				if ev, ok := blockEvent(b, fmt.Sprintf("%s-%d", e.UUID, j), e.Timestamp); ok {
+				if ev, ok := blockEvent(b, e.UUID+"-"+strconv.Itoa(j), e.Timestamp); ok {
 					node.events = append(node.events, ev)
 				}
 			}
@@ -790,18 +810,26 @@ func historyEvents(f *os.File) ([]agent.Event, error) {
 		return nil, err
 	}
 	var chain [][]agent.Event
-	for id, seen := leaf, map[string]bool{}; id != "" && !seen[id]; {
-		seen[id] = true
+	totalEvents := 0
+	for id, seen := leaf, make(map[string]struct{}, len(byID)); id != ""; {
+		if _, dup := seen[id]; dup {
+			break
+		}
+		seen[id] = struct{}{}
 		node, ok := byID[id]
 		if !ok {
 			break
 		}
 		if len(node.events) > 0 {
 			chain = append(chain, node.events)
+			totalEvents += len(node.events)
 		}
 		id = node.parent
 	}
-	var events []agent.Event
+	if totalEvents == 0 {
+		return nil, nil
+	}
+	events := make([]agent.Event, 0, totalEvents)
 	for i := len(chain) - 1; i >= 0; i-- {
 		events = append(events, chain[i]...)
 	}
