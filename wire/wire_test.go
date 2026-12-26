@@ -365,3 +365,116 @@ func TestServeUsesStateReaderAndMirrorsMetadata(t *testing.T) {
 		t.Fatalf("metadata lost over wire after unload: %+v", conv1)
 	}
 }
+
+func TestClientImplementsStateReader(t *testing.T) {
+	h, c, err := connect(t, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, c, func(s agio.State) bool { return s.Ready() })
+
+	id, err := c.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(id, agio.Message{Text: "hello reader"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, c, func(s agio.State) bool {
+		conv := s.Conversation(id)
+		return conv != nil && len(conv.Turns) == 1 && conv.Turns[0].Status == transcript.Completed
+	})
+
+	sum := c.StateSummary()
+	conv := sum.Conversation(id)
+	if conv == nil || conv.Turns != nil || conv.TurnsRev == 0 || conv.TurnCount != 1 {
+		t.Fatalf("StateSummary conv = %+v", conv)
+	}
+	dir, rev, turns, changed, ok := c.ConversationTurns(id, 0)
+	if !ok || !changed || rev != conv.TurnsRev || dir != conv.Dir || len(turns) != 1 || turns[0].Final().Text != "echo: hello reader" {
+		t.Fatalf("ConversationTurns(0) = (%q, %d, %+v, %v, %v)", dir, rev, turns, changed, ok)
+	}
+	_, rev2, turns2, changed2, ok2 := c.ConversationTurns(id, rev)
+	if !ok2 || changed2 || rev2 != rev || turns2 != nil {
+		t.Fatalf("ConversationTurns(rev) = (%d, %+v, %v, %v)", rev2, turns2, changed2, ok2)
+	}
+	if _, _, _, _, exists := c.ConversationTurns("missing", 0); exists {
+		t.Fatal("ConversationTurns reported missing conversation as existing")
+	}
+
+	// Sending a second turn must bump TurnsRev on Client.
+	if err := c.Send(id, agio.Message{Text: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, c, func(s agio.State) bool {
+		conv := s.Conversation(id)
+		return conv != nil && len(conv.Turns) == 2 && conv.Turns[1].Status == transcript.Completed
+	})
+	_, rev3, turns3, changed3, ok3 := c.ConversationTurns(id, rev)
+	if !ok3 || !changed3 || rev3 <= rev || len(turns3) != 2 {
+		t.Fatalf("ConversationTurns after second turn = (%d, len=%d, %v, %v)", rev3, len(turns3), changed3, ok3)
+	}
+	_ = h
+}
+
+func TestDeltaEqualityMatchesFieldMutations(t *testing.T) {
+	now := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	baseHead := Head{
+		Discovering: false,
+		LastModel:   "claude:opus",
+		Tools: []agio.Tool{{
+			Tool:           agent.Claude,
+			Path:           "/bin/claude",
+			Version:        "1.0",
+			DisabledModels: []string{"haiku"},
+			Catalog: agent.Catalog{
+				Model:  "opus",
+				Effort: "high",
+				Models: []agent.Model{{Tool: agent.Claude, ID: "opus", Name: "Opus", Efforts: []string{"high"}, Tiers: []agent.Tier{{ID: "fast", Name: "Fast"}}}},
+			},
+		}},
+		Quotas: []agio.Quota{{
+			Provider: quota.Claude,
+			Checked:  now,
+			Next:     now.Add(time.Minute),
+			Usage: &quota.Usage{
+				Plan:     "Max",
+				Windows:  []quota.Window{{Minutes: 300, Percent: 20, ResetsAt: now.Add(time.Hour)}},
+				Balances: []quota.Balance{{Currency: "USD", Amount: "10.00"}},
+			},
+		}},
+	}
+	if !headEqual(baseHead, baseHead) {
+		t.Fatal("identical heads compared unequal")
+	}
+	diffHead := baseHead
+	diffHead.Tools = []agio.Tool{baseHead.Tools[0]}
+	diffHead.Tools[0].DisabledModels = []string{"sonnet"}
+	if headEqual(baseHead, diffHead) {
+		t.Fatal("disabledModels change missed")
+	}
+	// Different timezone offset for same instant must be treated as unequal to match JSON RFC3339.
+	tzHead := baseHead
+	tzHead.Quotas = []agio.Quota{baseHead.Quotas[0]}
+	tzHead.Quotas[0].Checked = now.In(time.FixedZone("JST", 9*3600))
+	if headEqual(baseHead, tzHead) {
+		t.Fatal("timezone offset change missed")
+	}
+
+	c1 := &agio.Conversation{
+		ID: "c1", Title: "A", Dir: "/tmp", Model: "claude:opus", Created: now, Updated: now,
+		TurnCount: 1, LastTurn: &agio.TurnSummary{ID: "t1", Status: transcript.Completed},
+		Queued:   []agio.QueuedMessage{{ID: "q1", Text: "next", Files: []string{"a.go"}}},
+		TurnsRev: 1,
+	}
+	c2 := *c1
+	c2.TurnsRev = 2 // json:"-" field must not make conversations unequal
+	if !conversationsEqual([]*agio.Conversation{c1}, []*agio.Conversation{&c2}) {
+		t.Fatal("TurnsRev-only difference treated as unequal")
+	}
+	c3 := *c1
+	c3.LastTurn = &agio.TurnSummary{ID: "t1", Status: transcript.Failed, Err: "boom"}
+	if conversationsEqual([]*agio.Conversation{c1}, []*agio.Conversation{&c3}) {
+		t.Fatal("LastTurn change missed")
+	}
+}

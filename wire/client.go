@@ -24,12 +24,18 @@ type Client struct {
 
 	mu        sync.Mutex
 	state     agio.State
+	convByID  map[string]*agio.Conversation
 	turns     map[string][]*transcript.Turn
+	turnsRev  map[string]uint64
+	revSeq    uint64
 	watchers  map[int]func()
 	nextWatch int
 }
 
-var _ agio.QueueController = (*Client)(nil)
+var (
+	_ agio.QueueController = (*Client)(nil)
+	_ agio.StateReader     = (*Client)(nil)
+)
 
 // Dial connects to a server listening on addr over TCP.
 func Dial(addr, token string) (*Client, error) {
@@ -46,7 +52,13 @@ func Dial(addr, token string) (*Client, error) {
 
 // Connect opens a session with the server on conn.
 func Connect(conn io.ReadWriteCloser, token string) (*Client, error) {
-	c := &Client{turns: map[string][]*transcript.Turn{}, watchers: map[int]func(){}, state: agio.State{Discovering: true}}
+	c := &Client{
+		convByID: map[string]*agio.Conversation{},
+		turns:    map[string][]*transcript.Turn{},
+		turnsRev: map[string]uint64{},
+		watchers: map[int]func(){},
+		state:    agio.State{Discovering: true},
+	}
 	c.peer = NewPeer(conn, c)
 	var w Welcome
 	if err := c.call(MethodHello, Hello{Version: Version, Token: token}, &w); err != nil {
@@ -81,6 +93,15 @@ func (c *Client) call(method string, params, result any) error {
 
 // State implements agio.Backend.
 func (c *Client) State() agio.State {
+	return c.snapshotState(true)
+}
+
+// StateSummary implements agio.StateReader.
+func (c *Client) StateSummary() agio.State {
+	return c.snapshotState(false)
+}
+
+func (c *Client) snapshotState(withTurns bool) agio.State {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.state
@@ -99,10 +120,42 @@ func (c *Client) State() agio.State {
 				copy.Queued[j] = q
 			}
 		}
-		copy.Turns = transcript.Clone(c.turns[conv.ID])
+		if rev, ok := c.turnsRev[conv.ID]; ok {
+			copy.TurnsRev = rev
+		}
+		if withTurns {
+			copy.Turns = transcript.Clone(c.turns[conv.ID])
+		} else {
+			copy.Turns = nil
+		}
 		s.Conversations[i] = &copy
 	}
 	return s
+}
+
+// ConversationTurns implements agio.StateReader.
+func (c *Client) ConversationTurns(id string, sinceRev uint64) (dir string, rev uint64, turns []*transcript.Turn, changed, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	conv := c.findLocked(id)
+	if conv == nil {
+		return "", 0, nil, false, false
+	}
+	rev = conv.TurnsRev
+	if r, has := c.turnsRev[id]; has {
+		rev = r
+	}
+	if rev == sinceRev {
+		return conv.Dir, rev, nil, false, true
+	}
+	return conv.Dir, rev, transcript.Clone(c.turns[id]), true, true
+}
+
+func (c *Client) findLocked(id string) *agio.Conversation {
+	if c.convByID != nil {
+		return c.convByID[id]
+	}
+	return c.state.Conversation(id)
 }
 
 // Watch implements agio.Backend.
@@ -225,24 +278,34 @@ func (c *Client) Event(method string, params json.RawMessage) {
 	c.mu.Lock()
 	if st.Reset {
 		c.turns = map[string][]*transcript.Turn{}
+		c.turnsRev = map[string]uint64{}
 	}
 	if st.Head != nil {
 		c.state.Discovering, c.state.Tools, c.state.Quotas, c.state.LastModel = st.Head.Discovering, st.Head.Tools, st.Head.Quotas, st.Head.LastModel
 	}
 	if st.Conversations != nil {
 		c.state.Conversations = *st.Conversations
-		live := map[string]bool{}
+		live := make(map[string]*agio.Conversation, len(c.state.Conversations))
 		for _, conv := range c.state.Conversations {
-			live[conv.ID] = true
+			live[conv.ID] = conv
 		}
+		c.convByID = live
 		for id := range c.turns {
-			if !live[id] {
+			if _, ok := live[id]; !ok {
 				delete(c.turns, id)
+				delete(c.turnsRev, id)
 			}
 		}
 	}
-	for id, p := range st.Turns {
-		c.turns[id] = transcript.Apply(c.turns[id], p)
+	if len(st.Turns) > 0 {
+		if c.turnsRev == nil {
+			c.turnsRev = map[string]uint64{}
+		}
+		for id, p := range st.Turns {
+			c.turns[id] = transcript.Apply(c.turns[id], p)
+			c.revSeq++
+			c.turnsRev[id] = c.revSeq
+		}
 	}
 	c.mu.Unlock()
 	c.notify()
