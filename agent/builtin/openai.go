@@ -46,6 +46,19 @@ var defaultHTTPCli = &http.Client{
 		ResponseHeaderTimeout: 120 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	},
+	CheckRedirect: withinServer,
+}
+
+// withinServer follows a redirect only on the server the request was meant for, or to its encrypted address. net/http forwards every header but the standard credentials to another host, which would hand it x-api-key and the headers of a model or an MCP server.
+func withinServer(req *http.Request, via []*http.Request) error {
+	first := via[0].URL
+	if !strings.EqualFold(first.Host, req.URL.Host) || first.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("the server redirects to another address: %s", req.URL.Host)
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 type streamStallError struct {
