@@ -23,16 +23,27 @@ type Block struct {
 type Content []Block
 
 func (c *Content) UnmarshalJSON(data []byte) error {
-	var text string
-	if json.Unmarshal(data, &text) == nil {
-		*c = Content{{Type: "text", Text: text}}
-		return nil
+	for _, b := range data {
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '"':
+			var text string
+			if err := json.Unmarshal(data, &text); err != nil {
+				return err
+			}
+			*c = Content{{Type: "text", Text: text}}
+			return nil
+		default:
+			var blocks []Block
+			if err := json.Unmarshal(data, &blocks); err != nil {
+				return err
+			}
+			*c = blocks
+			return nil
+		}
 	}
-	var blocks []Block
-	if err := json.Unmarshal(data, &blocks); err != nil {
-		return err
-	}
-	*c = blocks
+	*c = nil
 	return nil
 }
 

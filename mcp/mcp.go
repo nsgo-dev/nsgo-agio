@@ -10,6 +10,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -192,7 +193,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var replies []*response
-	batch := strings.HasPrefix(strings.TrimSpace(string(body)), "[")
+	batch := bytes.HasPrefix(bytes.TrimSpace(body), []byte("["))
 	var messages []request
 	if batch {
 		err = json.Unmarshal(body, &messages)

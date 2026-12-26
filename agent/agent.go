@@ -121,13 +121,13 @@ func Key(tool Tool, id string) string {
 // are pi's.
 func ParseKey(key string) (Tool, string) {
 	if prefix, id, ok := strings.Cut(key, ":"); ok {
-		for _, t := range Tools {
-			if prefix == string(t) {
+		switch t := Tool(prefix); t {
+		case Builtin, Pi, Codex, Claude, OpenCode, Grok, Antigravity, Kiro, Muse, Fx, CodeBuddy:
+			return t, id
+		default:
+			if t.Retired() {
 				return t, id
 			}
-		}
-		if t := Tool(prefix); t.Retired() {
-			return t, id
 		}
 	}
 	return Pi, key
@@ -400,14 +400,36 @@ func FirstLine(s string) string {
 	return s
 }
 
+type previewArgs struct {
+	Command     json.RawMessage `json:"command"`
+	Cmd         json.RawMessage `json:"cmd"`
+	Path        json.RawMessage `json:"path"`
+	FilePath    json.RawMessage `json:"file_path"`
+	Pattern     json.RawMessage `json:"pattern"`
+	Query       json.RawMessage `json:"query"`
+	URL         json.RawMessage `json:"url"`
+	Description json.RawMessage `json:"description"`
+}
+
 // Preview picks the argument that identifies a tool call.
 func Preview(raw json.RawMessage) string {
-	var args map[string]any
+	if len(raw) == 0 {
+		return ""
+	}
+	var args previewArgs
 	if json.Unmarshal(raw, &args) != nil {
 		return ""
 	}
-	for _, key := range []string{"command", "cmd", "path", "file_path", "pattern", "query", "url", "description"} {
-		if v, ok := args[key].(string); ok && v != "" {
+	fields := [8]json.RawMessage{
+		args.Command, args.Cmd, args.Path, args.FilePath,
+		args.Pattern, args.Query, args.URL, args.Description,
+	}
+	for _, f := range fields {
+		if len(f) < 2 || f[0] != '"' {
+			continue
+		}
+		var v string
+		if json.Unmarshal(f, &v) == nil && v != "" {
 			return FirstLine(v)
 		}
 	}

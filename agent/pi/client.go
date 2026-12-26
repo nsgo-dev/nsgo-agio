@@ -95,11 +95,28 @@ func Start(o Options, onEvent func(Event), onExit func(error)) (*Client, error) 
 	return c, nil
 }
 
+// readLine reads one LF-delimited line reusing overflow when a line exceeds
+// br's buffer size. The returned slice is only valid until the next readLine.
+func readLine(br *bufio.Reader, overflow *bytes.Buffer) ([]byte, error) {
+	frag, err := br.ReadSlice('\n')
+	if err != bufio.ErrBufferFull {
+		return frag, err
+	}
+	overflow.Reset()
+	overflow.Write(frag)
+	for err == bufio.ErrBufferFull {
+		frag, err = br.ReadSlice('\n')
+		overflow.Write(frag)
+	}
+	return overflow.Bytes(), err
+}
+
 // read splits records only on LF; JSON strings may contain U+2028/U+2029.
 func (c *Client) read(r io.Reader, onEvent func(Event)) {
 	br := bufio.NewReaderSize(r, 64*1024)
+	var overflow bytes.Buffer
 	for {
-		line, err := br.ReadBytes('\n')
+		line, err := readLine(br, &overflow)
 		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte{'\n'}), []byte{'\r'})
 		if len(bytes.TrimSpace(line)) > 0 {
 			c.dispatch(line, onEvent)
@@ -110,34 +127,32 @@ func (c *Client) read(r io.Reader, onEvent func(Event)) {
 	}
 }
 
+type rpcMessage struct {
+	Event
+	Data json.RawMessage `json:"data,omitempty"`
+}
+
 func (c *Client) dispatch(line []byte, onEvent func(Event)) {
-	var head struct {
-		Type    string          `json:"type"`
-		ID      string          `json:"id"`
-		Success bool            `json:"success"`
-		Error   string          `json:"error"`
-		Data    json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal(line, &head); err != nil {
+	var msg rpcMessage
+	if err := json.Unmarshal(line, &msg); err != nil {
 		return
 	}
-	if head.Type == "response" {
+	if msg.Type == "response" {
 		c.mu.Lock()
-		ch := c.pending[head.ID]
-		delete(c.pending, head.ID)
+		ch := c.pending[msg.ID]
+		delete(c.pending, msg.ID)
 		c.mu.Unlock()
 		if ch != nil {
-			if head.Success {
-				ch <- response{data: head.Data}
+			if msg.Success {
+				ch <- response{data: msg.Data}
 			} else {
-				ch <- response{err: errors.New(firstNonEmpty(head.Error, "pi rejected the command"))}
+				ch <- response{err: errors.New(firstNonEmpty(msg.Error, "pi rejected the command"))}
 			}
 		}
 		return
 	}
-	var ev Event
-	if err := json.Unmarshal(line, &ev); err == nil && onEvent != nil {
-		onEvent(ev)
+	if onEvent != nil {
+		onEvent(msg.Event)
 	}
 }
 

@@ -272,15 +272,15 @@ func (s *session) handle(m message) {
 		if json.Unmarshal(m.Params, &p) != nil {
 			return
 		}
-		done := m.Method == "item/completed"
-		var head struct {
-			Type, ID string
-		}
-		json.Unmarshal(p.Item, &head)
-		if head.Type == "userMessage" && done {
+		var it item
+		if json.Unmarshal(p.Item, &it) != nil {
 			return
 		}
-		if head.Type != "userMessage" {
+		done := m.Method == "item/completed"
+		if it.Type == "userMessage" && done {
+			return
+		}
+		if it.Type != "userMessage" {
 			if !done {
 				s.noteCallStarted()
 			}
@@ -288,10 +288,10 @@ func (s *session) handle(m message) {
 		}
 		if done {
 			s.mu.Lock()
-			delete(s.outputs, head.ID)
+			delete(s.outputs, it.ID)
 			s.mu.Unlock()
 		}
-		for _, ev := range itemEvents(p.Item, done, time.Time{}) {
+		for _, ev := range itemEventsFrom(&it, done, time.Time{}) {
 			emit(ev)
 		}
 	case "item/agentMessage/delta":
@@ -483,6 +483,10 @@ func itemEvents(raw json.RawMessage, done bool, at time.Time) []agent.Event {
 	if json.Unmarshal(raw, &it) != nil {
 		return nil
 	}
+	return itemEventsFrom(&it, done, at)
+}
+
+func itemEventsFrom(it *item, done bool, at time.Time) []agent.Event {
 	ev := func(t agent.EventType) agent.Event { return agent.Event{Type: t, Segment: it.ID, Time: at} }
 	tool := func(name, preview, output string, failed bool) []agent.Event {
 		start := ev(agent.ToolStart)
@@ -529,7 +533,7 @@ func itemEvents(raw json.RawMessage, done bool, at time.Time) []agent.Event {
 			return []agent.Event{e}
 		}
 	case "commandExecution":
-		name, preview := commandTool(it)
+		name, preview := commandTool(*it)
 		output := ""
 		if it.AggregatedOutput != nil {
 			output = *it.AggregatedOutput
@@ -643,18 +647,20 @@ func turnEvents(t turn) []agent.Event {
 	if t.CompletedAt > 0 {
 		ended = time.Unix(t.CompletedAt, 0)
 	}
-	var events []agent.Event
+	events := make([]agent.Event, 0, len(t.Items)+1)
 	prompted := false
 	for _, raw := range t.Items {
-		var head struct{ Type string }
-		json.Unmarshal(raw, &head)
+		var it item
+		if json.Unmarshal(raw, &it) != nil {
+			continue
+		}
 		at := ended
-		if head.Type == "userMessage" {
+		if it.Type == "userMessage" {
 			if !prompted {
 				prompted, at = true, started
 			}
 		}
-		events = append(events, itemEvents(raw, true, at)...)
+		events = append(events, itemEventsFrom(&it, true, at)...)
 	}
 	if !prompted {
 		events = append([]agent.Event{{Type: agent.UserMessage, Time: started}}, events...)

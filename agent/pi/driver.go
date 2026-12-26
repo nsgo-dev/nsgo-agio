@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -151,6 +152,9 @@ type session struct {
 	ready chan struct{}
 	// message counts assistant messages so content indexes stay distinct.
 	message     int
+	segMsg      int
+	segIdx      int
+	segID       string
 	callStarted time.Time
 
 	mu      sync.Mutex
@@ -226,7 +230,15 @@ func (s *session) Configure(ctx context.Context, settings agent.Settings) error 
 
 func (s *session) Close(grace time.Duration) { s.client.Close(grace) }
 
-func (s *session) segment(index int) string { return fmt.Sprintf("m%d-%d", s.message, index) }
+func (s *session) segment(index int) string {
+	if s.segID != "" && s.segMsg == s.message && s.segIdx == index {
+		return s.segID
+	}
+	s.segMsg = s.message
+	s.segIdx = index
+	s.segID = "m" + strconv.Itoa(s.message) + "-" + strconv.Itoa(index)
+	return s.segID
+}
 
 func (s *session) translate(e Event) {
 	emit := s.emitter.Emit
@@ -390,7 +402,8 @@ func (d *Driver) History(cursor, dir string) ([]agent.Event, error) {
 func HistoryEvents(messages []Message) []agent.Event {
 	var events []agent.Event
 	for i := range messages {
-		events = append(events, messageHistoryEvents(&messages[i], func(index int) string { return fmt.Sprintf("h%d-%d", i, index) })...)
+		prefix := "h" + strconv.Itoa(i) + "-"
+		events = append(events, messageHistoryEvents(&messages[i], func(index int) string { return prefix + strconv.Itoa(index) })...)
 	}
 	return events
 }
