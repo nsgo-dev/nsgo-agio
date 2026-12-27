@@ -55,8 +55,9 @@ type Turn struct {
 	Started  time.Time  `json:"started,omitzero"`
 	Ended    time.Time  `json:"ended,omitzero"`
 	Err      string     `json:"err,omitempty"`
-	// Input and Output are the tokens its model calls read and wrote, as far as the agent reports them. Generating is how long the model took to write the Paced part of Output, from each call's first output to its end; calls whose writing could not be timed, such as one that arrived all at once, are left out of both.
+	// Input and Output are the tokens its model calls read and wrote, as far as the agent reports them, and Cached is the part of Input that came from a prompt cache. Generating is how long the model took to write the Paced part of Output, from each call's first output to its end; calls whose writing could not be timed, such as one that arrived all at once, are left out of both.
 	Input      int64         `json:"input,omitempty"`
+	Cached     int64         `json:"cached,omitempty"`
 	Output     int64         `json:"output,omitempty"`
 	Paced      int64         `json:"paced,omitempty"`
 	Generating time.Duration `json:"generating,omitempty"`
@@ -171,6 +172,7 @@ func (t *Turn) Apply(e agent.Event) {
 		t.Status = Cancelled
 	case agent.Usage:
 		t.Input += e.Input
+		t.Cached += e.Cached
 		t.Output += e.Output
 		if e.Output != 0 {
 			t.pace(e)

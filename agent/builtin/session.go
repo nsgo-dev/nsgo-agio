@@ -407,7 +407,7 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 			}
 			if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
 				ev := agent.Event{Type: agent.Usage, Tokens: s.meta.LastContextTokens, Window: mc.ContextWindow,
-					Input: resp.Usage.PromptTokens, Output: resp.Usage.CompletionTokens, Generating: generating, Time: time.Now()}
+					Input: resp.Usage.PromptTokens, Cached: resp.Usage.CachedTokens, Output: resp.Usage.CompletionTokens, Generating: generating, Time: time.Now()}
 				s.recordJournal(ev)
 				s.emit.Emit(ev)
 			}

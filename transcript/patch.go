@@ -32,8 +32,9 @@ type Header struct {
 	Started time.Time `json:"started,omitzero"`
 	Ended   time.Time `json:"ended,omitzero"`
 	Err     string    `json:"err,omitempty"`
-	// Input, Output, Paced and Generating are the turn's.
+	// Input, Cached, Output, Paced and Generating are the turn's.
 	Input      int64         `json:"input,omitempty"`
+	Cached     int64         `json:"cached,omitempty"`
 	Output     int64         `json:"output,omitempty"`
 	Paced      int64         `json:"paced,omitempty"`
 	Generating time.Duration `json:"generating,omitempty"`
@@ -48,13 +49,13 @@ type SegmentPatch struct {
 
 func (t *Turn) header() Header {
 	return Header{Prompt: t.Prompt, Files: t.Files, Status: t.Status, Started: t.Started, Ended: t.Ended, Err: t.Err,
-		Input: t.Input, Output: t.Output, Paced: t.Paced, Generating: t.Generating}
+		Input: t.Input, Cached: t.Cached, Output: t.Output, Paced: t.Paced, Generating: t.Generating}
 }
 
 func headerEqual(a, b *Turn) bool {
 	return a.Prompt == b.Prompt && slices.Equal(a.Files, b.Files) && a.Status == b.Status &&
 		a.Started.Equal(b.Started) && a.Ended.Equal(b.Ended) && a.Err == b.Err &&
-		a.Input == b.Input && a.Output == b.Output && a.Paced == b.Paced && a.Generating == b.Generating
+		a.Input == b.Input && a.Cached == b.Cached && a.Output == b.Output && a.Paced == b.Paced && a.Generating == b.Generating
 }
 
 // Clone copies turns so later changes to them leave the copy alone. Strings
@@ -229,7 +230,7 @@ func Apply(turns []*Turn, p Patch) []*Turn {
 func applyTurn(t *Turn, tp TurnPatch) {
 	if h := tp.Header; h != nil {
 		t.Prompt, t.Files, t.Status, t.Started, t.Ended, t.Err = h.Prompt, h.Files, h.Status, h.Started, h.Ended, h.Err
-		t.Input, t.Output, t.Paced, t.Generating = h.Input, h.Output, h.Paced, h.Generating
+		t.Input, t.Cached, t.Output, t.Paced, t.Generating = h.Input, h.Cached, h.Output, h.Paced, h.Generating
 	}
 	if tp.Stream != nil {
 		t.Stream = *tp.Stream

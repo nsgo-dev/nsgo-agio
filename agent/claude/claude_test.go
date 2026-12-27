@@ -616,11 +616,11 @@ func TestOnlyTheStartedPromptsTurnSettles(t *testing.T) {
 }
 
 func TestRunTokensCountCachedInput(t *testing.T) {
-	in, out := runTokens([]byte(`{"input_tokens":12,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200,"output_tokens":80}`))
-	if in != 1212 || out != 80 {
-		t.Fatalf("run read %d and wrote %d", in, out)
+	in, cached, out := runTokens([]byte(`{"input_tokens":12,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200,"output_tokens":80}`))
+	if in != 1212 || cached != 1000 || out != 80 {
+		t.Fatalf("run read %d, %d of them cached, and wrote %d", in, cached, out)
 	}
-	if in, out := runTokens(nil); in != 0 || out != 0 {
+	if in, cached, out := runTokens(nil); in != 0 || cached != 0 || out != 0 {
 		t.Fatal("a result without usage reported tokens")
 	}
 }
@@ -634,19 +634,19 @@ func TestCallsReportTheirTokensBeforeTheResultSettlesThem(t *testing.T) {
 		`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":40}}}`,
 		`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m2","usage":{"input_tokens":1100}}}}`,
 		`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":20}}}`,
-		`{"type":"result","subtype":"success","duration_api_ms":3000,"usage":{"input_tokens":2150,"output_tokens":70}}`,
+		`{"type":"result","subtype":"success","duration_api_ms":3000,"usage":{"input_tokens":1150,"cache_read_input_tokens":1000,"output_tokens":70}}`,
 	} {
 		s.handle(nil, []byte(line))
 	}
-	var in, out []int64
+	var in, cached, out []int64
 	for _, e := range events {
 		if e.Type == agent.Usage {
-			in, out = append(in, e.Input), append(out, e.Output)
+			in, cached, out = append(in, e.Input), append(cached, e.Cached), append(out, e.Output)
 		}
 	}
 	// Each call shows as it goes; the result adds what the calls left out, such as a subagent's.
-	if !slices.Equal(in, []int64{1000, 0, 1100, 0, 50}) || !slices.Equal(out, []int64{0, 40, 0, 20, 10}) {
-		t.Fatalf("usage in %v, out %v", in, out)
+	if !slices.Equal(in, []int64{1000, 0, 1100, 0, 50}) || !slices.Equal(cached, []int64{990, 0, 0, 0, 10}) || !slices.Equal(out, []int64{0, 40, 0, 20, 10}) {
+		t.Fatalf("usage in %v, cached %v, out %v", in, cached, out)
 	}
 }
 

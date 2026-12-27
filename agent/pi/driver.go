@@ -387,7 +387,7 @@ func assistantEvents(m *Message, segment func(int) string, generating time.Durat
 			generating = 0
 		}
 		if tokens > 0 || in > 0 || out > 0 {
-			events = append(events, agent.Event{Type: agent.Usage, Tokens: tokens, Input: in, Output: out, Generating: generating, Time: at})
+			events = append(events, agent.Event{Type: agent.Usage, Tokens: tokens, Input: in, Cached: m.Usage.CacheRead, Output: out, Generating: generating, Time: at})
 		}
 	}
 	return events
