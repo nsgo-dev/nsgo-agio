@@ -68,6 +68,17 @@ type ModelConfig struct {
 	DefaultEffort string
 	// Images reports whether the model accepts inline images.
 	Images bool
+	// Pricing is what the model costs; nil looks the model up in the offline catalog, and a zero price says that it costs nothing. A cost the endpoint reports itself comes first.
+	Pricing *ModelPricing
+}
+
+// pricing returns what the model costs, as far as that is known.
+func (m ModelConfig) pricing() (ModelPricing, bool) {
+	if m.Pricing != nil {
+		return *m.Pricing, true
+	}
+	spec, ok := LookupModelSpec(m.Provider, m.Model)
+	return spec.Pricing, ok && spec.Pricing != (ModelPricing{})
 }
 
 func (m ModelConfig) resolvedAPI() API {

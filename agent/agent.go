@@ -326,7 +326,10 @@ type Event struct {
 	Input, Output int64
 	Cached        int64
 	Generating    time.Duration
-	Time          time.Time
+	// Cost is what the model calls since the last Usage event cost in USD, calls included that count no tokens here, such as one that summarized the conversation; it adds up over a turn. Unpriced says that the price of some of them is not known, which Cost then leaves out. Only the built-in agent tells either.
+	Cost     float64
+	Unpriced bool
+	Time     time.Time
 }
 
 // LookPath finds an executable on env's PATH, honoring PATHEXT on Windows.

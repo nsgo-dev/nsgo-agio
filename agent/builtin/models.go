@@ -536,21 +536,18 @@ func hasModelPrefix(model, prefix string) bool {
 
 // CalculateCost computes the USD cost of a single model call. When the upstream
 // gateway reported an exact cost in u.CostUSD (u.HasCost == true), that value
-// takes precedence. Otherwise pricing is resolved from LookupModelSpec with
+// takes precedence. Otherwise it is mc.Pricing or that of LookupModelSpec, with
 // long-context tiering applied when PromptTokens exceeds LongContextThreshold.
 // Unknown models return (0, false) so callers never fabricate "$0.00".
 func CalculateCost(mc ModelConfig, u chatUsage) (float64, bool) {
 	if u.HasCost {
 		return u.CostUSD, true
 	}
-	spec, ok := LookupModelSpec(mc.Provider, mc.Model)
+	price, ok := mc.pricing()
 	if !ok {
 		return 0, false
 	}
-	inRate, cachedRate, writeRate, outRate := resolvePricingRates(spec.Pricing, u.PromptTokens)
-	if inRate == 0 && cachedRate == 0 && writeRate == 0 && outRate == 0 {
-		return 0, false
-	}
+	inRate, cachedRate, writeRate, outRate := resolvePricingRates(price, u.PromptTokens)
 	if writeRate == 0 {
 		writeRate = inRate
 	}

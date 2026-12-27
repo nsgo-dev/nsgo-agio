@@ -53,6 +53,9 @@ type session struct {
 	lastCacheTokens  int64
 	lastPromptTokens int64
 	lastWireModel    ModelConfig
+	// untoldCost and unpriced are what model calls cost since the last Usage event, and whether the price of one is not known.
+	untoldCost float64
+	unpriced   bool
 
 	mu        sync.Mutex
 	settings  agent.Settings
@@ -246,6 +249,10 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 			s.recordJournal(ev)
 			s.emit.Emit(ev)
 		}
+		if s.untoldCost > 0 || s.unpriced {
+			// No model call came after the last summary or cache ping to tell its cost.
+			s.emitUsage(s.contextTokens(), s.lastWireModel.ContextWindow)
+		}
 		settled := agent.Event{Type: agent.Settled, Aborted: aborted, Time: time.Now()}
 		s.emit.Emit(settled)
 
@@ -365,6 +372,7 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 			return
 		}
 
+		s.chargeCall(mc, resp.Usage)
 		if resp.Refusal != "" {
 			s.emitError("the model declined this turn (" + resp.Refusal + "); nothing from that response was kept or run")
 			return
@@ -376,7 +384,7 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 		s.editedPending = false
 		s.contextEst = 0
 		initialLen := len(s.items)
-		reqCost, hasReqCost := CalculateCost(mc, resp.Usage)
+		reqCost, _ := CalculateCost(mc, resp.Usage)
 		s.callTrace.record(s.meta.Turn, s.currentAPI(), mc.Model, s.items, resp.WireBody, resp.Usage, reqCost)
 		s.recordRequestEnd(initialLen)
 		if s.currentAPI() == APIAnthropic && len(resp.WireBody) > 0 {
@@ -401,15 +409,9 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 			if resp.Usage.PromptTokens > 0 {
 				s.meta.LastContextTokens = resp.Usage.PromptTokens
 			}
-			if hasReqCost {
-				s.meta.CostUSD += reqCost
-				s.meta.HasCost = true
-			}
 			if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
-				ev := agent.Event{Type: agent.Usage, Tokens: s.meta.LastContextTokens, Window: mc.ContextWindow,
-					Input: resp.Usage.PromptTokens, Cached: resp.Usage.CachedTokens, Output: resp.Usage.CompletionTokens, Generating: generating, Time: time.Now()}
-				s.recordJournal(ev)
-				s.emit.Emit(ev)
+				s.emitUsageEvent(agent.Event{Tokens: s.meta.LastContextTokens, Window: mc.ContextWindow,
+					Input: resp.Usage.PromptTokens, Cached: resp.Usage.CachedTokens, Output: resp.Usage.CompletionTokens, Generating: generating})
 			}
 		}
 
@@ -526,10 +528,28 @@ func (s *session) accountAuxiliaryUsage(mc ModelConfig, u chatUsage) {
 		s.meta.CacheWriteTokens += u.CacheWriteTokens
 		s.meta.OutputTokens += u.CompletionTokens
 	}
-	if cost, ok := CalculateCost(mc, u); ok {
-		s.meta.CostUSD += cost
-		s.meta.HasCost = true
+	s.chargeCall(mc, u)
+}
+
+// chargeCall counts what a model call cost. An endpoint that tells neither tokens nor a cost leaves the cost of a model that is not free unknown.
+func (s *session) chargeCall(mc ModelConfig, u chatUsage) {
+	cost, known := CalculateCost(mc, u)
+	if u.PromptTokens == 0 && u.CompletionTokens == 0 && !u.HasCost {
+		price, _ := mc.pricing()
+		known = known && price == ModelPricing{}
 	}
+	s.charge(cost, known)
+}
+
+// charge counts what a model call cost, or that nobody knows. The next Usage event tells it.
+func (s *session) charge(cost float64, known bool) {
+	if !known {
+		s.unpriced = true
+		return
+	}
+	s.meta.CostUSD += cost
+	s.meta.HasCost = true
+	s.untoldCost += cost
 }
 
 func (s *session) callModel(ctx context.Context, prov apiProvider, mc ModelConfig, effort, tier string, tools []toolDef) (*chatResponse, bool) {
@@ -901,8 +921,8 @@ func (s *session) startBashKeepalive(ctx context.Context) func() {
 		savingsCap    float64
 		estPingCost   float64
 	)
-	if spec, ok := LookupModelSpec(mc.Provider, mc.Model); ok {
-		_, readRate, writeRate, _ := resolvePricingRates(spec.Pricing, promptTokens)
+	if price, ok := mc.pricing(); ok {
+		_, readRate, writeRate, _ := resolvePricingRates(price, promptTokens)
 		if writeRate <= readRate {
 			return func() {}
 		}
@@ -990,15 +1010,15 @@ func (s *session) startBashKeepalive(ctx context.Context) func() {
 	return func() {
 		keepCancel()
 		<-done
-		if result.usage.PromptTokens > 0 || result.usage.CompletionTokens > 0 || result.usage.CachedTokens > 0 || result.usage.CacheWriteTokens > 0 {
+		used := result.usage.PromptTokens > 0 || result.usage.CompletionTokens > 0 || result.usage.CachedTokens > 0 || result.usage.CacheWriteTokens > 0
+		if used {
 			s.meta.InputTokens += result.usage.PromptTokens
 			s.meta.CachedTokens += result.usage.CachedTokens
 			s.meta.CacheWriteTokens += result.usage.CacheWriteTokens
 			s.meta.OutputTokens += result.usage.CompletionTokens
 		}
-		if result.hasC {
-			s.meta.CostUSD += result.cost
-			s.meta.HasCost = true
+		if used || result.hasC {
+			s.charge(result.cost, result.hasC)
 		}
 	}
 }
@@ -1014,7 +1034,13 @@ func (s *session) emitToolOnce(segID, tool, preview, text string, failed bool) {
 }
 
 func (s *session) emitUsage(tokens, window int64) {
-	ev := agent.Event{Type: agent.Usage, Tokens: tokens, Window: window, Time: time.Now()}
+	s.emitUsageEvent(agent.Event{Tokens: tokens, Window: window})
+}
+
+// emitUsageEvent emits ev as a Usage event with the cost that no event told yet.
+func (s *session) emitUsageEvent(ev agent.Event) {
+	ev.Type, ev.Time, ev.Cost, ev.Unpriced = agent.Usage, time.Now(), s.untoldCost, s.unpriced
+	s.untoldCost, s.unpriced = 0, false
 	s.recordJournal(ev)
 	s.emit.Emit(ev)
 }
