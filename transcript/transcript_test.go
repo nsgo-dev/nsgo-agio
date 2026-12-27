@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -235,4 +236,78 @@ func TestStreamCountingMatchesRuneScan(t *testing.T) {
 			t.Errorf("sample %q: got (%d, %d), want (%d, %d)", s, turn.Stream.Bytes, turn.Stream.Runes, wantBytes, wantRunes)
 		}
 	}
+}
+
+func TestStreamingAppendBufferIsolationAndRace(t *testing.T) {
+	now := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	turn := New("t1", "stream", nil, now)
+
+	// Stream 300 deltas while taking snapshots concurrently with another goroutine reading them.
+	var mu sync.Mutex
+	var latest []*Turn
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			mu.Lock()
+			snap := latest
+			mu.Unlock()
+			if snap != nil {
+				data, err := json.Marshal(snap)
+				if err != nil || len(data) == 0 {
+					t.Errorf("marshal failed: %v", err)
+					return
+				}
+			}
+			select {
+			case <-done:
+				return
+			default:
+			}
+		}
+	}()
+
+	var expected strings.Builder
+	var snap10 []*Turn
+	for i := range 300 {
+		chunk := "chunk-" + strings.Repeat("x", i%17) + " "
+		expected.WriteString(chunk)
+		mu.Lock()
+		turn.Apply(agent.Event{Type: agent.TextDelta, Segment: "s1", Text: chunk, Time: now.Add(time.Duration(i) * time.Millisecond)})
+		snap := Clone([]*Turn{turn})
+		latest = snap
+		if i == 10 {
+			snap10 = snap
+		}
+		mu.Unlock()
+	}
+	close(done)
+	wg.Wait()
+
+	if got := turn.Segments[0].Text; got != expected.String() {
+		t.Fatalf("final text len=%d, want %d", len(got), expected.Len())
+	}
+	// Earlier snapshot must be completely unaffected by later appends.
+	if len(snap10[0].Segments[0].Text) >= expected.Len() {
+		t.Fatalf("snap10 mutated: len=%d", len(snap10[0].Segments[0].Text))
+	}
+	// Appending to a cloned turn must not corrupt the original turn.
+	origText := turn.Segments[0].Text
+	cloned := Clone([]*Turn{turn})
+	cloned[0].Apply(agent.Event{Type: agent.TextDelta, Segment: "s1", Text: "CLONE_ONLY"})
+	if turn.Segments[0].Text != origText {
+		t.Fatal("mutating cloned turn corrupted original turn text")
+	}
+	if !strings.HasSuffix(cloned[0].Segments[0].Text, "CLONE_ONLY") {
+		t.Fatalf("cloned text missing suffix: %q", cloned[0].Segments[0].Text)
+	}
+	// External overwrite followed by delta must preserve overwritten text.
+	turn.Segments[0].Text = "reset:"
+	turn.Apply(agent.Event{Type: agent.TextDelta, Segment: "s1", Text: "ok"})
+	if turn.Segments[0].Text != "reset:ok" {
+		t.Fatalf("after external overwrite got %q, want reset:ok", turn.Segments[0].Text)
+	}
+	turn.Finish(Completed, now.Add(time.Second))
 }

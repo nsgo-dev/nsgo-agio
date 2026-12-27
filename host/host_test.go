@@ -1497,3 +1497,71 @@ func TestApplyEventStampsTimeOnStreamDeltaWithoutAddingSegments(t *testing.T) {
 		t.Fatalf("StreamDelta stream = %+v, want Since=%v Tokens=4", turn.Stream, now)
 	}
 }
+
+func TestStateAndConversationTurnsSnapshotIsolation(t *testing.T) {
+	now := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	h := New(Options{
+		Env:     []string{},
+		Tools:   []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}},
+		Home:    t.TempDir(),
+		Now:     func() time.Time { return now },
+	})
+	t.Cleanup(func() { h.Close() })
+	waitFor(t, h, func(s agio.State) bool { return !s.Discovering && s.Ready() })
+
+	id, err := h.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Send(id, agio.Message{Text: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, h, func(s agio.State) bool {
+		c := s.Conversation(id)
+		return c != nil && !c.Running && len(c.Turns) == 1 && c.Turns[0].Status == transcript.Completed
+	})
+
+	snap1 := h.State().Conversation(id)
+	snap1Again := h.State().Conversation(id)
+	if len(snap1.Turns) != 1 || len(snap1Again.Turns) != 1 || snap1.Turns[0].Final().Text != "echo: first" {
+		t.Fatalf("initial snapshots = %+v %+v", snap1, snap1Again)
+	}
+
+	// Simulate an active second turn streaming deltas and verify snap1 stays isolated
+	// while settled turn 0 pointer is reused across incremental snapshots.
+	h.mu.Lock()
+	c := h.find(id)
+	t2 := transcript.New("t2", "second", nil, now.Add(time.Second))
+	c.appendTurn(t2)
+	c.current = t2
+	c.running = true
+	h.applyEvent(c, nil, agent.Event{Type: agent.TextDelta, Segment: "s0", Text: "hello ", Time: now.Add(2 * time.Second)})
+	h.mu.Unlock()
+
+	_, revA, turnsA, changedA, okA := h.ConversationTurns(id, 0)
+	if !okA || !changedA || len(turnsA) != 2 || turnsA[1].Segments[0].Text != "hello " {
+		t.Fatalf("turnsA = (rev=%d, len=%d, changed=%v, ok=%v)", revA, len(turnsA), changedA, okA)
+	}
+
+	h.mu.Lock()
+	h.applyEvent(c, nil, agent.Event{Type: agent.TextDelta, Segment: "s0", Text: "world", Time: now.Add(3 * time.Second)})
+	h.mu.Unlock()
+
+	_, revB, turnsB, changedB, okB := h.ConversationTurns(id, revA)
+	if !okB || !changedB || revB <= revA || len(turnsB) != 2 {
+		t.Fatalf("turnsB = (rev=%d, len=%d, changed=%v, ok=%v)", revB, len(turnsB), changedB, okB)
+	}
+	if turnsA[1].Segments[0].Text != "hello " {
+		t.Fatalf("turnsA mutated after subsequent delta: %q", turnsA[1].Segments[0].Text)
+	}
+	if turnsB[1].Segments[0].Text != "hello world" {
+		t.Fatalf("turnsB text = %q, want %q", turnsB[1].Segments[0].Text, "hello world")
+	}
+	if turnsA[0] != turnsB[0] {
+		t.Fatal("settled turn 0 snapshot was not reused across streaming ticks")
+	}
+	if len(snap1.Turns) != 1 {
+		t.Fatalf("snap1 mutated: len=%d", len(snap1.Turns))
+	}
+}

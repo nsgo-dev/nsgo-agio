@@ -54,7 +54,9 @@ func (t *Turn) header() Header {
 
 func headerEqual(a, b *Turn) bool {
 	return a.Prompt == b.Prompt && slices.Equal(a.Files, b.Files) && a.Status == b.Status &&
-		a.Started.Equal(b.Started) && a.Ended.Equal(b.Ended) && a.Err == b.Err &&
+		(a.Started == b.Started || a.Started.Equal(b.Started)) &&
+		(a.Ended == b.Ended || a.Ended.Equal(b.Ended)) &&
+		a.Err == b.Err &&
 		a.Input == b.Input && a.Cached == b.Cached && a.Output == b.Output && a.Paced == b.Paced && a.Generating == b.Generating
 }
 
@@ -65,8 +67,10 @@ func Clone(turns []*Turn) []*Turn {
 		return []*Turn{}
 	}
 	totalSegs := 0
+	totalFiles := 0
 	for _, t := range turns {
 		totalSegs += len(t.Segments)
+		totalFiles += len(t.Files)
 	}
 	c := make([]*Turn, len(turns))
 	turnsBuf := make([]Turn, len(turns))
@@ -76,11 +80,24 @@ func Clone(turns []*Turn) []*Turn {
 		segsBuf = make([]Segment, totalSegs)
 		segPtrs = make([]*Segment, totalSegs)
 	}
+	var filesBuf []string
+	if totalFiles > 0 {
+		filesBuf = make([]string, totalFiles)
+	}
 	off := 0
+	fOff := 0
 	for i, t := range turns {
 		cp := &turnsBuf[i]
 		*cp = *t
-		cp.Files = slices.Clone(t.Files)
+		if fn := len(t.Files); fn > 0 {
+			copy(filesBuf[fOff:], t.Files)
+			cp.Files = filesBuf[fOff : fOff+fn : fOff+fn]
+			fOff += fn
+		} else if t.Files != nil {
+			cp.Files = []string{}
+		} else {
+			cp.Files = nil
+		}
 		if n := len(t.Segments); n > 0 {
 			for j, s := range t.Segments {
 				segsBuf[off+j] = *s
@@ -168,7 +185,7 @@ func diffTurn(old, cur *Turn) (TurnPatch, bool) {
 			continue
 		}
 		o := old.Segments[i]
-		if *o == *s {
+		if o == s || *o == *s {
 			continue
 		}
 		sp := SegmentPatch{Segment: *s}
@@ -256,12 +273,17 @@ func applyTurn(t *Turn, tp TurnPatch) {
 			s.ID = sp.ID
 			t.Segments = append(t.Segments, s)
 		}
-		text := sp.Text
 		if sp.Append {
-			text = s.Text + text
+			prev := s.Text
+			*s = sp.Segment
+			s.Text = prev
+			appendSegmentText(s, sp.Text)
+		} else {
+			if s.Text != "" && (s.Kind == Text || s.Kind == Thinking) {
+				releaseSegmentBuf(s)
+			}
+			*s = sp.Segment
 		}
-		*s = sp.Segment
-		s.Text = text
 	}
 }
 
