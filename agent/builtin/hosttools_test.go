@@ -115,7 +115,7 @@ func TestHostToolStopsWithTheTurn(t *testing.T) {
 		return "", ctx.Err()
 	}}}}
 	requests, events := runHostToolTurn(t, drv, "ask", `{}`, waiting)
-	if len(requests) != 1 || len(events) != 2 || events[1].Text != "[cancelled]" || !events[1].Failed {
+	if len(requests) != 1 || !strings.Contains(requests[0], `"parameters":{"properties":{},"type":"object"}`) || len(events) != 2 || events[1].Text != "[cancelled]" || !events[1].Failed {
 		t.Fatalf("%d requests, events %+v", len(requests), events)
 	}
 }
