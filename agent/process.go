@@ -96,19 +96,41 @@ func StartProcess(cmd *exec.Cmd, onLine func([]byte), onExit func(error)) (*Proc
 	return p, nil
 }
 
+// maxOverflowCap bounds retained overflow buffer capacity after an unusually long line.
+const maxOverflowCap = 256 << 10
+
 // ReadLines splits records only on LF; JSON strings may contain U+2028.
+// The slice passed to onLine is only valid until onLine returns.
 func ReadLines(r io.Reader, onLine func([]byte)) {
 	br := bufio.NewReaderSize(r, 64*1024)
+	var overflow bytes.Buffer
 	for {
-		line, err := br.ReadBytes('\n')
+		line, err := readLine(br, &overflow)
 		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte{'\n'}), []byte{'\r'})
 		if len(bytes.TrimSpace(line)) > 0 {
 			onLine(line)
+		}
+		if overflow.Cap() > maxOverflowCap {
+			overflow = bytes.Buffer{}
 		}
 		if err != nil {
 			return
 		}
 	}
+}
+
+func readLine(br *bufio.Reader, overflow *bytes.Buffer) ([]byte, error) {
+	frag, err := br.ReadSlice('\n')
+	if err != bufio.ErrBufferFull {
+		return frag, err
+	}
+	overflow.Reset()
+	overflow.Write(frag)
+	for err == bufio.ErrBufferFull {
+		frag, err = br.ReadSlice('\n')
+		overflow.Write(frag)
+	}
+	return overflow.Bytes(), err
 }
 
 // Send writes one JSON record.

@@ -486,3 +486,64 @@ func TestTokenUsageReportsGeneratingFromResponseStart(t *testing.T) {
 		t.Fatalf("timed usage = %+v, want Output=120 Generating>=4s", usages[1])
 	}
 }
+
+func TestStripShellWrapperAndTurnEventsParity(t *testing.T) {
+	cases := []struct {
+		cmd     string
+		want    string
+		matched bool
+	}{
+		{`/bin/zsh -lc 'go test ./...'`, `go test ./...`, true},
+		{`/usr/bin/bash -c 'echo hi'`, `echo hi`, true},
+		{`/bin/sh -c 'a'\''b'`, `a'\''b`, true},
+		{`/bin/zsh -lc 'line1` + "\n" + `line2'`, ``, false},
+		{`/bin/fish -c 'ls'`, ``, false},
+		{`plain command`, ``, false},
+	}
+	for _, tc := range cases {
+		got, ok := stripShellWrapper(tc.cmd)
+		if ok != tc.matched || got != tc.want {
+			t.Errorf("stripShellWrapper(%q) = (%q, %v), want (%q, %v)", tc.cmd, got, ok, tc.want, tc.matched)
+		}
+	}
+
+	mustRaw := func(v any) json.RawMessage {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	tr := turn{
+		ID:          "t1",
+		Status:      "completed",
+		StartedAt:   100,
+		CompletedAt: 120,
+		Items: []json.RawMessage{
+			mustRaw(map[string]any{"type": "userMessage", "id": "u1", "content": []map[string]any{{"type": "text", "text": "hello"}, {"type": "text", "text": "world"}}}),
+			mustRaw(map[string]any{"type": "fileChange", "id": "fc1", "changes": []map[string]any{{"path": "a.go", "diff": "+a"}, {"path": "b.go", "diff": "+b"}}}),
+			mustRaw(map[string]any{"type": "fileChange", "id": "fc2", "changes": []map[string]any{{"path": "c.go", "diff": "+c"}}}),
+			mustRaw(map[string]any{"type": "mcpToolCall", "id": "m1", "tool": "search", "arguments": map[string]any{"query": "needle", "limit": 10}, "contentItems": []map[string]any{{"type": "text", "text": "found"}}}),
+			mustRaw(map[string]any{"type": "commandExecution", "id": "c1", "command": `/bin/zsh -lc 'echo '\''ok'\'''`, "aggregatedOutput": "ok\n", "exitCode": 0}),
+		},
+	}
+	evs := turnEvents(tr)
+	if len(evs) != 9 {
+		t.Fatalf("len(evs) = %d, want 9: %+v", len(evs), evs)
+	}
+	if evs[0].Text != "hello\nworld" {
+		t.Fatalf("userMessage = %+v", evs[0])
+	}
+	if evs[1].Preview != "a.go …" || evs[2].Text != "+a\n+b" {
+		t.Fatalf("multi fileChange = %+v %+v", evs[1], evs[2])
+	}
+	if evs[3].Preview != "c.go" || evs[4].Text != "+c" {
+		t.Fatalf("single fileChange = %+v %+v", evs[3], evs[4])
+	}
+	if evs[5].Tool != "search" || evs[5].Preview != "needle" || evs[6].Text != "found" {
+		t.Fatalf("mcpToolCall = %+v %+v", evs[5], evs[6])
+	}
+	if evs[7].Tool != "bash" || evs[7].Preview != "echo 'ok'" || evs[8].Failed {
+		t.Fatalf("commandExecution = %+v %+v", evs[7], evs[8])
+	}
+}

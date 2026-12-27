@@ -494,8 +494,21 @@ func readJournal(path string) ([]agent.Event, error) {
 	defer f.Close()
 	var events []agent.Event
 	br := bufio.NewReaderSize(f, 64*1024)
+	var overflow bytes.Buffer
 	for {
-		line, err := br.ReadBytes('\n')
+		frag, err := br.ReadSlice('\n')
+		var line []byte
+		if err == bufio.ErrBufferFull {
+			overflow.Reset()
+			overflow.Write(frag)
+			for err == bufio.ErrBufferFull {
+				frag, err = br.ReadSlice('\n')
+				overflow.Write(frag)
+			}
+			line = overflow.Bytes()
+		} else {
+			line = frag
+		}
 		line = bytes.TrimSpace(line)
 		if len(line) > 0 {
 			var e journalEntry
@@ -510,6 +523,9 @@ func readJournal(path string) ([]agent.Event, error) {
 					Tokens: e.Tokens, Window: e.Window, Input: e.Input, Cached: e.Cached, Output: e.Output, Generating: e.Generating, Time: e.Time,
 				})
 			}
+		}
+		if overflow.Cap() > 256<<10 {
+			overflow = bytes.Buffer{}
 		}
 		if err != nil {
 			break

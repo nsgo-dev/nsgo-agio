@@ -52,13 +52,16 @@ type Options struct {
 
 // Server is a running MCP server.
 type Server struct {
-	opts  Options
-	token string
-	ln    net.Listener
-	srv   *http.Server
-	// callers are the tokens AgentFor made, by token.
+	opts     Options
+	token    string
+	agentURL string
+	toolSet  map[string]struct{}
+	ln       net.Listener
+	srv      *http.Server
+	// callers maps token -> caller; tokens maps caller -> token.
 	mu      sync.Mutex
 	callers map[string]string
+	tokens  map[string]string
 }
 
 // Listen starts a server on a free loopback port.
@@ -72,7 +75,19 @@ func Listen(o Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{opts: o, token: hex.EncodeToString(key), ln: ln, callers: map[string]string{}}
+	toolSet := make(map[string]struct{}, len(o.Tools))
+	for _, t := range o.Tools {
+		toolSet[t.Name] = struct{}{}
+	}
+	s := &Server{
+		opts:     o,
+		token:    hex.EncodeToString(key),
+		agentURL: "http://" + ln.Addr().String() + "/mcp",
+		toolSet:  toolSet,
+		ln:       ln,
+		callers:  map[string]string{},
+		tokens:   map[string]string{},
+	}
 	s.srv = &http.Server{Handler: s}
 	go s.srv.Serve(ln)
 	return s, nil
@@ -81,7 +96,7 @@ func Listen(o Options) (*Server, error) {
 // Agent is how an agent reaches the server, for host.Options or
 // agio.Create.
 func (s *Server) Agent() agent.MCPServer {
-	return agent.MCPServer{Name: s.opts.Name, URL: "http://" + s.ln.Addr().String() + "/mcp",
+	return agent.MCPServer{Name: s.opts.Name, URL: s.agentURL,
 		Headers: map[string]string{"Authorization": "Bearer " + s.token}}
 }
 
@@ -91,32 +106,25 @@ func (s *Server) Agent() agent.MCPServer {
 func (s *Server) AgentFor(caller string) agent.MCPServer {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	token := ""
-	for t, c := range s.callers {
-		if c == caller {
-			token = t
-			break
-		}
-	}
+	token := s.tokens[caller]
 	if token == "" {
 		key := make([]byte, 32)
 		rand.Read(key)
 		token = hex.EncodeToString(key)
 		s.callers[token] = caller
+		s.tokens[caller] = token
 	}
-	m := s.Agent()
-	m.Headers["Authorization"] = "Bearer " + token
-	return m
+	return agent.MCPServer{Name: s.opts.Name, URL: s.agentURL,
+		Headers: map[string]string{"Authorization": "Bearer " + token}}
 }
 
 // Forget refuses the token AgentFor made for caller from now on.
 func (s *Server) Forget(caller string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for t, c := range s.callers {
-		if c == caller {
-			delete(s.callers, t)
-		}
+	if token, ok := s.tokens[caller]; ok {
+		delete(s.tokens, caller)
+		delete(s.callers, token)
 	}
 }
 
@@ -307,7 +315,7 @@ func (s *Server) result(ctx context.Context, m request) (any, error) {
 		if err := json.Unmarshal(m.Params, &p); err != nil {
 			return nil, &rpcError{Code: -32602, Message: err.Error()}
 		}
-		if !slices.ContainsFunc(s.opts.Tools, func(t Tool) bool { return t.Name == p.Name }) {
+		if _, ok := s.toolSet[p.Name]; !ok {
 			return nil, &rpcError{Code: -32602, Message: "unknown tool " + p.Name}
 		}
 		if len(p.Arguments) == 0 || string(p.Arguments) == "null" {

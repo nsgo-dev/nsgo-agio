@@ -428,12 +428,76 @@ type notification struct {
 	Update    update `json:"update"`
 }
 
+// updateContent decodes either a single message content block or a tool call's
+// content array in a single pass without intermediate json.RawMessage copies.
+type updateContent struct {
+	block string
+	tool  string
+}
+
+func (c *updateContent) UnmarshalJSON(data []byte) error {
+	for _, b := range data {
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '{':
+			var blk struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(data, &blk) == nil && blk.Type == "text" {
+				c.block = blk.Text
+			}
+			return nil
+		case '[':
+			var items []struct {
+				Type    string `json:"type"`
+				Content struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			}
+			if json.Unmarshal(data, &items) == nil {
+				var first string
+				var buf strings.Builder
+				count := 0
+				for _, item := range items {
+					if item.Type == "content" && item.Content.Type == "text" && item.Content.Text != "" {
+						switch count {
+						case 0:
+							first = item.Content.Text
+						case 1:
+							buf.WriteString(first)
+							buf.WriteByte('\n')
+							buf.WriteString(item.Content.Text)
+						default:
+							buf.WriteByte('\n')
+							buf.WriteString(item.Content.Text)
+						}
+						count++
+					}
+				}
+				if count == 1 {
+					c.tool = first
+				} else if count > 1 {
+					c.tool = buf.String()
+				}
+			}
+			return nil
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
 // update is one session update; fields depend on SessionUpdate.
 type update struct {
 	SessionUpdate string `json:"sessionUpdate"`
-	// Content is a content block in message chunks and a list of tool call
-	// contents in tool calls.
-	Content    json.RawMessage `json:"content"`
+	// Content may be populated directly by tests; JSON decoding uses decoded
+	// to avoid intermediate json.RawMessage copies and extra unmarshal passes.
+	Content    json.RawMessage `json:"-"`
+	Decoded    updateContent   `json:"content"`
 	MessageID  string          `json:"messageId"`
 	ToolCallID string          `json:"toolCallId"`
 	Title      *string         `json:"title"`
@@ -446,6 +510,20 @@ type update struct {
 	} `json:"locations"`
 	Used *int64 `json:"used"`
 	Size *int64 `json:"size"`
+}
+
+func (u *update) blockText() string {
+	if len(u.Content) > 0 {
+		return blockText(u.Content)
+	}
+	return u.Decoded.block
+}
+
+func (u *update) toolText() string {
+	if len(u.Content) > 0 {
+		return toolText(u.Content)
+	}
+	return u.Decoded.tool
 }
 
 // stream gives text and thinking chunks segments: a chunk continues the
@@ -569,11 +647,11 @@ func (st *stream) chunk(kind, message string) string {
 func (st *stream) events(u update, history bool) []agent.Event {
 	switch u.SessionUpdate {
 	case "user_message_chunk":
-		if text := blockText(u.Content); history && text != "" {
+		if text := u.blockText(); history && text != "" {
 			return []agent.Event{{Type: agent.UserMessage, Segment: st.chunk("user", u.MessageID), Text: text}}
 		}
 	case "agent_message_chunk":
-		if text := blockText(u.Content); text != "" {
+		if text := u.blockText(); text != "" {
 			if !history {
 				if st.stepStart.IsZero() {
 					st.stepStart = st.clock()
@@ -584,7 +662,7 @@ func (st *stream) events(u update, history bool) []agent.Event {
 			return []agent.Event{{Type: agent.TextDelta, Segment: st.chunk("text", u.MessageID), Text: text}}
 		}
 	case "agent_thought_chunk":
-		if text := blockText(u.Content); text != "" {
+		if text := u.blockText(); text != "" {
 			if !history {
 				if st.stepStart.IsZero() {
 					st.stepStart = st.clock()
@@ -647,7 +725,7 @@ func (st *stream) events(u update, history bool) []agent.Event {
 		finished := u.Status == "completed" || u.Status == "failed"
 		output := ""
 		if len(u.RawInput) == 0 || finished {
-			output = toolText(u.Content)
+			output = u.toolText()
 		}
 		if output == "" && finished {
 			output = rawText(u.RawOutput)
