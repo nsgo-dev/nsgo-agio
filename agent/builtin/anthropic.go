@@ -23,6 +23,7 @@ type anthropicCap struct {
 	noOutputConfig     bool
 	noAdaptiveThinking bool
 	noThinking         bool
+	noThinkingOff      bool
 	noCacheControl     bool
 }
 
@@ -154,8 +155,15 @@ func (c *anthropicClient) handleBadRequest(key modelKey, req chatRequest, ae *ap
 	}
 
 	effort := strings.ToLower(strings.TrimSpace(req.Effort))
-	if effort == "" || effort == "none" || effort == "off" || ae.isReasoningError() {
+	if effort == "" || ae.isReasoningError() {
 		return false
+	}
+	if thinkingOff(effort) {
+		if cap.noThinkingOff || !strings.Contains(low, "thinking") {
+			return false
+		}
+		c.updateCap(key, func(cp *anthropicCap) { cp.noThinkingOff = true })
+		return true
 	}
 
 	mentionsOutputCfg := strings.Contains(low, "output_config") || strings.Contains(low, "effort")
@@ -233,7 +241,11 @@ func (c *anthropicClient) completeOnce(ctx context.Context, ep string, key model
 	}
 
 	effort := strings.ToLower(strings.TrimSpace(req.Effort))
-	if effort != "" && effort != "none" && effort != "off" {
+	if thinkingOff(effort) {
+		if !cap.noThinkingOff {
+			payload["thinking"] = map[string]any{"type": "disabled"}
+		}
+	} else if effort != "" {
 		if !cap.noThinking {
 			if !cap.noAdaptiveThinking {
 				payload["thinking"] = map[string]any{"type": "adaptive"}

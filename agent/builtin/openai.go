@@ -238,6 +238,20 @@ type modelKey struct {
 	model    string
 }
 
+// thinkingOff reports whether an effort asks for no thinking at all, which is not the same as no effort.
+func thinkingOff(effort string) bool {
+	e := strings.ToLower(strings.TrimSpace(effort))
+	return e == "off" || e == "none"
+}
+
+// thinkingKey is where a client notes that a model refused an effort. Off has a place of its own: a model that cannot stop thinking may still take levels.
+func thinkingKey(key modelKey, effort string) modelKey {
+	if thinkingOff(effort) {
+		key.model += "\x00off"
+	}
+	return key
+}
+
 func modelCapabilityKey(m ModelConfig) modelKey {
 	return modelKey{
 		endpoint: m.endpoint(),
@@ -288,18 +302,18 @@ func (c *chatClient) disableStreamOptions(m ModelConfig) {
 	c.mu.Unlock()
 }
 
-func (c *chatClient) reasoningEffortDisabled(m ModelConfig) bool {
+func (c *chatClient) reasoningEffortDisabled(m ModelConfig, effort string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.noReasoningEffort[modelCapabilityKey(m)]
+	return c.noReasoningEffort[thinkingKey(modelCapabilityKey(m), effort)]
 }
 
-func (c *chatClient) disableReasoningEffort(m ModelConfig) {
+func (c *chatClient) disableReasoningEffort(m ModelConfig, effort string) {
 	c.mu.Lock()
 	if c.noReasoningEffort == nil {
 		c.noReasoningEffort = map[modelKey]bool{}
 	}
-	c.noReasoningEffort[modelCapabilityKey(m)] = true
+	c.noReasoningEffort[thinkingKey(modelCapabilityKey(m), effort)] = true
 	c.mu.Unlock()
 }
 
@@ -410,8 +424,8 @@ func (c *chatClient) complete(ctx context.Context, req chatRequest) (*chatRespon
 				c.disableCacheControl(req.Model)
 				return true
 			}
-			if !c.reasoningEffortDisabled(req.Model) && strings.TrimSpace(req.Effort) != "" && !ae.isReasoningError() && mentionsThinkingParam(low) {
-				c.disableReasoningEffort(req.Model)
+			if !c.reasoningEffortDisabled(req.Model, req.Effort) && strings.TrimSpace(req.Effort) != "" && !ae.isReasoningError() && mentionsThinkingParam(low) {
+				c.disableReasoningEffort(req.Model, req.Effort)
 				return true
 			}
 			return false
@@ -442,6 +456,8 @@ const (
 	vendorGrok       chatVendor = "grok"
 	vendorGroq       chatVendor = "groq"
 	vendorMistral    chatVendor = "mistral"
+	vendorDoubao     chatVendor = "doubao"
+	vendorOllama     chatVendor = "ollama"
 )
 
 func detectChatVendor(provider, baseURL, model string) chatVendor {
@@ -457,6 +473,9 @@ func detectChatVendor(provider, baseURL, model string) chatVendor {
 	}
 
 	switch {
+	case prov == "ollama":
+		// It takes the same field for whatever model it runs.
+		return vendorOllama
 	case strings.Contains(host, "openrouter.ai") || strings.Contains(prov, "openrouter"):
 		return vendorOpenRouter
 	case strings.Contains(host, "groq.com") || prov == "groq":
@@ -477,6 +496,8 @@ func detectChatVendor(provider, baseURL, model string) chatVendor {
 		return vendorMiniMax
 	case strings.Contains(host, "mistral.ai") || strings.Contains(prov, "mistral") || strings.HasPrefix(baseModel, "mistral") || strings.HasPrefix(baseModel, "magistral"):
 		return vendorMistral
+	case strings.Contains(host, "volces.com") || strings.Contains(prov, "doubao") || strings.Contains(prov, "volcengine") || strings.HasPrefix(baseModel, "doubao-"):
+		return vendorDoubao
 	default:
 		return vendorOpenAI
 	}
@@ -487,7 +508,7 @@ func applyChatThinkingDialect(payload map[string]any, mc ModelConfig, effort str
 	if e == "" {
 		return
 	}
-	off := e == "none" || e == "off"
+	off := thinkingOff(e)
 	vendor := detectChatVendor(mc.Provider, mc.BaseURL, mc.Model)
 	m := strings.ToLower(strings.TrimSpace(mc.Model))
 	if idx := strings.LastIndex(m, "/"); idx >= 0 {
@@ -556,10 +577,18 @@ func applyChatThinkingDialect(payload map[string]any, mc ModelConfig, effort str
 		} else if !off {
 			payload["reasoning_effort"] = e
 		}
-	default:
-		if !off {
+	case vendorDoubao:
+		if off {
+			payload["thinking"] = map[string]any{"type": "disabled"}
+		} else {
 			payload["reasoning_effort"] = e
 		}
+	default:
+		if off {
+			// Many of these models think unless they are told not to. One that does not know the word refuses it and is asked again without.
+			e = "none"
+		}
+		payload["reasoning_effort"] = e
 	}
 }
 
@@ -673,7 +702,7 @@ func (c *chatClient) completeOnce(ctx context.Context, req chatRequest) (*chatRe
 		}
 		payload["tools"] = tools
 	}
-	if !c.reasoningEffortDisabled(req.Model) {
+	if !c.reasoningEffortDisabled(req.Model, req.Effort) {
 		applyChatThinkingDialect(payload, req.Model, req.Effort)
 	}
 	if tier := strings.TrimSpace(req.Tier); tier != "" && !c.serviceTierDisabled(req.Model) {
