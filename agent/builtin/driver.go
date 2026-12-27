@@ -173,6 +173,8 @@ type Driver struct {
 	// subprocesses while keeping AGIO_SESSION and explicit Set entries. Nil
 	// preserves the full session environment.
 	ShellEnvPolicy *ShellEnvPolicy
+	// Tools are functions of the application that the model can call.
+	Tools []HostTool
 	// Hooks optionally configures shell commands run at session lifecycle points
 	// (OnSessionStart, PreBash, PostBash, PostTurn).
 	Hooks *HooksConfig
@@ -302,6 +304,9 @@ func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit f
 	if o.Dir == "" {
 		return nil, agent.Info{}, errors.New("a working directory is required")
 	}
+	if err := checkHostTools(d.Tools); err != nil {
+		return nil, agent.Info{}, err
+	}
 	mc, ok := d.lookupModel(o.Settings.Model)
 	if !ok {
 		return nil, agent.Info{}, fmt.Errorf("built-in model %q is not configured", o.Settings.Model)
@@ -343,6 +348,7 @@ func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit f
 		mcp:         mcpHub,
 		mcpLazy:     d.mcpLazy(),
 		hooks:       d.Hooks,
+		hostTools:   slices.Clone(d.Tools),
 		callTrace:   newCallTracer(d.CallTraceDir, cursor, dir),
 		emit:        agent.NewEmitter(onEvent),
 		onExit:      onExit,
