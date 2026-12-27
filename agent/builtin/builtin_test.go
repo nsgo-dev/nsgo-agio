@@ -151,7 +151,7 @@ func TestStreamToolLoopAndHistory(t *testing.T) {
 		case agent.TextDone:
 			sawText = ev.Text == "The value is hello-world."
 		case agent.Usage:
-			sawUsage = ev.Tokens == 240 && ev.Window == 128000
+			sawUsage = ev.Tokens == 240 && ev.Window == 128000 && ev.Input == 240 && ev.Cached == 100
 		}
 	}
 	if !sawThink || !sawTool || !sawText || !sawUsage {
@@ -179,7 +179,7 @@ func TestStreamToolLoopAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	turns := transcript.FromHistory(hist)
-	if len(turns) != 1 || turns[0].Prompt != "check env" || turns[0].Final() == nil || turns[0].Final().Text != "The value is hello-world." {
+	if len(turns) != 1 || turns[0].Prompt != "check env" || turns[0].Final() == nil || turns[0].Final().Text != "The value is hello-world." || turns[0].Input != 360 || turns[0].Cached != 100 {
 		t.Fatalf("history turns = %+v", turns)
 	}
 }

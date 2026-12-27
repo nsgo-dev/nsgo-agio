@@ -353,8 +353,8 @@ func TestTranslateStreamsToolCallDeltasAndPopulatesUsageTokensAndGenerating(t *t
 	if len(deltas) != 1 || deltas[0] != `{"path":"a.go"}` {
 		t.Fatalf("StreamDelta events = %q", deltas)
 	}
-	if usage.Tokens != 1260 || usage.Input != 1200 || usage.Output != 60 || usage.Generating < 2*time.Second {
-		t.Fatalf("live usage = %+v, want Tokens=1260 Input=1200 Output=60 Generating>=2s", usage)
+	if usage.Tokens != 1260 || usage.Input != 1200 || usage.Cached != 800 || usage.Output != 60 || usage.Generating < 2*time.Second {
+		t.Fatalf("live usage = %+v, want Tokens=1260 Input=1200 Cached=800 Output=60 Generating>=2s", usage)
 	}
 
 	// Saved session history populates Input and Output without live Generating.
@@ -368,7 +368,7 @@ func TestTranslateStreamsToolCallDeltasAndPopulatesUsageTokensAndGenerating(t *t
 		},
 	})
 	turns := transcript.FromHistory(hist)
-	if len(turns) != 1 || turns[0].Input != 500 || turns[0].Output != 25 || turns[0].Generating != 0 {
-		t.Fatalf("history turn = %+v, want Input=500 Output=25 Generating=0", turns)
+	if len(turns) != 1 || turns[0].Input != 500 || turns[0].Cached != 400 || turns[0].Output != 25 || turns[0].Generating != 0 {
+		t.Fatalf("history turn = %+v, want Input=500 Cached=400 Output=25 Generating=0", turns)
 	}
 }

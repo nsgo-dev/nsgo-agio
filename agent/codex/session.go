@@ -100,12 +100,12 @@ type session struct {
 
 	mu       sync.Mutex
 	settings agent.Settings
-	// tokensIn and tokensOut are the thread's totals last reported, counted once countedTokens is set.
-	tokensIn, tokensOut int64
-	countedTokens       bool
-	running             bool
-	turn                string
-	settled             chan struct{}
+	// tokensIn, tokensCached and tokensOut are the thread's totals last reported, counted once countedTokens is set.
+	tokensIn, tokensCached, tokensOut int64
+	countedTokens                     bool
+	running                           bool
+	turn                              string
+	settled                           chan struct{}
 	// outputs accumulate streamed command output by item.
 	outputs map[string]string
 	// reasoning is the last reasoning part, to separate parts.
@@ -338,8 +338,9 @@ func (s *session) handle(m message) {
 					TotalTokens int64 `json:"totalTokens"`
 				} `json:"last"`
 				Total struct {
-					InputTokens  int64 `json:"inputTokens"`
-					OutputTokens int64 `json:"outputTokens"`
+					InputTokens       int64 `json:"inputTokens"`
+					CachedInputTokens int64 `json:"cachedInputTokens"`
+					OutputTokens      int64 `json:"outputTokens"`
 				} `json:"total"`
 				ModelContextWindow int64 `json:"modelContextWindow"`
 			} `json:"tokenUsage"`
@@ -348,18 +349,18 @@ func (s *session) handle(m message) {
 			// The thread's totals grow by what each call read and wrote; a resumed thread's first report only sets where they start.
 			total := p.TokenUsage.Total
 			s.mu.Lock()
-			in, out := total.InputTokens-s.tokensIn, total.OutputTokens-s.tokensOut
+			in, cached, out := total.InputTokens-s.tokensIn, total.CachedInputTokens-s.tokensCached, total.OutputTokens-s.tokensOut
 			if !s.countedTokens {
-				in, out = 0, 0
+				in, cached, out = 0, 0, 0
 			}
-			s.tokensIn, s.tokensOut, s.countedTokens = total.InputTokens, total.OutputTokens, true
+			s.tokensIn, s.tokensCached, s.tokensOut, s.countedTokens = total.InputTokens, total.CachedInputTokens, total.OutputTokens, true
 			var generating time.Duration
 			if out > 0 && !s.callStarted.IsZero() {
 				generating = time.Since(s.callStarted)
 				s.callStarted = time.Time{}
 			}
 			s.mu.Unlock()
-			emit(agent.Event{Type: agent.Usage, Tokens: p.TokenUsage.Last.TotalTokens, Window: p.TokenUsage.ModelContextWindow, Input: max(in, 0), Output: max(out, 0), Generating: generating})
+			emit(agent.Event{Type: agent.Usage, Tokens: p.TokenUsage.Last.TotalTokens, Window: p.TokenUsage.ModelContextWindow, Input: max(in, 0), Cached: max(cached, 0), Output: max(out, 0), Generating: generating})
 		}
 	case "thread/name/updated":
 		var p struct {

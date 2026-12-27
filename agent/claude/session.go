@@ -105,7 +105,7 @@ type streamState struct {
 	// retrying is set while a failed API request is being retried.
 	retrying bool
 	// input and output add up what the run's calls reported so far, which its result settles.
-	input, output int64
+	input, cached, output int64
 	// compactions counts context compaction steps; compactID is the open one.
 	compactions int
 	compactID   string
@@ -464,9 +464,10 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			st.message = e.Message.ID
 			st.segID = ""
 			st.callStarted = time.Now()
-			if in, _ := runTokens(e.Message.Usage); in > 0 {
+			if in, cached, _ := runTokens(e.Message.Usage); in > 0 {
 				st.input += in
-				emit(agent.Event{Type: agent.Usage, Input: in})
+				st.cached += cached
+				emit(agent.Event{Type: agent.Usage, Input: in, Cached: cached})
 			}
 			s.mu.Lock()
 			s.waiting = false
@@ -477,7 +478,7 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			}
 		case "message_delta":
 			// A call's output is reported as it ends, so the turn shows it live instead of after the run; Generating spans from message_start so hidden thinking and tool JSON are timed too.
-			if _, out := runTokens(e.Usage); out > 0 {
+			if _, _, out := runTokens(e.Usage); out > 0 {
 				var generating time.Duration
 				if !st.callStarted.IsZero() {
 					generating = time.Since(st.callStarted)
@@ -601,13 +602,13 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			window = max(window, u.ContextWindow)
 		}
 		// The result's totals are authoritative; the turn already has what each call reported.
-		in, out := runTokens(r.Usage)
+		in, cached, out := runTokens(r.Usage)
 		if in > 0 || out > 0 {
-			in, out = in-st.input, out-st.output
+			in, cached, out = in-st.input, cached-st.cached, out-st.output
 		}
-		st.input, st.output, st.callStarted = 0, 0, time.Time{}
+		st.input, st.cached, st.output, st.callStarted = 0, 0, 0, time.Time{}
 		if window > 0 || in != 0 || out != 0 {
-			emit(agent.Event{Type: agent.Usage, Window: window, Input: in, Output: out})
+			emit(agent.Event{Type: agent.Usage, Window: window, Input: in, Cached: cached, Output: out})
 		}
 		if waiting {
 			return

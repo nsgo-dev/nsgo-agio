@@ -62,7 +62,7 @@ while IFS= read -r line; do
       printf '{"method":"item/reasoning/summaryTextDelta","params":{"itemId":"r1","delta":"Check","summaryIndex":1}}\n'
       printf '{"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":"do"}}\n'
       printf '{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m1","text":"done"}}}\n'
-      printf '{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"totalTokens":140},"total":{"inputTokens":120,"outputTokens":20},"modelContextWindow":258400}}}\n'
+      printf '{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"totalTokens":140},"total":{"inputTokens":120,"cachedInputTokens":90,"outputTokens":20},"modelContextWindow":258400}}}\n'
       printf '{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"completed"}}}\n' ;;
     *'"method":"turn/interrupt"'*)
       printf '{"id":%s,"result":{}}\n' "$id"
@@ -259,7 +259,7 @@ func TestSessionStreamsInterruptsAndReadsHistory(t *testing.T) {
 		t.Fatalf("reasoning parts: %q", thinking)
 	}
 	// A new thread counts its first call's tokens.
-	if e := find(agent.Usage, ""); e.Tokens != 140 || e.Window != 258400 || e.Input != 120 || e.Output != 20 {
+	if e := find(agent.Usage, ""); e.Tokens != 140 || e.Window != 258400 || e.Input != 120 || e.Cached != 90 || e.Output != 20 {
 		t.Fatalf("usage: %+v", e)
 	}
 	if events[0].Type != agent.Started || events[len(events)-1].Type != agent.Settled {

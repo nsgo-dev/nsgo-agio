@@ -261,8 +261,8 @@ func usageTokens(raw json.RawMessage) int64 {
 }
 
 // runTokens are the tokens a run's result reports its model calls read,
-// cached input included, and wrote.
-func runTokens(raw json.RawMessage) (in, out int64) {
+// cached input included, the cached part of them, and those they wrote.
+func runTokens(raw json.RawMessage) (in, cached, out int64) {
 	var u struct {
 		InputTokens              int64 `json:"input_tokens"`
 		CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
@@ -270,9 +270,9 @@ func runTokens(raw json.RawMessage) (in, out int64) {
 		OutputTokens             int64 `json:"output_tokens"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &u) != nil {
-		return 0, 0
+		return 0, 0, 0
 	}
-	return u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens, u.OutputTokens
+	return u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens, u.CacheReadInputTokens, u.OutputTokens
 }
 
 func firstJSONByte(raw json.RawMessage) byte {
