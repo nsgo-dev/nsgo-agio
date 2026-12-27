@@ -18,21 +18,25 @@ const defaultIdentity = "You are a coding agent."
 // runtime description (~200 words), followed by the session's custom system
 // prompt, skill index, MCP server instructions (or lazy discovery list) and
 // optional progress guidance.
-func buildSystemPrompt(identity, sessionDir, workDir, extraPrompt string, skills []string, mcp *mcpHub, prov apiProvider, mcpLazy, progressUpdates bool) string {
+func buildSystemPrompt(identity, sessionDir, workDir, extraPrompt string, skills []string, hostTools []HostTool, mcp *mcpHub, prov apiProvider, mcpLazy, progressUpdates bool) string {
 	transcriptPath := filepath.Join(sessionDir, "transcript.json")
 	shellName := "bash"
 	if runtime.GOOS == "windows" {
 		shellName = "bash (PowerShell)"
 	}
-	toolsLine := "Tool: " + shellName + "."
+	names := []string{shellName}
+	for _, t := range hostTools {
+		names = append(names, t.Name)
+	}
 	if mcp != nil && mcpLazy && mcp.hasServers() {
-		toolsLine = "Tools: " + shellName + ", mcp."
-	} else if mcp != nil && len(mcp.tools) > 0 {
-		names := make([]string, 0, len(mcp.tools)+1)
-		names = append(names, shellName)
+		names = append(names, "mcp")
+	} else if mcp != nil {
 		for _, t := range mcp.tools {
 			names = append(names, t.openAIName)
 		}
+	}
+	toolsLine := "Tool: " + shellName + "."
+	if len(names) > 1 {
 		toolsLine = "Tools: " + strings.Join(names, ", ") + "."
 	}
 

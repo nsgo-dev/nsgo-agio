@@ -52,10 +52,10 @@ func TestSystemPromptIdentity(t *testing.T) {
 		{"paragraphs", "\nYou are Ada, 100% yours.\n\n- Be kind\n", "You are Ada, 100% yours.\n\n- Be kind\n\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got, want := buildSystemPrompt(tc.identity, "/s", "/w", "", nil, nil, nil, false, false), tc.opening+harnessRules(); got != want {
+			if got, want := buildSystemPrompt(tc.identity, "/s", "/w", "", nil, nil, nil, nil, false, false), tc.opening+harnessRules(); got != want {
 				t.Errorf("prompt = %q\nwant %q", got, want)
 			}
-			if got, want := buildSystemPrompt(tc.identity, "/s", "/w", "Be brief.", skills, hub, nil, false, true), tc.opening+harnessRules()+added; got != want {
+			if got, want := buildSystemPrompt(tc.identity, "/s", "/w", "Be brief.", skills, nil, hub, nil, false, true), tc.opening+harnessRules()+added; got != want {
 				t.Errorf("prompt with additions = %q\nwant %q", got, want)
 			}
 		})
