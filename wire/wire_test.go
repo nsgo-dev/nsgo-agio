@@ -2,7 +2,9 @@ package wire
 
 import (
 	"context"
+	"encoding/json"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -476,5 +478,57 @@ func TestDeltaEqualityMatchesFieldMutations(t *testing.T) {
 	c3.LastTurn = &agio.TurnSummary{ID: "t1", Status: transcript.Failed, Err: "boom"}
 	if conversationsEqual([]*agio.Conversation{c1}, []*agio.Conversation{&c3}) {
 		t.Fatal("LastTurn change missed")
+	}
+}
+
+func TestClientStateSnapshotCacheInvalidatesOnPatchAndReset(t *testing.T) {
+	be := newBenchBackend(2, 2, 2)
+	c := &Client{
+		state:    be.StateSummary(),
+		turns:    be.turns,
+		turnsRev: map[string]uint64{"conv-00": 1, "conv-01": 1},
+	}
+	s1 := c.State()
+	s2 := c.State()
+	if len(s1.Conversations) != 2 || len(s1.Conversations[0].Turns) != 2 {
+		t.Fatalf("unexpected initial state: %+v", s1)
+	}
+	if &s1.Conversations[0].Turns[0] != &s2.Conversations[0].Turns[0] {
+		t.Fatal("unchanged conversation turns were not cached across State() calls")
+	}
+	// Incoming patch for conv-00 must invalidate conv-00 cache without touching s1 or conv-01 cache.
+	patchBytes, err := json.Marshal(State{
+		Turns: map[string]transcript.Patch{
+			"conv-00": {
+				Turns: []transcript.TurnPatch{{
+					ID: "t-0-1",
+					Segments: []transcript.SegmentPatch{{
+						Segment: transcript.Segment{ID: "s-1", Kind: transcript.Text, Text: " PATCHED"},
+						Append:  true,
+					}},
+				}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Event(EventState, patchBytes)
+	s3 := c.State()
+	if strings.HasSuffix(s1.Conversations[0].Turns[1].Segments[1].Text, " PATCHED") {
+		t.Fatal("previous State() snapshot was mutated by incoming patch")
+	}
+	if !strings.HasSuffix(s3.Conversations[0].Turns[1].Segments[1].Text, " PATCHED") {
+		t.Fatalf("patched State() missing appended text: %q", s3.Conversations[0].Turns[1].Segments[1].Text)
+	}
+	// Reset must clear cached snapshots.
+	resetBytes, err := json.Marshal(State{Reset: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Event(EventState, resetBytes)
+	s4 := c.State()
+	if len(s4.Conversations[0].Turns) != 0 {
+		t.Fatalf("Reset did not clear turns snapshot: len=%d", len(s4.Conversations[0].Turns))
 	}
 }
