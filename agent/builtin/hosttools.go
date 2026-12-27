@@ -21,7 +21,7 @@ type HostTool struct {
 	Name string
 	// Description tells the model what it does and when to use it.
 	Description string
-	// Parameters is the JSON Schema of its input, an object.
+	// Parameters is the JSON Schema of its input, an object; nil takes no input.
 	Parameters map[string]any
 	// Run does the work and returns what the model reads. An error is told to the model as the result of a failed call. It is called for one call at a time, may block, such as on a user, and must return once ctx ends. It must not wait for the session's Abort or Close.
 	Run func(ctx context.Context, call HostToolCall) (string, error)
@@ -31,6 +31,14 @@ type HostTool struct {
 type HostToolCall struct {
 	ID    string
 	Input json.RawMessage
+}
+
+func (t HostTool) def() toolDef {
+	parameters := t.Parameters
+	if parameters == nil {
+		parameters = map[string]any{"type": "object", "properties": map[string]any{}}
+	}
+	return toolDef{Name: t.Name, Description: t.Description, Parameters: parameters}
 }
 
 // checkHostTools reports a tool that no model could call.

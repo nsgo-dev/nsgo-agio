@@ -289,7 +289,7 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 
 	tools := []toolDef{bashToolSpec(s.dir, s.bashLimit)}
 	for _, t := range s.hostTools {
-		tools = append(tools, toolDef{Name: t.Name, Description: t.Description, Parameters: t.Parameters})
+		tools = append(tools, t.def())
 	}
 	if s.mcpLazy {
 		if s.mcp.hasServers() {
