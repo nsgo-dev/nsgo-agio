@@ -62,6 +62,8 @@ Agio 只在 `host.Options.StateDir` 中记录运行中智能体的进程组，�
 - **MCP 服务器**：通过 stdio 或 streamable HTTP，与 CLI 自己的并列。
 - **环境变量**：设在智能体的环境之上，它运行的命令也能看到。
 
+内置智能体会运行模型要求的每条命令。要先逐条决定是否放行，例如询问用户，设置 `builtin.Driver.ApproveTool`。
+
 `host.Options.NoMemory` 关闭 Claude Code、CodeBuddy Code 和 Codex 跨会话保留的记忆，适合自己管理记忆的应用。`host.Options.NoBuiltinSkills` 关闭 Claude Code 和 Codex 默认加载的内置与云端同步技能，保留用户技能和宿主传入的技能。
 
 要把应用自己的功能作为工具提供，`mcp` 包在回环接口上提供它们，只有你的智能体拿得到令牌：

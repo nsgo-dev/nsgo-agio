@@ -211,7 +211,9 @@ func (h *mcpHub) lookupServerTool(serverName, toolName string) (mcpTool, error) 
 	}
 }
 
-func (h *mcpHub) executeLazy(ctx context.Context, args map[string]any, outDir, baseName string, maxOut int) (output string, failed bool, cancelled bool) {
+// executeLazy runs one action of the mcp meta-tool. approve is asked before a
+// server's tool is called and returns what the model reads when it may not be.
+func (h *mcpHub) executeLazy(ctx context.Context, args map[string]any, outDir, baseName string, maxOut int, approve func(tool string, input json.RawMessage) (refusal string, cancelled bool)) (output string, failed bool, cancelled bool) {
 	action, _ := args["action"].(string)
 	action = strings.ToLower(strings.TrimSpace(action))
 	serverName, _ := args["server"].(string)
@@ -295,6 +297,9 @@ func (h *mcpHub) executeLazy(ctx context.Context, args map[string]any, outDir, b
 				return fmt.Sprintf("mcp: invalid arguments for %s/%s: %v", mt.serverName, mt.toolName, merr), true, false
 			}
 			callArgs = json.RawMessage(raw)
+		}
+		if refusal, cancelled := approve(mt.serverName+"/"+mt.toolName, callArgs); refusal != "" {
+			return refusal, true, cancelled
 		}
 		res, err := mt.client.call(ctx, mt.toolName, callArgs)
 		if ctx.Err() != nil {
