@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 
 func quotaWindowRow(msgs locales.Messages, w quota.Window, now time.Time) chat.QuotaRow {
 	left := min(max(100-w.Percent, 0), 100)
-	row := chat.QuotaRow{Label: quotaWindowLabel(msgs, w), Value: msgs.QuotaLeft(fmt.Sprintf("%.0f", left)), Fraction: left / 100, Pace: quotaPace(w, now)}
+	row := chat.QuotaRow{Label: quotaWindowLabel(msgs, w), Value: msgs.QuotaLeft(strconv.Itoa(int(math.RoundToEven(left)))), Fraction: left / 100, Pace: quotaPace(w, now)}
 	if !w.ResetsAt.IsZero() {
 		row.Detail = quotaReset(msgs, w.ResetsAt, now)
 	}
@@ -250,20 +251,21 @@ func formatBalance(b quota.Balance) string {
 // then the one that blocks longest, else a balance. Windows scoped to some
 // models count only when no other applies. It uses the latest limits read,
 // never assuming a window refilled once its reset passed.
+func quotaSummaryWindowBefore(a, b quota.Window) bool {
+	if (a.Scope == "") != (b.Scope == "") {
+		return a.Scope == ""
+	}
+	return quotaWindowBefore(a, b)
+}
+
 func quotaSummary(msgs locales.Messages, q *agio.Quota, now time.Time) (chat.QuotaRow, bool) {
 	if q == nil || q.Usage == nil {
 		return chat.QuotaRow{}, false
 	}
 	u := q.Usage
-	before := func(a, b quota.Window) bool {
-		if (a.Scope == "") != (b.Scope == "") {
-			return a.Scope == ""
-		}
-		return quotaWindowBefore(a, b)
-	}
 	index := -1
 	for i, w := range u.Windows {
-		if index < 0 || before(w, u.Windows[index]) {
+		if index < 0 || quotaSummaryWindowBefore(w, u.Windows[index]) {
 			index = i
 		}
 	}
