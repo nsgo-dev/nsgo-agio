@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -449,20 +448,94 @@ func (e turnError) text() string {
 	return message + ": " + details
 }
 
+type previewField string
+
+func (p *previewField) UnmarshalJSON(data []byte) error {
+	*p = previewField(agent.Preview(data))
+	return nil
+}
+
+type codexContent struct {
+	userText      string
+	reasoningText string
+}
+
+func (c *codexContent) UnmarshalJSON(data []byte) error {
+	// userMessage content is [{"type":"text","text":"..."}]; reasoning content is ["..."].
+	for i, b := range data {
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '[':
+			// Peek first element to distinguish string array from object array.
+			for _, x := range data[i+1:] {
+				switch x {
+				case ' ', '\t', '\r', '\n':
+					continue
+				case '{':
+					var items []struct {
+						Type string `json:"type"`
+						Text string `json:"text"`
+					}
+					if json.Unmarshal(data, &items) == nil {
+						var first string
+						var buf strings.Builder
+						count := 0
+						for _, it := range items {
+							if it.Type == "text" && it.Text != "" {
+								switch count {
+								case 0:
+									first = it.Text
+								case 1:
+									buf.WriteString(first)
+									buf.WriteByte('\n')
+									buf.WriteString(it.Text)
+								default:
+									buf.WriteByte('\n')
+									buf.WriteString(it.Text)
+								}
+								count++
+							}
+						}
+						if count == 1 {
+							c.userText = first
+						} else if count > 1 {
+							c.userText = buf.String()
+						}
+					}
+					return nil
+				case '"':
+					var parts []string
+					if json.Unmarshal(data, &parts) == nil {
+						c.reasoningText = strings.Join(parts, "\n\n")
+					}
+					return nil
+				default:
+					return nil
+				}
+			}
+			return nil
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
 // item holds the fields of the thread items Agio shows.
 type item struct {
 	Type, ID, Text, Status, Command, Tool, Query, Path, Prompt string
 	Summary                                                    []string
-	Content                                                    json.RawMessage
+	Content                                                    codexContent
 	CommandActions                                             []struct {
 		Type, Command, Path, Query string
 	}
-	AggregatedOutput *string
-	ExitCode         *int
+	AggregatedOutput string
+	ExitCode         int
 	Changes          []struct {
 		Path, Diff string
 	}
-	Arguments json.RawMessage
+	Arguments previewField
 	Result    *struct {
 		Content []struct {
 			Type, Text string
@@ -488,69 +561,60 @@ func itemEvents(raw json.RawMessage, done bool, at time.Time) []agent.Event {
 }
 
 func itemEventsFrom(it *item, done bool, at time.Time) []agent.Event {
-	ev := func(t agent.EventType) agent.Event { return agent.Event{Type: t, Segment: it.ID, Time: at} }
-	tool := func(name, preview, output string, failed bool) []agent.Event {
-		start := ev(agent.ToolStart)
-		start.Tool, start.Preview = name, preview
+	return appendItemEvents(nil, it, done, at)
+}
+
+func appendItemEvents(dst []agent.Event, it *item, done bool, at time.Time) []agent.Event {
+	appendTool := func(name, preview, output string, failed bool) []agent.Event {
+		dst = append(dst, agent.Event{Type: agent.ToolStart, Segment: it.ID, Tool: name, Preview: preview, Time: at})
 		if !done {
-			return []agent.Event{start}
+			return dst
 		}
-		end := ev(agent.ToolEnd)
-		end.Tool, end.Text, end.Failed = name, transcript.BoundOutput(output), failed
-		return []agent.Event{start, end}
+		return append(dst, agent.Event{Type: agent.ToolEnd, Segment: it.ID, Tool: name, Text: transcript.BoundOutput(output), Failed: failed, Time: at})
 	}
 	failed := it.Status == "failed" || it.Status == "declined"
 	switch it.Type {
 	case "userMessage":
-		var content []struct {
-			Type, Text string
-		}
-		json.Unmarshal(it.Content, &content)
-		var parts []string
-		for _, c := range content {
-			if c.Type == "text" && c.Text != "" {
-				parts = append(parts, c.Text)
-			}
-		}
-		e := ev(agent.UserMessage)
-		e.Text = strings.Join(parts, "\n")
-		return []agent.Event{e}
+		return append(dst, agent.Event{Type: agent.UserMessage, Segment: it.ID, Text: it.Content.userText, Time: at})
 	case "agentMessage":
 		if done && it.Text != "" {
-			e := ev(agent.TextDone)
-			e.Text = it.Text
-			return []agent.Event{e}
+			return append(dst, agent.Event{Type: agent.TextDone, Segment: it.ID, Text: it.Text, Time: at})
 		}
 	case "reasoning":
 		text := strings.Join(it.Summary, "\n\n")
 		if text == "" {
-			var content []string
-			json.Unmarshal(it.Content, &content)
-			text = strings.Join(content, "\n\n")
+			text = it.Content.reasoningText
 		}
 		if done && strings.TrimSpace(text) != "" {
-			e := ev(agent.ThinkingDone)
-			e.Text = text
-			return []agent.Event{e}
+			return append(dst, agent.Event{Type: agent.ThinkingDone, Segment: it.ID, Text: text, Time: at})
 		}
 	case "commandExecution":
-		name, preview := commandTool(*it)
-		output := ""
-		if it.AggregatedOutput != nil {
-			output = *it.AggregatedOutput
-		}
-		return tool(name, preview, output, failed || it.ExitCode != nil && *it.ExitCode != 0)
+		name, preview := commandTool(it)
+		return appendTool(name, preview, it.AggregatedOutput, failed || it.ExitCode != 0)
 	case "fileChange":
-		var paths, diffs []string
-		for _, c := range it.Changes {
-			paths = append(paths, c.Path)
-			diffs = append(diffs, c.Diff)
+		var preview, output string
+		switch len(it.Changes) {
+		case 0:
+		case 1:
+			preview = it.Changes[0].Path
+			output = it.Changes[0].Diff
+		default:
+			preview = it.Changes[0].Path + " …"
+			var b strings.Builder
+			total := len(it.Changes) - 1
+			for _, c := range it.Changes {
+				total += len(c.Diff)
+			}
+			b.Grow(total)
+			for i, c := range it.Changes {
+				if i > 0 {
+					b.WriteByte('\n')
+				}
+				b.WriteString(c.Diff)
+			}
+			output = b.String()
 		}
-		preview := strings.Join(paths, ", ")
-		if len(paths) > 1 {
-			preview = paths[0] + " …"
-		}
-		return tool("edit", preview, strings.Join(diffs, "\n"), failed)
+		return appendTool("edit", preview, output, failed)
 	case "mcpToolCall", "dynamicToolCall":
 		var texts []string
 		if it.Result != nil {
@@ -571,22 +635,56 @@ func itemEventsFrom(it *item, done bool, at time.Time) []agent.Event {
 		if it.Success != nil && !*it.Success {
 			failed = true
 		}
-		return tool(it.Tool, agent.Preview(it.Arguments), strings.Join(texts, "\n"), failed)
+		return appendTool(it.Tool, string(it.Arguments), strings.Join(texts, "\n"), failed)
 	case "webSearch":
-		return tool("web_search", it.Query, "", false)
+		return appendTool("web_search", it.Query, "", false)
 	case "imageView":
-		return tool("read", it.Path, "", false)
+		return appendTool("read", it.Path, "", false)
 	case "collabAgentToolCall":
-		return tool("agent", agent.FirstLine(it.Prompt), "", failed)
+		return appendTool("agent", agent.FirstLine(it.Prompt), "", failed)
 	}
-	return nil
+	return dst
 }
 
-var shellWrapper = regexp.MustCompile(`^\S*/(?:ba|z)?sh -l?c '(.*)'$`)
+// stripShellWrapper removes an outer `.../sh -c '...'`, `.../bash -lc '...'` or
+// `.../zsh -lc '...'` wrapper without regular expression overhead.
+func stripShellWrapper(command string) (string, bool) {
+	if !strings.HasSuffix(command, "'") {
+		return "", false
+	}
+	sp := strings.IndexByte(command, ' ')
+	if sp <= 0 {
+		return "", false
+	}
+	shell := command[:sp]
+	for i := 0; i < len(shell); i++ {
+		switch shell[i] {
+		case '\t', '\n', '\r', '\f', '\v':
+			return "", false
+		}
+	}
+	if !(strings.HasSuffix(shell, "/sh") || strings.HasSuffix(shell, "/bash") || strings.HasSuffix(shell, "/zsh")) {
+		return "", false
+	}
+	rest := command[sp+1:]
+	var inner string
+	switch {
+	case strings.HasPrefix(rest, "-c '"):
+		inner = rest[4 : len(rest)-1]
+	case strings.HasPrefix(rest, "-lc '"):
+		inner = rest[5 : len(rest)-1]
+	default:
+		return "", false
+	}
+	if strings.IndexByte(inner, '\n') >= 0 {
+		return "", false
+	}
+	return inner, true
+}
 
 // commandTool names a command like pi's built-in tools when Codex parsed it
 // into a single read, listing or search.
-func commandTool(it item) (string, string) {
+func commandTool(it *item) (string, string) {
 	if len(it.CommandActions) == 1 {
 		a := it.CommandActions[0]
 		switch a.Type {
@@ -602,8 +700,8 @@ func commandTool(it item) (string, string) {
 		}
 	}
 	command := it.Command
-	if m := shellWrapper.FindStringSubmatch(command); m != nil {
-		command = strings.ReplaceAll(m[1], `'\''`, `'`)
+	if inner, ok := stripShellWrapper(command); ok {
+		command = strings.ReplaceAll(inner, `'\''`, `'`)
 	}
 	return "bash", agent.FirstLine(command)
 }
@@ -648,10 +746,24 @@ func turnEvents(t turn) []agent.Event {
 	if t.CompletedAt > 0 {
 		ended = time.Unix(t.CompletedAt, 0)
 	}
-	events := make([]agent.Event, 0, len(t.Items)+1)
+	events := make([]agent.Event, 0, len(t.Items)*2+1)
 	prompted := false
+	var it item
 	for _, raw := range t.Items {
-		var it item
+		clear(it.CommandActions)
+		savedActions := it.CommandActions[:0]
+		clear(it.Changes)
+		savedChanges := it.Changes[:0]
+		clear(it.Summary)
+		savedSummary := it.Summary[:0]
+		clear(it.ContentItems)
+		savedItems := it.ContentItems[:0]
+		it = item{
+			CommandActions: savedActions,
+			Changes:        savedChanges,
+			Summary:        savedSummary,
+			ContentItems:   savedItems,
+		}
 		if json.Unmarshal(raw, &it) != nil {
 			continue
 		}
@@ -661,7 +773,7 @@ func turnEvents(t turn) []agent.Event {
 				prompted, at = true, started
 			}
 		}
-		events = append(events, itemEventsFrom(&it, true, at)...)
+		events = appendItemEvents(events, &it, true, at)
 	}
 	if !prompted {
 		events = append([]agent.Event{{Type: agent.UserMessage, Time: started}}, events...)

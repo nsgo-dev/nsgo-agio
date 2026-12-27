@@ -401,38 +401,307 @@ func FirstLine(s string) string {
 	return s
 }
 
-type previewArgs struct {
-	Command     json.RawMessage `json:"command"`
-	Cmd         json.RawMessage `json:"cmd"`
-	Path        json.RawMessage `json:"path"`
-	FilePath    json.RawMessage `json:"file_path"`
-	Pattern     json.RawMessage `json:"pattern"`
-	Query       json.RawMessage `json:"query"`
-	URL         json.RawMessage `json:"url"`
-	Description json.RawMessage `json:"description"`
-}
-
 // Preview picks the argument that identifies a tool call.
 func Preview(raw json.RawMessage) string {
-	if len(raw) == 0 {
+	n := len(raw)
+	i := skipJSONSpace(raw, 0)
+	if i >= n || raw[i] != '{' {
 		return ""
 	}
-	var args previewArgs
-	if json.Unmarshal(raw, &args) != nil {
+	i = skipJSONSpace(raw, i+1)
+	if i >= n {
 		return ""
 	}
-	fields := [8]json.RawMessage{
-		args.Command, args.Cmd, args.Path, args.FilePath,
-		args.Pattern, args.Query, args.URL, args.Description,
+	var vals [8][]byte
+	var hasEsc [8]bool
+	var hasAny bool
+	if raw[i] != '}' {
+		for {
+			if i >= n || raw[i] != '"' {
+				return ""
+			}
+			keyStart := i
+			keyEnd, keyEsc, ok := scanJSONString(raw, i)
+			if !ok {
+				return ""
+			}
+			i = skipJSONSpace(raw, keyEnd)
+			if i >= n || raw[i] != ':' {
+				return ""
+			}
+			i = skipJSONSpace(raw, i+1)
+			valStart := i
+			var valEnd int
+			var valEsc bool
+			if i < n && raw[i] == '"' {
+				valEnd, valEsc, ok = scanJSONString(raw, i)
+			} else {
+				valEnd, ok = skipJSONValue(raw, i, 0)
+			}
+			if !ok {
+				return ""
+			}
+			if prio := previewKeyPriority(raw[keyStart:keyEnd], keyEsc); prio >= 0 {
+				vals[prio] = raw[valStart:valEnd]
+				hasEsc[prio] = valEsc
+				hasAny = true
+			}
+			i = skipJSONSpace(raw, valEnd)
+			if i >= n {
+				return ""
+			}
+			if raw[i] == ',' {
+				i = skipJSONSpace(raw, i+1)
+				continue
+			}
+			if raw[i] == '}' {
+				break
+			}
+			return ""
+		}
 	}
-	for _, f := range fields {
-		if len(f) < 2 || f[0] != '"' {
+	i = skipJSONSpace(raw, i+1)
+	if i != n || !hasAny {
+		return ""
+	}
+	for p, f := range vals {
+		if len(f) <= 2 || f[0] != '"' {
 			continue
 		}
 		var v string
-		if json.Unmarshal(f, &v) == nil && v != "" {
-			return FirstLine(v)
+		if hasEsc[p] {
+			if json.Unmarshal(f, &v) != nil || v == "" {
+				continue
+			}
+		} else {
+			v = string(f[1 : len(f)-1])
 		}
+		return FirstLine(v)
 	}
 	return ""
+}
+
+func previewKeyPriority(rawKey []byte, escaped bool) int {
+	var k []byte
+	if escaped {
+		var s string
+		if json.Unmarshal(rawKey, &s) != nil {
+			return -1
+		}
+		k = []byte(s)
+	} else {
+		k = rawKey[1 : len(rawKey)-1]
+	}
+	switch len(k) {
+	case 3:
+		if equalFoldASCII(k, "cmd") {
+			return 1
+		}
+		if equalFoldASCII(k, "url") {
+			return 6
+		}
+	case 4:
+		if equalFoldASCII(k, "path") {
+			return 2
+		}
+	case 5:
+		if equalFoldASCII(k, "query") {
+			return 5
+		}
+	case 7:
+		if equalFoldASCII(k, "command") {
+			return 0
+		}
+		if equalFoldASCII(k, "pattern") {
+			return 4
+		}
+	case 9:
+		if equalFoldASCII(k, "file_path") {
+			return 3
+		}
+	case 11:
+		if equalFoldASCII(k, "description") {
+			return 7
+		}
+	}
+	return -1
+}
+
+func equalFoldASCII(b []byte, lower string) bool {
+	if len(b) != len(lower) {
+		return false
+	}
+	for i := range b {
+		c := b[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func skipJSONSpace(b []byte, i int) int {
+	for i < len(b) {
+		switch b[i] {
+		case ' ', '\t', '\r', '\n':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+func scanJSONString(b []byte, i int) (end int, escaped bool, ok bool) {
+	n := len(b)
+	if i >= n || b[i] != '"' {
+		return 0, false, false
+	}
+	i++
+	for i < n {
+		c := b[i]
+		if c == '"' {
+			return i + 1, escaped, true
+		}
+		if c == '\\' {
+			escaped = true
+			i += 2
+			if i > n {
+				return 0, false, false
+			}
+			continue
+		}
+		if c < 0x20 {
+			return 0, false, false
+		}
+		i++
+	}
+	return 0, false, false
+}
+
+func skipJSONValue(b []byte, i, depth int) (int, bool) {
+	if depth > 10000 {
+		return 0, false
+	}
+	n := len(b)
+	i = skipJSONSpace(b, i)
+	if i >= n {
+		return 0, false
+	}
+	switch b[i] {
+	case '"':
+		end, _, ok := scanJSONString(b, i)
+		return end, ok
+	case '{':
+		i = skipJSONSpace(b, i+1)
+		if i < n && b[i] == '}' {
+			return i + 1, true
+		}
+		for {
+			end, _, ok := scanJSONString(b, i)
+			if !ok {
+				return 0, false
+			}
+			i = skipJSONSpace(b, end)
+			if i >= n || b[i] != ':' {
+				return 0, false
+			}
+			i, ok = skipJSONValue(b, i+1, depth+1)
+			if !ok {
+				return 0, false
+			}
+			i = skipJSONSpace(b, i)
+			if i >= n {
+				return 0, false
+			}
+			if b[i] == ',' {
+				i = skipJSONSpace(b, i+1)
+				continue
+			}
+			if b[i] == '}' {
+				return i + 1, true
+			}
+			return 0, false
+		}
+	case '[':
+		i = skipJSONSpace(b, i+1)
+		if i < n && b[i] == ']' {
+			return i + 1, true
+		}
+		for {
+			var ok bool
+			i, ok = skipJSONValue(b, i, depth+1)
+			if !ok {
+				return 0, false
+			}
+			i = skipJSONSpace(b, i)
+			if i >= n {
+				return 0, false
+			}
+			if b[i] == ',' {
+				i = skipJSONSpace(b, i+1)
+				continue
+			}
+			if b[i] == ']' {
+				return i + 1, true
+			}
+			return 0, false
+		}
+	case 't':
+		if i+4 <= n && b[i+1] == 'r' && b[i+2] == 'u' && b[i+3] == 'e' {
+			return i + 4, true
+		}
+		return 0, false
+	case 'f':
+		if i+5 <= n && b[i+1] == 'a' && b[i+2] == 'l' && b[i+3] == 's' && b[i+4] == 'e' {
+			return i + 5, true
+		}
+		return 0, false
+	case 'n':
+		if i+4 <= n && b[i+1] == 'u' && b[i+2] == 'l' && b[i+3] == 'l' {
+			return i + 4, true
+		}
+		return 0, false
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		if b[i] == '-' {
+			i++
+			if i >= n || b[i] < '0' || b[i] > '9' {
+				return 0, false
+			}
+		}
+		if b[i] == '0' {
+			i++
+		} else {
+			for i < n && b[i] >= '0' && b[i] <= '9' {
+				i++
+			}
+		}
+		if i < n && b[i] == '.' {
+			i++
+			if i >= n || b[i] < '0' || b[i] > '9' {
+				return 0, false
+			}
+			for i < n && b[i] >= '0' && b[i] <= '9' {
+				i++
+			}
+		}
+		if i < n && (b[i] == 'e' || b[i] == 'E') {
+			i++
+			if i < n && (b[i] == '+' || b[i] == '-') {
+				i++
+			}
+			if i >= n || b[i] < '0' || b[i] > '9' {
+				return 0, false
+			}
+			for i < n && b[i] >= '0' && b[i] <= '9' {
+				i++
+			}
+		}
+		return i, true
+	default:
+		return 0, false
+	}
 }
