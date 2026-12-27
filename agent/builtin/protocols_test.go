@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1053,6 +1054,46 @@ func TestCompactionCutPointSafetyAcrossProtocols(t *testing.T) {
 	}
 }
 
+// Off is said to a model of any protocol. One that refuses the word is asked without it from then on, and still gets the levels.
+func TestThinkingOffIsSaid(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		client           apiProvider
+		field, off, high string
+	}{
+		{"chat", &chatClient{}, "reasoning_effort", `"none"`, `"high"`},
+		{"responses", &responsesClient{}, "reasoning", `{"effort":"none"}`, `{"effort":"high","summary":"auto"}`},
+		{"messages", &anthropicClient{}, "thinking", `{"type":"disabled"}`, `{"type":"adaptive"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]json.RawMessage
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				got := string(body[tc.field])
+				sent = append(sent, got)
+				w.WriteHeader(http.StatusBadRequest)
+				if got == tc.off {
+					fmt.Fprintf(w, `{"error":{"message":"%s: this model is always thinking"}}`, tc.field)
+				} else {
+					fmt.Fprint(w, `{"error":{"message":"enough"}}`)
+				}
+			}))
+			defer srv.Close()
+			for _, step := range []struct {
+				effort string
+				want   []string
+			}{{"off", []string{tc.off, ""}}, {"none", []string{""}}, {"high", []string{tc.high}}, {"", []string{""}}} {
+				sent = nil
+				_, err := tc.client.Complete(context.Background(), chatRequest{Model: ModelConfig{BaseURL: srv.URL + "/v1", Model: "some-model"}, Effort: step.effort, Items: []map[string]any{{"role": "user", "content": "hi"}}})
+				if err == nil || !slices.Equal(sent, step.want) {
+					t.Errorf("with %q the requests had %q, want %q (%v)", step.effort, sent, step.want, err)
+				}
+			}
+		})
+	}
+}
+
 func TestChatVendorDialectsHeadersMaxTokensTierAndExtraFields(t *testing.T) {
 	// 1. Unit test vendor thinking dialect payloads across all supported vendors.
 	dialectCases := []struct {
@@ -1073,6 +1114,14 @@ func TestChatVendorDialectsHeadersMaxTokensTierAndExtraFields(t *testing.T) {
 		{"Gemini", ModelConfig{Provider: "Google", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-2.5-pro"}, "max", "reasoning_effort", `"high"`},
 		{"Grok3Mini", ModelConfig{Provider: "xAI", BaseURL: "https://api.x.ai/v1", Model: "grok-3-mini"}, "high", "reasoning_effort", `"high"`},
 		{"Groq", ModelConfig{Provider: "Groq", BaseURL: "https://api.groq.com/openai/v1", Model: "qwen/qwen3-32b"}, "off", "reasoning_effort", `"none"`},
+		{"Qwen off", ModelConfig{BaseURL: "https://gateway.example/v1", Model: "Qwen/Qwen3-32B"}, "off", "enable_thinking", `false`},
+		{"GLM off", ModelConfig{BaseURL: "https://gateway.example/v1", Model: "zai-org/glm-4.6"}, "off", "thinking", `{"type":"disabled"}`},
+		{"Doubao", ModelConfig{BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Model: "doubao-seed-1-8"}, "high", "reasoning_effort", `"high"`},
+		{"Doubao off", ModelConfig{BaseURL: "https://gateway.example/v1", Model: "doubao-seed-1-8"}, "off", "thinking", `{"type":"disabled"}`},
+		{"Ollama", ModelConfig{Provider: "Ollama", BaseURL: "http://localhost:11434/v1", Model: "qwen3:8b"}, "high", "reasoning_effort", `"high"`},
+		{"Ollama off", ModelConfig{Provider: "Ollama", BaseURL: "http://localhost:11434/v1", Model: "qwen3:8b"}, "off", "reasoning_effort", `"none"`},
+		{"OpenAI off", ModelConfig{BaseURL: "https://api.openai.com/v1", Model: "gpt-5.5"}, "off", "reasoning_effort", `"none"`},
+		{"OpenAI default", ModelConfig{BaseURL: "https://api.openai.com/v1", Model: "gpt-5.5"}, "", "reasoning_effort", `null`},
 		{"Mistral", ModelConfig{Provider: "Mistral", BaseURL: "https://api.mistral.ai/v1", Model: "magistral-medium"}, "high", "prompt_mode", `"reasoning"`},
 	}
 	for _, tc := range dialectCases {
