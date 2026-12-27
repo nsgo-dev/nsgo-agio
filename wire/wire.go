@@ -289,6 +289,9 @@ func (s *session) delta() *State {
 }
 
 func timeEqual(a, b time.Time) bool {
+	if a == b {
+		return true
+	}
 	if a.IsZero() && b.IsZero() {
 		return true
 	}
@@ -307,14 +310,18 @@ func headEqual(a, b Head) bool {
 	if len(a.Tools) != len(b.Tools) || len(a.Quotas) != len(b.Quotas) {
 		return false
 	}
-	for i := range a.Tools {
-		if !toolEqual(a.Tools[i], b.Tools[i]) {
-			return false
+	if len(a.Tools) > 0 && &a.Tools[0] != &b.Tools[0] {
+		for i := range a.Tools {
+			if !toolEqual(a.Tools[i], b.Tools[i]) {
+				return false
+			}
 		}
 	}
-	for i := range a.Quotas {
-		if !quotaEqual(a.Quotas[i], b.Quotas[i]) {
-			return false
+	if len(a.Quotas) > 0 && &a.Quotas[0] != &b.Quotas[0] {
+		for i := range a.Quotas {
+			if !quotaEqual(a.Quotas[i], b.Quotas[i]) {
+				return false
+			}
 		}
 	}
 	return true
@@ -330,8 +337,11 @@ func toolEqual(a, b agio.Tool) bool {
 	if a.Catalog.Model != b.Catalog.Model || a.Catalog.Effort != b.Catalog.Effort || len(a.Catalog.Models) != len(b.Catalog.Models) {
 		return false
 	}
-	if len(a.Catalog.Models) == 0 && (a.Catalog.Models == nil) != (b.Catalog.Models == nil) {
-		return false
+	if len(a.Catalog.Models) == 0 {
+		return (a.Catalog.Models == nil) == (b.Catalog.Models == nil)
+	}
+	if &a.Catalog.Models[0] == &b.Catalog.Models[0] {
+		return true
 	}
 	for i := range a.Catalog.Models {
 		ma, mb := a.Catalog.Models[i], b.Catalog.Models[i]
@@ -353,11 +363,11 @@ func quotaEqual(a, b agio.Quota) bool {
 		a.Checking != b.Checking || !timeEqual(a.Checked, b.Checked) || !timeEqual(a.Next, b.Next) {
 		return false
 	}
-	if (a.Usage == nil) != (b.Usage == nil) {
-		return false
-	}
-	if a.Usage == nil {
+	if a.Usage == b.Usage {
 		return true
+	}
+	if a.Usage == nil || b.Usage == nil {
+		return false
 	}
 	ua, ub := a.Usage, b.Usage
 	if ua.Plan != ub.Plan || len(ua.Windows) != len(ub.Windows) || len(ua.Balances) != len(ub.Balances) {

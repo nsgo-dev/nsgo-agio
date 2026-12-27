@@ -28,6 +28,7 @@ import (
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"github.com/nsgo-dev/nsgo/ui"
+	"github.com/nsgo-dev/nsgo/ui/chat"
 )
 
 // TestMain hands the main thread to the platform under nsgo test -target.
@@ -986,5 +987,57 @@ func TestModelRefreshUsesStateReaderAndCachesUnchangedTurns(t *testing.T) {
 	obs.mu.Unlock()
 	if id2After != id2Before {
 		t.Fatalf("unchanged conversation %s had ConversationTurns called %d extra times", id2, id2After-id2Before)
+	}
+}
+
+func TestStepsAndTaskGroupsParity(t *testing.T) {
+	msgs := locales.In("en")
+	now := time.Date(2026, 6, 15, 14, 30, 0, 0, time.UTC)
+	turn := transcript.New("t1", "check", nil, now)
+	turn.Apply(agent.Event{Type: agent.ThinkingDone, Segment: "th1", Text: "Plan\nMore"})
+	turn.Apply(agent.Event{Type: agent.ToolStart, Segment: "b1", Tool: "Bash", Preview: "go test"})
+	turn.Apply(agent.Event{Type: agent.ToolEnd, Segment: "b1", Tool: "Bash", Text: "ok"})
+	turn.Apply(agent.Event{Type: agent.ToolStart, Segment: "r1", Tool: "READ", Preview: "/a/b/main.go"})
+	turn.Apply(agent.Event{Type: agent.ToolEnd, Segment: "r1", Tool: "READ", Text: "pkg"})
+	turn.Apply(agent.Event{Type: agent.TextDone, Segment: "mid", Text: "Intermediate"})
+	turn.Apply(agent.Event{Type: agent.ToolStart, Segment: "e1", Tool: "Write", Preview: "/a/b/out.go"})
+	turn.Apply(agent.Event{Type: agent.TextDone, Segment: "fin", Text: "Final reply"})
+
+	md := func(text string) chat.View { return nil }
+	got := steps(msgs, turn, md)
+	if len(got) != 3 {
+		t.Fatalf("len(steps) = %d, want 3: %+v", len(got), got)
+	}
+	if got[0].ID != "g-th1" || len(got[0].Activities) != 3 || !strings.Contains(got[0].Title, "1 command") || !strings.Contains(got[0].Title, "1 file read") {
+		t.Fatalf("step 0 = %+v", got[0])
+	}
+	if got[0].Activities[2].Detail != "main.go" {
+		t.Fatalf("read detail = %q, want main.go", got[0].Activities[2].Detail)
+	}
+	if got[1].ID != "mid" || len(got[1].Activities) != 0 {
+		t.Fatalf("step 1 = %+v", got[1])
+	}
+	if got[2].ID != "g-e1" || len(got[2].Activities) != 1 || !strings.Contains(got[2].Title, "Running") {
+		t.Fatalf("step 2 = %+v", got[2])
+	}
+
+	// Out-of-order conversations must still be sorted newest-first inside each group.
+	convs := []*agio.Conversation{
+		{ID: "draft", Bound: false},
+		{ID: "today-old", Bound: true, Updated: now.Add(-2 * time.Hour)},
+		{ID: "today-new", Bound: true, Updated: now.Add(-10 * time.Minute)},
+		{ID: "run-old", Bound: true, Running: true, Updated: now.Add(-5 * time.Minute)},
+		{ID: "run-new", Bound: true, Running: true, Updated: now.Add(-1 * time.Minute)},
+		{ID: "older", Bound: true, Updated: now.Add(-40 * 24 * time.Hour)},
+	}
+	groups := taskGroups(msgs, agio.State{Conversations: convs}, now)
+	if len(groups) != 3 || groups[0].key != "running" || groups[1].key != "today" || groups[2].key != "older" {
+		t.Fatalf("groups = %+v", groups)
+	}
+	if groups[0].tasks[0].ID != "run-new" || groups[0].tasks[1].ID != "run-old" {
+		t.Fatalf("running order = %v, %v", groups[0].tasks[0].ID, groups[0].tasks[1].ID)
+	}
+	if groups[1].tasks[0].ID != "today-new" || groups[1].tasks[1].ID != "today-old" {
+		t.Fatalf("today order = %v, %v", groups[1].tasks[0].ID, groups[1].tasks[1].ID)
 	}
 }

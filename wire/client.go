@@ -26,6 +26,7 @@ type Client struct {
 	state     agio.State
 	convByID  map[string]*agio.Conversation
 	turns     map[string][]*transcript.Turn
+	turnsSnap map[string][]*transcript.Turn
 	turnsRev  map[string]uint64
 	revSeq    uint64
 	watchers  map[int]func()
@@ -101,34 +102,68 @@ func (c *Client) StateSummary() agio.State {
 	return c.snapshotState(false)
 }
 
+func (c *Client) snapshotTurnsLocked(id string) []*transcript.Turn {
+	turns := c.turns[id]
+	if len(turns) == 0 {
+		return []*transcript.Turn{}
+	}
+	if snap, ok := c.turnsSnap[id]; ok {
+		return snap
+	}
+	snap := transcript.Clone(turns)
+	if c.turnsSnap == nil {
+		c.turnsSnap = make(map[string][]*transcript.Turn, len(c.turns))
+	}
+	c.turnsSnap[id] = snap
+	return snap
+}
+
 func (c *Client) snapshotState(withTurns bool) agio.State {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.state
-	s.Conversations = make([]*agio.Conversation, len(c.state.Conversations))
-	for i, conv := range c.state.Conversations {
-		copy := *conv
-		copy.Earlier = slices.Clone(conv.Earlier)
+	n := len(c.state.Conversations)
+	s.Conversations = make([]*agio.Conversation, n)
+	if n == 0 {
+		return s
+	}
+	convsBuf := make([]agio.Conversation, n)
+	lastTurnCount := 0
+	for _, conv := range c.state.Conversations {
 		if conv.LastTurn != nil {
-			lt := *conv.LastTurn
-			copy.LastTurn = &lt
+			lastTurnCount++
+		}
+	}
+	var lastTurnsBuf []agio.TurnSummary
+	if lastTurnCount > 0 {
+		lastTurnsBuf = make([]agio.TurnSummary, lastTurnCount)
+	}
+	ltIdx := 0
+	for i, conv := range c.state.Conversations {
+		cp := &convsBuf[i]
+		*cp = *conv
+		cp.Earlier = slices.Clone(conv.Earlier)
+		if conv.LastTurn != nil {
+			lastTurnsBuf[ltIdx] = *conv.LastTurn
+			cp.LastTurn = &lastTurnsBuf[ltIdx]
+			ltIdx++
 		}
 		if len(conv.Queued) > 0 {
-			copy.Queued = make([]agio.QueuedMessage, len(conv.Queued))
+			cp.Queued = make([]agio.QueuedMessage, len(conv.Queued))
 			for j, q := range conv.Queued {
 				q.Files = slices.Clone(q.Files)
-				copy.Queued[j] = q
+				cp.Queued[j] = q
 			}
 		}
 		if rev, ok := c.turnsRev[conv.ID]; ok {
-			copy.TurnsRev = rev
+			cp.TurnsRev = rev
 		}
 		if withTurns {
-			copy.Turns = transcript.Clone(c.turns[conv.ID])
+			cp.Turns = c.snapshotTurnsLocked(conv.ID)
 		} else {
-			copy.Turns = nil
+			cp.Turns = nil
 		}
-		s.Conversations[i] = &copy
+		s.Conversations[i] = cp
 	}
 	return s
 }
@@ -148,7 +183,7 @@ func (c *Client) ConversationTurns(id string, sinceRev uint64) (dir string, rev 
 	if rev == sinceRev {
 		return conv.Dir, rev, nil, false, true
 	}
-	return conv.Dir, rev, transcript.Clone(c.turns[id]), true, true
+	return conv.Dir, rev, c.snapshotTurnsLocked(id), true, true
 }
 
 func (c *Client) findLocked(id string) *agio.Conversation {
@@ -278,6 +313,7 @@ func (c *Client) Event(method string, params json.RawMessage) {
 	c.mu.Lock()
 	if st.Reset {
 		c.turns = map[string][]*transcript.Turn{}
+		c.turnsSnap = nil
 		c.turnsRev = map[string]uint64{}
 	}
 	if st.Head != nil {
@@ -293,6 +329,7 @@ func (c *Client) Event(method string, params json.RawMessage) {
 		for id := range c.turns {
 			if _, ok := live[id]; !ok {
 				delete(c.turns, id)
+				delete(c.turnsSnap, id)
 				delete(c.turnsRev, id)
 			}
 		}
@@ -303,6 +340,7 @@ func (c *Client) Event(method string, params json.RawMessage) {
 		}
 		for id, p := range st.Turns {
 			c.turns[id] = transcript.Apply(c.turns[id], p)
+			delete(c.turnsSnap, id)
 			c.revSeq++
 			c.turnsRev[id] = c.revSeq
 		}

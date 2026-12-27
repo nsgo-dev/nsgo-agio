@@ -843,3 +843,52 @@ func TestCompactionSystemRecordsAndHistoryEmitCompactStepAndContextTokens(t *tes
 		t.Fatalf("compacted history turns = %+v", turns)
 	}
 }
+
+func TestHistoryEventsSinglePassParityAndNoStaleReuse(t *testing.T) {
+	dir := t.TempDir()
+	d := &Driver{Env: []string{"CLAUDE_CONFIG_DIR=" + dir}}
+	project := filepath.Join(dir, "projects", "-work-parity")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-10-09T10:00:00.123456Z","message":{"role":"user","content":[{"type":"text","text":"Line 1"},{"type":"text","text":"Line 2"}]}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-10-09T19:00:02+09:00","message":{"content":[{"type":"thinking","thinking":"Reasoning"},{"type":"tool_use","id":"tu1","name":"Edit","input":{"file_path":"a.go","old_str":"old","new_str":"new"}}],"usage":{"input_tokens":10,"output_tokens":5,"iterations":[{"input_tokens":100,"cache_read_input_tokens":200,"output_tokens":30}]}}}`,
+		`{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2026-10-09T10:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","is_error":true,"content":[{"type":"text","text":"err1"},{"type":"text","text":"err2"}]}]}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"r1","timestamp":"2026-10-09T10:00:04Z","message":{"content":[{"type":"text","text":"Done"}]}}`,
+		`{"type":"user","uuid":"r2","parentUuid":"a2","timestamp":"2026-10-09T10:00:05Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu2","content":"plain ok"}]}}`,
+	}
+	if err := os.WriteFile(filepath.Join(project, "p.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	events, err := d.History("p", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTS1 := time.Date(2026, 10, 9, 10, 0, 0, 123456000, time.UTC)
+	if len(events) != 7 {
+		t.Fatalf("len(events) = %d, want 7: %+v", len(events), events)
+	}
+	if events[0].Type != agent.UserMessage || events[0].Text != "Line 1\nLine 2" || !events[0].Time.Equal(wantTS1) {
+		t.Fatalf("events[0] = %+v", events[0])
+	}
+	if events[1].Type != agent.ThinkingDone || events[1].Segment != "a1-0" || events[1].Text != "Reasoning" {
+		t.Fatalf("events[1] = %+v", events[1])
+	}
+	if events[2].Type != agent.ToolStart || events[2].Segment != "tu1" || events[2].Tool != "edit" || events[2].Preview != "a.go" {
+		t.Fatalf("events[2] = %+v", events[2])
+	}
+	if events[3].Type != agent.Usage || events[3].Tokens != 330 {
+		t.Fatalf("events[3] = %+v, want Tokens=330 from last iteration", events[3])
+	}
+	if events[4].Type != agent.ToolEnd || events[4].Segment != "tu1" || !events[4].Failed || events[4].Text != "err1\nerr2" {
+		t.Fatalf("events[4] = %+v", events[4])
+	}
+	if events[5].Type != agent.TextDone || events[5].Segment != "a2-0" || events[5].Text != "Done" {
+		t.Fatalf("events[5] = %+v", events[5])
+	}
+	// Ensure is_error=true from r1 did not leak into r2 across reused block slice.
+	if events[6].Type != agent.ToolEnd || events[6].Segment != "tu2" || events[6].Failed || events[6].Text != "plain ok" {
+		t.Fatalf("events[6] = %+v (stale IsError leak?)", events[6])
+	}
+}

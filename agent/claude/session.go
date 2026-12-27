@@ -2,10 +2,12 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -352,14 +354,14 @@ func (s *session) Close(grace time.Duration) {
 
 // record is one stream-json output line.
 type record struct {
-	Type            string          `json:"type"`
-	Subtype         string          `json:"subtype"`
-	ParentToolUseID *string         `json:"parent_tool_use_id"`
-	IsReplay        bool            `json:"isReplay"`
-	Event           json.RawMessage `json:"event"`
-	Message         *apiMessage     `json:"message"`
-	IsError         bool            `json:"is_error"`
-	Result          string          `json:"result"`
+	Type            string      `json:"type"`
+	Subtype         string      `json:"subtype"`
+	ParentToolUseID *string     `json:"parent_tool_use_id"`
+	IsReplay        bool        `json:"isReplay"`
+	Event           streamEvent `json:"event"`
+	Message         *apiMessage `json:"message"`
+	IsError         bool        `json:"is_error"`
+	Result          string      `json:"result"`
 	// Usage is a result's: the run's tokens.
 	Usage      json.RawMessage `json:"usage"`
 	ModelUsage map[string]struct {
@@ -386,6 +388,42 @@ type record struct {
 		ToolName string          `json:"tool_name"`
 		Input    json.RawMessage `json:"input"`
 	} `json:"request"`
+}
+
+type streamEvent struct {
+	Type    string `json:"type"`
+	Index   int    `json:"index"`
+	Message struct {
+		ID    string      `json:"id"`
+		Usage usageCounts `json:"usage"`
+	} `json:"message"`
+	Usage        usageCounts `json:"usage"`
+	ContentBlock struct {
+		Type string `json:"type"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"content_block"`
+	Delta struct {
+		Type        string `json:"type"`
+		Text        string `json:"text"`
+		Thinking    string `json:"thinking"`
+		PartialJSON string `json:"partial_json"`
+	} `json:"delta"`
+}
+
+type usageCounts struct {
+	InputTokens              int64 `json:"input_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+}
+
+func (u usageCounts) run() (in, cached, out int64) {
+	return u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens, u.CacheReadInputTokens, u.OutputTokens
+}
+
+func (u usageCounts) context() int64 {
+	return u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens + u.OutputTokens
 }
 
 type apiMessage struct {
@@ -440,31 +478,13 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 	}
 	switch r.Type {
 	case "stream_event":
-		var e struct {
-			Type    string `json:"type"`
-			Index   int    `json:"index"`
-			Message struct {
-				ID    string          `json:"id"`
-				Usage json.RawMessage `json:"usage"`
-			} `json:"message"`
-			Usage        json.RawMessage `json:"usage"`
-			ContentBlock block           `json:"content_block"`
-			Delta        struct {
-				Type        string `json:"type"`
-				Text        string `json:"text"`
-				Thinking    string `json:"thinking"`
-				PartialJSON string `json:"partial_json"`
-			} `json:"delta"`
-		}
-		if json.Unmarshal(r.Event, &e) != nil {
-			return
-		}
+		e := &r.Event
 		switch e.Type {
 		case "message_start":
 			st.message = e.Message.ID
 			st.segID = ""
 			st.callStarted = time.Now()
-			if in, cached, _ := runTokens(e.Message.Usage); in > 0 {
+			if in, cached, _ := e.Message.Usage.run(); in > 0 {
 				st.input += in
 				st.cached += cached
 				emit(agent.Event{Type: agent.Usage, Input: in, Cached: cached})
@@ -478,7 +498,7 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			}
 		case "message_delta":
 			// A call's output is reported as it ends, so the turn shows it live instead of after the run; Generating spans from message_start so hidden thinking and tool JSON are timed too.
-			if _, _, out := runTokens(e.Usage); out > 0 {
+			if _, _, out := e.Usage.run(); out > 0 {
 				var generating time.Duration
 				if !st.callStarted.IsZero() {
 					generating = time.Since(st.callStarted)
@@ -723,17 +743,212 @@ func (d *Driver) History(cursor, dir string) ([]agent.Event, error) {
 	return historyEvents(f)
 }
 
+var historyReaderPool = sync.Pool{
+	New: func() any { return bufio.NewReaderSize(nil, 64*1024) },
+}
+
+func readHistoryLine(br *bufio.Reader, overflow *bytes.Buffer) ([]byte, error) {
+	frag, err := br.ReadSlice('\n')
+	if err != bufio.ErrBufferFull {
+		return frag, err
+	}
+	overflow.Reset()
+	overflow.Write(frag)
+	for err == bufio.ErrBufferFull {
+		frag, err = br.ReadSlice('\n')
+		overflow.Write(frag)
+	}
+	return overflow.Bytes(), err
+}
+
+type previewField string
+
+func (p *previewField) UnmarshalJSON(data []byte) error {
+	*p = previewField(agent.Preview(data))
+	return nil
+}
+
+type historyResultContent string
+
+func (c *historyResultContent) UnmarshalJSON(data []byte) error {
+	switch firstJSONByte(data) {
+	case '"':
+		var text string
+		if json.Unmarshal(data, &text) == nil {
+			*c = historyResultContent(text)
+			return nil
+		}
+	case '[':
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(data, &blocks) == nil {
+			var first string
+			var b strings.Builder
+			count := 0
+			for _, blk := range blocks {
+				if blk.Type == "text" && blk.Text != "" {
+					switch count {
+					case 0:
+						first = blk.Text
+					case 1:
+						b.WriteString(first)
+						b.WriteByte('\n')
+						b.WriteString(blk.Text)
+					default:
+						b.WriteByte('\n')
+						b.WriteString(blk.Text)
+					}
+					count++
+				}
+			}
+			if count == 1 {
+				*c = historyResultContent(first)
+			} else if count > 1 {
+				*c = historyResultContent(b.String())
+			} else {
+				*c = ""
+			}
+			return nil
+		}
+	}
+	*c = ""
+	return nil
+}
+
+type historyBlock struct {
+	Type      string               `json:"type"`
+	ID        string               `json:"id"`
+	Name      string               `json:"name"`
+	Text      string               `json:"text"`
+	Thinking  string               `json:"thinking"`
+	Input     previewField         `json:"input"`
+	ToolUseID string               `json:"tool_use_id"`
+	Content   historyResultContent `json:"content"`
+	IsError   bool                 `json:"is_error"`
+}
+
+type historyContent struct {
+	text   string
+	blocks []historyBlock
+}
+
+func (c *historyContent) UnmarshalJSON(data []byte) error {
+	switch firstJSONByte(data) {
+	case '[':
+		c.text = ""
+		clear(c.blocks)
+		c.blocks = c.blocks[:0]
+		if json.Unmarshal(data, &c.blocks) != nil {
+			clear(c.blocks)
+			c.blocks = c.blocks[:0]
+		}
+		return nil
+	case '"':
+		clear(c.blocks)
+		c.blocks = c.blocks[:0]
+		var text string
+		if json.Unmarshal(data, &text) == nil {
+			c.text = text
+		} else {
+			c.text = ""
+		}
+		return nil
+	default:
+		c.text = ""
+		clear(c.blocks)
+		c.blocks = c.blocks[:0]
+		return nil
+	}
+}
+
+type historyUsage struct {
+	usageCounts
+	Iterations []usageCounts `json:"iterations"`
+}
+
+func (u *historyUsage) tokens() int64 {
+	call := u.usageCounts
+	if n := len(u.Iterations); n > 0 {
+		call = u.Iterations[n-1]
+	}
+	return call.context()
+}
+
+type rfc3339Time time.Time
+
+func (t *rfc3339Time) UnmarshalJSON(data []byte) error {
+	if len(data) == 4 && string(data) == "null" {
+		*t = rfc3339Time{}
+		return nil
+	}
+	if ts, ok := parseFastRFC3339UTC(data); ok {
+		*t = rfc3339Time(ts)
+		return nil
+	}
+	return (*time.Time)(t).UnmarshalJSON(data)
+}
+
+func parseFastRFC3339UTC(b []byte) (time.Time, bool) {
+	// Fast path for quoted UTC timestamps: "2026-06-01T10:00:00Z" or with fractional seconds.
+	n := len(b)
+	if n < 22 || b[0] != '"' || b[n-1] != '"' || b[n-2] != 'Z' ||
+		b[5] != '-' || b[8] != '-' || b[11] != 'T' || b[14] != ':' || b[17] != ':' {
+		return time.Time{}, false
+	}
+	y, ok1 := parseDigits(b[1:5])
+	mo, ok2 := parseDigits(b[6:8])
+	d, ok3 := parseDigits(b[9:11])
+	h, ok4 := parseDigits(b[12:14])
+	mi, ok5 := parseDigits(b[15:17])
+	s, ok6 := parseDigits(b[18:20])
+	if !(ok1 && ok2 && ok3 && ok4 && ok5 && ok6) || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59 {
+		return time.Time{}, false
+	}
+	nsec := 0
+	if n > 22 {
+		if b[20] != '.' || n-2-21 > 9 || n-2-21 == 0 {
+			return time.Time{}, false
+		}
+		scale := 100_000_000
+		for _, c := range b[21 : n-2] {
+			if c < '0' || c > '9' {
+				return time.Time{}, false
+			}
+			nsec += int(c-'0') * scale
+			scale /= 10
+		}
+	}
+	return time.Date(y, time.Month(mo), d, h, mi, s, nsec, time.UTC), true
+}
+
+func parseDigits(b []byte) (int, bool) {
+	v := 0
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		v = v*10 + int(c-'0')
+	}
+	return v, true
+}
+
 func historyEvents(f *os.File) ([]agent.Event, error) {
+	type historyMessage struct {
+		Content historyContent `json:"content"`
+		Usage   historyUsage   `json:"usage"`
+	}
 	type entry struct {
 		Type                 string           `json:"type"`
 		Subtype              string           `json:"subtype"`
 		UUID                 string           `json:"uuid"`
-		ParentUUID           *string          `json:"parentUuid"`
-		LogicalParentUUID    *string          `json:"logicalParentUuid"`
+		ParentUUID           string           `json:"parentUuid"`
+		LogicalParentUUID    string           `json:"logicalParentUuid"`
 		IsSidechain          bool             `json:"isSidechain"`
 		IsMeta               bool             `json:"isMeta"`
-		Timestamp            time.Time        `json:"timestamp"`
-		Message              *apiMessage      `json:"message"`
+		Timestamp            rfc3339Time      `json:"timestamp"`
+		Message              historyMessage   `json:"message"`
 		CompactMetadata      *compactMetadata `json:"compactMetadata"`
 		CompactMetadataSnake *compactMetadata `json:"compact_metadata"`
 		Origin               struct {
@@ -741,98 +956,162 @@ func historyEvents(f *os.File) ([]agent.Event, error) {
 		} `json:"origin"`
 	}
 	type historyNode struct {
-		parent string
-		events []agent.Event
+		parent  string
+		evStart int
+		evLen   int
+		visited bool
 	}
-	byID := map[string]historyNode{}
+
+	br := historyReaderPool.Get().(*bufio.Reader)
+	br.Reset(f)
+	defer func() {
+		br.Reset(nil)
+		historyReaderPool.Put(br)
+	}()
+
+	var overflow bytes.Buffer
+	nodes := make([]historyNode, 0, 128)
+	byID := make(map[string]int, 128)
+	allEvents := make([]agent.Event, 0, 256)
 	leaf := ""
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), 64<<20)
-	for scanner.Scan() {
-		var e entry
-		if json.Unmarshal(scanner.Bytes(), &e) != nil || e.UUID == "" || e.IsSidechain {
-			continue
-		}
-		node := historyNode{}
-		if e.ParentUUID != nil {
-			node.parent = *e.ParentUUID
-		} else if e.LogicalParentUUID != nil {
-			node.parent = *e.LogicalParentUUID
-		}
-		switch {
-		// A background task's notification resumes the run that started it.
-		case e.Type == "user" && !e.IsMeta && e.Origin.Kind != "task-notification":
-			var texts []string
-			for _, b := range e.Message.blocks() {
-				switch b.Type {
-				case "tool_result":
-					node.events = append(node.events, agent.Event{
-						Type:    agent.ToolEnd,
-						Segment: b.ToolUseID,
-						Text:    transcript.BoundOutput(resultText(b.Content)),
-						Failed:  b.IsError,
-						Time:    e.Timestamp,
-					})
-				case "text":
-					texts = append(texts, b.Text)
+
+	var e entry
+	var textBuf strings.Builder
+	for {
+		line, err := readHistoryLine(br, &overflow)
+		if line = bytes.TrimSpace(line); len(line) > 0 {
+			clear(e.Message.Content.blocks)
+			savedBlocks := e.Message.Content.blocks[:0]
+			clear(e.Message.Usage.Iterations)
+			savedIters := e.Message.Usage.Iterations[:0]
+			e = entry{}
+			e.Message.Content.blocks = savedBlocks
+			e.Message.Usage.Iterations = savedIters
+			if json.Unmarshal(line, &e) == nil && e.UUID != "" && !e.IsSidechain {
+				node := historyNode{evStart: len(allEvents)}
+				if e.ParentUUID != "" {
+					node.parent = e.ParentUUID
+				} else if e.LogicalParentUUID != "" {
+					node.parent = e.LogicalParentUUID
 				}
-			}
-			text := strings.Join(texts, "\n")
-			switch {
-			case strings.HasPrefix(text, interrupted):
-				node.events = append(node.events, agent.Event{Type: agent.Cancelled, Time: e.Timestamp})
-			case strings.TrimSpace(text) != "":
-				node.events = append(node.events, agent.Event{Type: agent.UserMessage, Text: text, Time: e.Timestamp})
-			}
-		case e.Type == "assistant" && e.Message != nil:
-			for j, b := range e.Message.blocks() {
-				if ev, ok := blockEvent(b, e.UUID+"-"+strconv.Itoa(j), e.Timestamp); ok {
-					node.events = append(node.events, ev)
+				at := time.Time(e.Timestamp)
+				switch {
+				// A background task's notification resumes the run that started it.
+				case e.Type == "user" && !e.IsMeta && e.Origin.Kind != "task-notification":
+					text := e.Message.Content.text
+					if len(e.Message.Content.blocks) > 0 {
+						firstText := ""
+						textCount := 0
+						textBuf.Reset()
+						for i := range e.Message.Content.blocks {
+							b := &e.Message.Content.blocks[i]
+							switch b.Type {
+							case "tool_result":
+								allEvents = append(allEvents, agent.Event{
+									Type:    agent.ToolEnd,
+									Segment: b.ToolUseID,
+									Text:    transcript.BoundOutput(string(b.Content)),
+									Failed:  b.IsError,
+									Time:    at,
+								})
+							case "text":
+								switch textCount {
+								case 0:
+									firstText = b.Text
+								case 1:
+									textBuf.WriteString(firstText)
+									textBuf.WriteByte('\n')
+									textBuf.WriteString(b.Text)
+								default:
+									textBuf.WriteByte('\n')
+									textBuf.WriteString(b.Text)
+								}
+								textCount++
+							}
+						}
+						if textCount == 1 {
+							text = firstText
+						} else if textCount > 1 {
+							text = textBuf.String()
+						}
+					}
+					switch {
+					case strings.HasPrefix(text, interrupted):
+						allEvents = append(allEvents, agent.Event{Type: agent.Cancelled, Time: at})
+					case strings.TrimSpace(text) != "":
+						allEvents = append(allEvents, agent.Event{Type: agent.UserMessage, Text: text, Time: at})
+					}
+				case e.Type == "assistant":
+					if len(e.Message.Content.blocks) > 0 {
+						for j := range e.Message.Content.blocks {
+							b := &e.Message.Content.blocks[j]
+							switch b.Type {
+							case "text":
+								if b.Text != "" {
+									allEvents = append(allEvents, agent.Event{Type: agent.TextDone, Segment: e.UUID + "-" + strconv.Itoa(j), Text: b.Text, Time: at})
+								}
+							case "thinking":
+								if strings.TrimSpace(b.Thinking) != "" {
+									allEvents = append(allEvents, agent.Event{Type: agent.ThinkingDone, Segment: e.UUID + "-" + strconv.Itoa(j), Text: b.Thinking, Time: at})
+								}
+							case "tool_use":
+								allEvents = append(allEvents, agent.Event{Type: agent.ToolStart, Segment: b.ID, Tool: toolName(b.Name), Preview: string(b.Input), Time: at})
+							}
+						}
+					} else if e.Message.Content.text != "" {
+						allEvents = append(allEvents, agent.Event{Type: agent.TextDone, Segment: e.UUID + "-0", Text: e.Message.Content.text, Time: at})
+					}
+					if n := e.Message.Usage.tokens(); n > 0 {
+						allEvents = append(allEvents, agent.Event{Type: agent.Usage, Tokens: n, Time: at})
+					}
+				case e.Type == "system" && e.Subtype == "compact_boundary":
+					pre, post := compactTokens(e.CompactMetadata, e.CompactMetadataSnake)
+					seg := "compact-" + e.UUID
+					allEvents = append(allEvents,
+						agent.Event{Type: agent.ToolStart, Segment: seg, Tool: "compact", Preview: "context", Time: at},
+						agent.Event{Type: agent.ToolEnd, Segment: seg, Tool: "compact", Text: compactOutput(pre, post), Time: at},
+					)
+					if post > 0 {
+						allEvents = append(allEvents, agent.Event{Type: agent.Usage, Tokens: post, Time: at})
+					}
 				}
-			}
-			if n := usageTokens(e.Message.Usage); n > 0 {
-				node.events = append(node.events, agent.Event{Type: agent.Usage, Tokens: n, Time: e.Timestamp})
-			}
-		case e.Type == "system" && e.Subtype == "compact_boundary":
-			pre, post := compactTokens(e.CompactMetadata, e.CompactMetadataSnake)
-			seg := "compact-" + e.UUID
-			node.events = append(node.events,
-				agent.Event{Type: agent.ToolStart, Segment: seg, Tool: "compact", Preview: "context", Time: e.Timestamp},
-				agent.Event{Type: agent.ToolEnd, Segment: seg, Tool: "compact", Text: compactOutput(pre, post), Time: e.Timestamp},
-			)
-			if post > 0 {
-				node.events = append(node.events, agent.Event{Type: agent.Usage, Tokens: post, Time: e.Timestamp})
+				node.evLen = len(allEvents) - node.evStart
+				byID[e.UUID] = len(nodes)
+				nodes = append(nodes, node)
+				leaf = e.UUID
 			}
 		}
-		byID[e.UUID] = node
-		leaf = e.UUID
+		if overflow.Cap() > 256<<10 {
+			overflow = bytes.Buffer{}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	var chain [][]agent.Event
+	chain := make([]int, 0, len(nodes))
 	totalEvents := 0
-	for id, seen := leaf, make(map[string]struct{}, len(byID)); id != ""; {
-		if _, dup := seen[id]; dup {
+	for id := leaf; id != ""; {
+		idx, ok := byID[id]
+		if !ok || nodes[idx].visited {
 			break
 		}
-		seen[id] = struct{}{}
-		node, ok := byID[id]
-		if !ok {
-			break
+		nodes[idx].visited = true
+		if nodes[idx].evLen > 0 {
+			chain = append(chain, idx)
+			totalEvents += nodes[idx].evLen
 		}
-		if len(node.events) > 0 {
-			chain = append(chain, node.events)
-			totalEvents += len(node.events)
-		}
-		id = node.parent
+		id = nodes[idx].parent
 	}
 	if totalEvents == 0 {
 		return nil, nil
 	}
 	events := make([]agent.Event, 0, totalEvents)
 	for i := len(chain) - 1; i >= 0; i-- {
-		events = append(events, chain[i]...)
+		n := nodes[chain[i]]
+		events = append(events, allEvents[n.evStart:n.evStart+n.evLen]...)
 	}
 	return events, nil
 }

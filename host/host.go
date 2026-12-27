@@ -303,6 +303,15 @@ func (h *Host) state(withTurns bool) agio.State {
 		LastModel:   h.lastModel,
 	}
 	if len(h.opts.Tools) > 0 {
+		totalDisabled := 0
+		for _, tool := range h.opts.Tools {
+			totalDisabled += len(h.disabledByTool[tool])
+		}
+		var disabledBuf []string
+		if totalDisabled > 0 {
+			disabledBuf = make([]string, totalDisabled)
+		}
+		dOff := 0
 		s.Tools = make([]agio.Tool, len(h.opts.Tools))
 		for i, tool := range h.opts.Tools {
 			t := agio.Tool{Tool: tool}
@@ -311,16 +320,37 @@ func (h *Host) state(withTurns bool) agio.State {
 			}
 			t.Disabled = h.disabled[tool]
 			if off := h.disabledByTool[tool]; len(off) > 0 {
-				t.DisabledModels = slices.Clone(off)
+				copy(disabledBuf[dOff:], off)
+				t.DisabledModels = disabledBuf[dOff : dOff+len(off) : dOff+len(off)]
+				dOff += len(off)
 			}
 			s.Tools[i] = t
 		}
 	}
 	s.Quotas = h.quotaStates()
-	if len(h.conversations) > 0 {
-		s.Conversations = make([]*agio.Conversation, len(h.conversations))
+	if n := len(h.conversations); n > 0 {
+		s.Conversations = make([]*agio.Conversation, n)
+		convsBuf := make([]agio.Conversation, n)
+		lastTurnCount := 0
+		for _, c := range h.conversations {
+			if c.lastTurn != nil {
+				lastTurnCount++
+			}
+		}
+		var lastTurnsBuf []agio.TurnSummary
+		if lastTurnCount > 0 {
+			lastTurnsBuf = make([]agio.TurnSummary, lastTurnCount)
+		}
+		ltIdx := 0
 		for i, c := range h.conversations {
-			s.Conversations[i] = h.snapshot(c, withTurns)
+			var lt *agio.TurnSummary
+			if c.lastTurn != nil {
+				lastTurnsBuf[ltIdx] = *c.lastTurn
+				lt = &lastTurnsBuf[ltIdx]
+				ltIdx++
+			}
+			h.snapshotInto(&convsBuf[i], c, lt, withTurns)
+			s.Conversations[i] = &convsBuf[i]
 		}
 	}
 	return s

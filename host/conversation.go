@@ -41,6 +41,9 @@ type conversation struct {
 	err              string
 
 	turns         []*transcript.Turn
+	turnsSnap     []*transcript.Turn
+	turnsSnapSrc  []*transcript.Turn
+	turnsSnapRev  uint64
 	current       *transcript.Turn
 	loaded        bool
 	loading       bool
@@ -138,8 +141,54 @@ func (c *conversation) touchTurns() {
 	c.turnsRev++
 }
 
-// snapshot copies c for State or StateSummary.
-func (h *Host) snapshot(c *conversation, withTurns bool) *agio.Conversation {
+// snapshotTurns returns a detached snapshot of c.turns, caching the full slice
+// across unchanged revisions and reusing immutable settled turn snapshots when
+// only trailing active turns changed. Caller holds h.mu.
+func (c *conversation) snapshotTurns() []*transcript.Turn {
+	if len(c.turns) == 0 {
+		return []*transcript.Turn{}
+	}
+	if c.turnsSnap != nil && c.turnsSnapRev == c.turnsRev && len(c.turnsSnap) == len(c.turns) {
+		return c.turnsSnap
+	}
+	reuse := 0
+	limit := min(len(c.turns), min(len(c.turnsSnap), len(c.turnsSnapSrc)))
+	for reuse < limit {
+		src := c.turns[reuse]
+		if c.turnsSnapSrc[reuse] != src ||
+			c.turnsSnap[reuse].Status == transcript.Running ||
+			src == c.current ||
+			(c.queued != nil && src == c.queued.turn) {
+			break
+		}
+		reuse++
+	}
+	var snap []*transcript.Turn
+	if reuse == len(c.turns) && reuse == len(c.turnsSnap) {
+		snap = c.turnsSnap
+	} else if reuse > 0 {
+		snap = make([]*transcript.Turn, len(c.turns))
+		copy(snap[:reuse], c.turnsSnap[:reuse])
+		if reuse < len(c.turns) {
+			copy(snap[reuse:], transcript.Clone(c.turns[reuse:]))
+		}
+	} else {
+		snap = transcript.Clone(c.turns)
+	}
+	c.turnsSnap = snap
+	c.turnsSnapSrc = append(c.turnsSnapSrc[:0], c.turns...)
+	c.turnsSnapRev = c.turnsRev
+	return snap
+}
+
+func (c *conversation) invalidateTurnsSnap() {
+	c.turnsSnap = nil
+	c.turnsSnapSrc = nil
+	c.turnsSnapRev = 0
+}
+
+// snapshotInto populates dst from c for State or StateSummary.
+func (h *Host) snapshotInto(dst *agio.Conversation, c *conversation, lastTurn *agio.TurnSummary, withTurns bool) {
 	model, effort, tier, m, ok := h.effectiveModel(c)
 	window := c.contextWindow
 	if ok && window == 0 {
@@ -148,23 +197,17 @@ func (h *Host) snapshot(c *conversation, withTurns bool) *agio.Conversation {
 	var queued []agio.QueuedMessage
 	if len(c.pending) > 0 {
 		queued = make([]agio.QueuedMessage, len(c.pending))
-		for i, m := range c.pending {
-			queued[i] = agio.QueuedMessage{ID: m.id, Text: m.text, Files: slices.Clone(m.files)}
+		for i, q := range c.pending {
+			queued[i] = agio.QueuedMessage{ID: q.id, Text: q.text, Files: slices.Clone(q.files)}
 		}
 	}
-	var lastTurn *agio.TurnSummary
-	if c.lastTurn != nil {
-		lt := *c.lastTurn
-		lastTurn = &lt
-	}
-	conv := &agio.Conversation{ID: c.id, Title: c.title, Dir: c.dir, Model: model, Effort: effort, Tier: tier,
+	*dst = agio.Conversation{ID: c.id, Title: c.title, Dir: c.dir, Model: model, Effort: effort, Tier: tier,
 		Cursor: c.cursor, Earlier: slices.Clone(c.earlier), Bound: c.bound, Starting: c.starting, Running: c.running, Loading: c.loading, Queued: queued, Err: c.err,
 		ContextTokens: c.contextTokens, ContextWindow: window, Created: c.created, Updated: c.updated,
 		TurnCount: c.turnCount, LastTurn: lastTurn, HistoryLoaded: c.loaded, TurnsRev: c.turnsRev}
 	if withTurns {
-		conv.Turns = transcript.Clone(c.turns)
+		dst.Turns = c.snapshotTurns()
 	}
-	return conv
 }
 
 // ConversationTurns implements agio.StateReader.
@@ -178,7 +221,7 @@ func (h *Host) ConversationTurns(id string, sinceRev uint64) (dir string, rev ui
 	if c.turnsRev == sinceRev {
 		return c.dir, c.turnsRev, nil, false, true
 	}
-	return c.dir, c.turnsRev, transcript.Clone(c.turns), true, true
+	return c.dir, c.turnsRev, c.snapshotTurns(), true, true
 }
 
 // LoadHistory implements agio.HistoryController.
@@ -229,6 +272,7 @@ func (h *Host) UnloadHistory(id string) {
 		c.hasSavedTurns = false
 	}
 	c.turns = nil
+	c.invalidateTurnsSnap()
 	c.loaded = false
 	c.loading = false
 	c.wantHistory = false
@@ -375,6 +419,7 @@ func (h *Host) loadHistory(c *conversation) {
 			// Live turns started before loading finished stay after history.
 			if len(turns) > 0 {
 				c.turns = append(turns, c.turns...)
+				c.invalidateTurnsSnap()
 			}
 			c.syncTurnMeta()
 			if len(turns) > 0 {
@@ -985,7 +1030,6 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 			return
 		}
 	}
-	now := h.opts.Now()
 	t := c.current
 	if t != nil && t.Replacing {
 		switch e.Type {
@@ -1023,6 +1067,7 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 			text, files = c.steered[idx].text, c.steered[idx].files
 			c.steered = slices.Delete(c.steered, idx, idx+1)
 		}
+		now := h.opts.Now()
 		// A steered message, or one the agent started on its own, starts a
 		// new visible turn.
 		if t != nil {
@@ -1043,7 +1088,7 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 		if t != nil && !t.Replacing {
 			if e.Time.IsZero() {
 				// The turn times a call's writing up to its report.
-				e.Time = now
+				e.Time = h.opts.Now()
 			}
 			t.Apply(e)
 			c.touchTurns()
@@ -1053,6 +1098,7 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 			c.title = e.Text
 		}
 	case agent.Settled:
+		now := h.opts.Now()
 		c.running = false
 		c.promptEcho = false
 		if c.steering == 0 {
@@ -1078,7 +1124,7 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 			c.promptEcho = false
 			if e.Time.IsZero() && (e.Type == agent.TextDelta || e.Type == agent.ThinkingDelta || e.Type == agent.StreamDelta) {
 				// The turn times how fast its reply streams.
-				e.Time = now
+				e.Time = h.opts.Now()
 			}
 			t.Apply(e)
 			c.touchTurns()

@@ -80,3 +80,28 @@ func TestPreviewPriorityAndNonStringFields(t *testing.T) {
 		t.Fatalf("Preview(array) = %q, want empty", got)
 	}
 }
+
+func TestPreviewScannerEdgeCases(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"case-insensitive", `{"FILE_PATH":"/a/b.go","description":"fallback"}`, "/a/b.go"},
+		{"escaped-string", `{"command":"echo \"hi\"\nnext"}`, `echo "hi" …`},
+		{"unicode-escape", `{"query":"foo\u0020bar"}`, "foo bar"},
+		{"escaped-key", `{"file\u005fpath":"/x/y.go"}`, "/x/y.go"},
+		{"duplicate-key-last-wins", `{"command":"first","command":"second"}`, "second"},
+		{"duplicate-key-overwritten-by-nonstring", `{"command":"first","command":123,"path":"ok.go"}`, "ok.go"},
+		{"empty-string-falls-through", `{"command":"","cmd":"","url":"https://example.com"}`, "https://example.com"},
+		{"nested-values-skipped", `{"meta":{"nested":[1,true,false,null,-3.14e+2,"{\"command\":\"fake\"}"]},"pattern":"*.go"}`, "*.go"},
+		{"trailing-garbage", `{"command":"ls"} trailing`, ""},
+		{"malformed-json", `{"command":"ls"`, ""},
+		{"empty-object", `{}`, ""},
+	}
+	for _, tc := range cases {
+		if got := Preview([]byte(tc.raw)); got != tc.want {
+			t.Errorf("%s: Preview(%s) = %q, want %q", tc.name, tc.raw, got, tc.want)
+		}
+	}
+}

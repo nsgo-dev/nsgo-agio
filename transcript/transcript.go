@@ -7,8 +7,11 @@ package transcript
 import (
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
+	"unsafe"
+	"weak"
 
 	"github.com/nsgo-dev/nsgo-agio/agent"
 )
@@ -103,6 +106,9 @@ func (t *Turn) Finish(status Status, now time.Time) {
 	}
 	for _, s := range t.Segments {
 		if s.Status == Running {
+			if (s.Kind == Text || s.Kind == Thinking) && s.Text != "" {
+				releaseSegmentBuf(s)
+			}
 			s.Status = t.Status
 			if t.Status == Completed {
 				s.Status = Completed
@@ -128,18 +134,24 @@ func (t *Turn) Apply(e agent.Event) {
 	switch e.Type {
 	case agent.TextDelta:
 		s := t.Segment(e.Segment, Text)
-		s.Text += e.Text
+		appendSegmentText(s, e.Text)
 		t.stream(e)
 	case agent.TextDone:
 		s := t.Segment(e.Segment, Text)
+		if s.Text != "" {
+			releaseSegmentBuf(s)
+		}
 		s.Text = e.Text
 		s.Status = Completed
 	case agent.ThinkingDelta:
 		s := t.Segment(e.Segment, Thinking)
-		s.Text += e.Text
+		appendSegmentText(s, e.Text)
 		t.stream(e)
 	case agent.ThinkingDone:
 		s := t.Segment(e.Segment, Thinking)
+		if s.Text != "" {
+			releaseSegmentBuf(s)
+		}
 		s.Text = e.Text
 		s.Status = Completed
 	case agent.StreamDelta:
@@ -179,6 +191,100 @@ func (t *Turn) Apply(e agent.Event) {
 			t.endStream()
 		}
 	}
+}
+
+const (
+	segBufShards = 16
+	segBufSlots  = 4
+)
+
+type segBufEntry struct {
+	seg weak.Pointer[Segment]
+	buf []byte
+}
+
+type segBufShard struct {
+	mu    sync.Mutex
+	next  int
+	slots [segBufSlots]segBufEntry
+}
+
+var segBufs [segBufShards]segBufShard
+
+func segShardIndex(s *Segment) uintptr {
+	p := uintptr(unsafe.Pointer(s))
+	return ((p >> 6) ^ (p >> 12)) & (segBufShards - 1)
+}
+
+// appendSegmentText appends delta to s.Text using a geometrically-growing byte
+// buffer tracked per active *Segment so streaming deltas stay amortized O(N)
+// without adding fields to Segment or mutating previously shared string prefixes.
+func appendSegmentText(s *Segment, delta string) {
+	if delta == "" {
+		return
+	}
+	if s.Text == "" {
+		s.Text = delta
+		return
+	}
+	sh := &segBufs[segShardIndex(s)]
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	for i := range sh.slots {
+		e := &sh.slots[i]
+		if e.seg.Value() == s {
+			if len(e.buf) == len(s.Text) && len(e.buf) > 0 && unsafe.StringData(s.Text) == unsafe.SliceData(e.buf) {
+				if len(e.buf)+len(delta) <= cap(e.buf) {
+					e.buf = append(e.buf, delta...)
+					s.Text = unsafe.String(unsafe.SliceData(e.buf), len(e.buf))
+					return
+				}
+				newCap := max(cap(e.buf)*2, len(e.buf)+len(delta), 256)
+				nb := make([]byte, len(e.buf)+len(delta), newCap)
+				copy(nb, e.buf)
+				copy(nb[len(e.buf):], delta)
+				e.buf = nb
+				s.Text = unsafe.String(unsafe.SliceData(nb), len(nb))
+				return
+			}
+			newCap := max(len(s.Text)+len(delta), 256)
+			nb := make([]byte, len(s.Text)+len(delta), newCap)
+			copy(nb, s.Text)
+			copy(nb[len(s.Text):], delta)
+			e.buf = nb
+			s.Text = unsafe.String(unsafe.SliceData(nb), len(nb))
+			return
+		}
+	}
+	slot := -1
+	for i := range sh.slots {
+		if sh.slots[i].seg.Value() == nil {
+			slot = i
+			break
+		}
+	}
+	if slot < 0 {
+		slot = sh.next
+		sh.next = (sh.next + 1) & (segBufSlots - 1)
+	}
+	newCap := max(len(s.Text)+len(delta), 256)
+	nb := make([]byte, len(s.Text)+len(delta), newCap)
+	copy(nb, s.Text)
+	copy(nb[len(s.Text):], delta)
+	sh.slots[slot] = segBufEntry{seg: weak.Make(s), buf: nb}
+	s.Text = unsafe.String(unsafe.SliceData(nb), len(nb))
+}
+
+func releaseSegmentBuf(s *Segment) {
+	sh := &segBufs[segShardIndex(s)]
+	sh.mu.Lock()
+	for i := range sh.slots {
+		if sh.slots[i].seg.Value() == s {
+			sh.slots[i] = segBufEntry{}
+			break
+		}
+	}
+	sh.mu.Unlock()
 }
 
 // Stream counts a model call's streamed text, ASCII bytes and other characters apart, from when it began; it clears when the agent reports the call's output and when the turn settles.
@@ -234,22 +340,103 @@ func (t *Turn) endStream() { t.Stream = Stream{} }
 
 // FromHistory rebuilds settled turns from a saved conversation.
 func FromHistory(events []agent.Event) []*Turn {
-	var turns []*Turn
+	if len(events) == 0 {
+		return nil
+	}
+	numTurns := 0
+	segEst := 0
+	for i := range events {
+		switch events[i].Type {
+		case agent.UserMessage:
+			numTurns++
+		case agent.ToolStart, agent.TextDone, agent.ThinkingDone:
+			segEst++
+		}
+	}
+	if events[0].Type != agent.UserMessage {
+		numTurns++
+	}
+	turns := make([]*Turn, 0, numTurns)
+	turnsSlab := make([]Turn, numTurns)
+	turnIdx := 0
+	var segsSlab []Segment
+	segIdx := 0
+	if segEst > 0 {
+		segsSlab = make([]Segment, segEst)
+	}
+	allocSeg := func(t *Turn, id, kind string) *Segment {
+		for i := len(t.Segments) - 1; i >= 0; i-- {
+			if s := t.Segments[i]; s.ID == id {
+				return s
+			}
+		}
+		var s *Segment
+		if segIdx < len(segsSlab) {
+			s = &segsSlab[segIdx]
+			segIdx++
+			*s = Segment{ID: id, Kind: kind, Status: Running}
+		} else {
+			s = &Segment{ID: id, Kind: kind, Status: Running}
+		}
+		t.Segments = append(t.Segments, s)
+		return s
+	}
+
 	var current *Turn
-	for i, e := range events {
+	for i := range events {
+		e := events[i]
 		if e.Type == agent.UserMessage {
 			if current != nil {
 				current.Finish(Completed, current.Ended)
 			}
-			current = &Turn{ID: "history-" + strconv.Itoa(i), Prompt: e.Text, Status: Running, Started: e.Time}
+			t := &turnsSlab[turnIdx]
+			turnIdx++
+			*t = Turn{ID: "history-" + strconv.Itoa(i), Prompt: e.Text, Status: Running, Started: e.Time}
+			current = t
 			turns = append(turns, current)
 			continue
 		}
 		if current == nil {
-			current = &Turn{ID: "history-" + strconv.Itoa(i), Status: Running}
+			t := &turnsSlab[turnIdx]
+			turnIdx++
+			*t = Turn{ID: "history-" + strconv.Itoa(i), Status: Running}
+			current = t
 			turns = append(turns, current)
 		}
-		current.Apply(e)
+		switch e.Type {
+		case agent.TextDone:
+			s := allocSeg(current, e.Segment, Text)
+			s.Text = e.Text
+			s.Status = Completed
+		case agent.ThinkingDone:
+			s := allocSeg(current, e.Segment, Thinking)
+			s.Text = e.Text
+			s.Status = Completed
+		case agent.ToolStart:
+			s := allocSeg(current, e.Segment, Tool)
+			if e.Tool != "" {
+				s.Tool = e.Tool
+			}
+			if e.Preview != "" {
+				s.Preview = e.Preview
+			}
+		case agent.ToolEnd:
+			s := allocSeg(current, e.Segment, Tool)
+			if s.Tool == "" {
+				s.Tool = e.Tool
+			}
+			if e.Text != "" {
+				s.Text = BoundOutput(e.Text)
+			}
+			s.Status = Completed
+			if e.Failed {
+				s.Status = Failed
+			}
+		case agent.ToolOutput:
+			allocSeg(current, e.Segment, Tool).Text = BoundOutput(e.Text)
+		default:
+			current.Apply(e)
+		}
 		if !e.Time.IsZero() {
 			current.Ended = e.Time
 		}

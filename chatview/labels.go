@@ -14,202 +14,265 @@ import (
 	"github.com/nsgo-dev/nsgo/ui/chat"
 )
 
-// activityKind maps tool names, which drivers align with pi's built-in
-// tools, to the kinds activities are grouped and counted by.
-func activityKind(s *transcript.Segment) string {
-	if s.Kind == transcript.Thinking {
-		return "think"
-	}
-	switch s.Tool {
-	case "bash":
-		return "run"
-	case "read":
-		return "read"
-	case "edit", "write":
-		return "edit"
-	case "grep", "find", "web_search":
-		return "search"
-	case "ls":
-		return "list"
-	}
-	switch {
-	case strings.EqualFold(s.Tool, "bash"):
-		return "run"
-	case strings.EqualFold(s.Tool, "read"):
-		return "read"
-	case strings.EqualFold(s.Tool, "edit"), strings.EqualFold(s.Tool, "write"):
-		return "edit"
-	case strings.EqualFold(s.Tool, "grep"), strings.EqualFold(s.Tool, "find"), strings.EqualFold(s.Tool, "web_search"):
-		return "search"
-	case strings.EqualFold(s.Tool, "ls"):
-		return "list"
-	}
-	return "tool"
-}
-
 const (
-	kindRun = iota
+	kindRun uint8 = iota
 	kindRead
 	kindEdit
 	kindSearch
 	kindList
 	kindTool
 	kindCount
+	kindThink = kindCount
+	kindTotal = kindThink + 1
 )
 
-var kindNames = [kindCount]string{"run", "read", "edit", "search", "list", "tool"}
-
-func activityKindIndex(kind string) int {
-	switch kind {
-	case "run":
+// activityKindID maps tool names, which drivers align with pi's built-in
+// tools, to the compact kind IDs activities are grouped and counted by.
+func activityKindID(s *transcript.Segment) uint8 {
+	if s.Kind == transcript.Thinking {
+		return kindThink
+	}
+	switch s.Tool {
+	case "bash":
 		return kindRun
 	case "read":
 		return kindRead
-	case "edit":
+	case "edit", "write":
 		return kindEdit
-	case "search":
+	case "grep", "find", "web_search":
 		return kindSearch
-	case "list":
+	case "ls":
 		return kindList
-	default:
-		return kindTool
 	}
+	switch len(s.Tool) {
+	case 2:
+		if strings.EqualFold(s.Tool, "ls") {
+			return kindList
+		}
+	case 4:
+		switch {
+		case strings.EqualFold(s.Tool, "bash"):
+			return kindRun
+		case strings.EqualFold(s.Tool, "read"):
+			return kindRead
+		case strings.EqualFold(s.Tool, "edit"):
+			return kindEdit
+		case strings.EqualFold(s.Tool, "grep"), strings.EqualFold(s.Tool, "find"):
+			return kindSearch
+		}
+	case 5:
+		if strings.EqualFold(s.Tool, "write") {
+			return kindEdit
+		}
+	case 10:
+		if strings.EqualFold(s.Tool, "web_search") {
+			return kindSearch
+		}
+	}
+	return kindTool
 }
 
-func actionName(m locales.Messages, kind string) string {
+func actionNameByID(m locales.Messages, kind uint8) string {
 	switch kind {
-	case "think":
+	case kindThink:
 		return m.ActionThink()
-	case "run":
+	case kindRun:
 		return m.ActionRun()
-	case "read":
+	case kindRead:
 		return m.ActionRead()
-	case "edit":
+	case kindEdit:
 		return m.ActionEdit()
-	case "search":
+	case kindSearch:
 		return m.ActionSearch()
-	case "list":
+	case kindList:
 		return m.ActionList()
+	default:
+		return m.ActionTool()
 	}
-	return m.ActionTool()
 }
 
-func activityCount(m locales.Messages, kind string, count int) string {
+func activityCountByID(m locales.Messages, kind uint8, count int) string {
 	switch kind {
-	case "run":
+	case kindRun:
 		return m.CountRun(count)
-	case "read":
+	case kindRead:
 		return m.CountRead(count)
-	case "edit":
+	case kindEdit:
 		return m.CountEdit(count)
-	case "search":
+	case kindSearch:
 		return m.CountSearch(count)
-	case "list":
+	case kindList:
 		return m.CountList(count)
+	default:
+		return m.CountTool(count)
 	}
-	return m.CountTool(count)
-}
-
-// groupTitle summarizes a group, such as "Ran 2 commands · 1 file read".
-func groupTitle(m locales.Messages, group []*transcript.Segment, running bool) string {
-	var counts [kindCount]int
-	var order [kindCount]uint8
-	nOrder := 0
-	pending := false
-	for _, s := range group {
-		kind := activityKind(s)
-		if kind == "think" {
-			continue // reasoning is not something the agent ran
-		}
-		idx := activityKindIndex(kind)
-		if counts[idx] == 0 {
-			order[nOrder] = uint8(idx)
-			nOrder++
-		}
-		counts[idx]++
-		pending = pending || s.Status == transcript.Running
-	}
-	if nOrder == 0 {
-		return m.Thought()
-	}
-	var activities string
-	if nOrder == 1 {
-		idx := order[0]
-		activities = activityCount(m, kindNames[idx], counts[idx])
-	} else {
-		var b strings.Builder
-		for i := range nOrder {
-			if i > 0 {
-				b.WriteString(" · ")
-			}
-			idx := order[i]
-			b.WriteString(activityCount(m, kindNames[idx], counts[idx]))
-		}
-		activities = b.String()
-	}
-	if running && pending {
-		return m.Running(activities)
-	}
-	return m.Ran(activities)
 }
 
 // steps groups consecutive thinking and tool segments into activity
 // groups; intermediate assistant text stays prose between them.
 func steps(m locales.Messages, t *transcript.Turn, markdown func(text string) chat.View) []chat.Step {
+	segs := t.Segments
+	if len(segs) == 0 {
+		return nil
+	}
 	final := t.Final()
 	running := t.Status == transcript.Running
-	var out []chat.Step
-	var group []*transcript.Segment
-	flush := func() {
-		if len(group) == 0 {
-			return
-		}
-		acts := make([]chat.Activity, len(group))
-		for i, s := range group {
-			acts[i] = activity(m, s)
-		}
-		out = append(out, chat.Step{ID: "g-" + group[0].ID, Title: groupTitle(m, group, running), Activities: acts})
-		group = group[:0]
-	}
-	for _, s := range t.Segments {
+
+	totalSteps := 0
+	totalActs := 0
+	inGroup := false
+	for _, s := range segs {
 		if s == final {
 			continue
 		}
 		if s.Kind == transcript.Text {
-			flush()
+			if inGroup {
+				totalSteps++
+				inGroup = false
+			}
+			totalSteps++
+		} else {
+			inGroup = true
+			totalActs++
+		}
+	}
+	if inGroup {
+		totalSteps++
+	}
+	if totalSteps == 0 {
+		return nil
+	}
+
+	out := make([]chat.Step, 0, totalSteps)
+	var actsBuf []chat.Activity
+	if totalActs > 0 {
+		actsBuf = make([]chat.Activity, totalActs)
+	}
+	actOff := 0
+
+	// Cache per-kind action labels and singular count labels for this call.
+	var actionNames [kindTotal]string
+	var actionSet [kindTotal]bool
+	getAction := func(kind uint8) string {
+		if !actionSet[kind] {
+			actionNames[kind] = actionNameByID(m, kind)
+			actionSet[kind] = true
+		}
+		return actionNames[kind]
+	}
+	var countCache [kindCount][3]string
+	var countCacheSet [kindCount][3]bool
+	getCount := func(kind uint8, n int) string {
+		if n >= 1 && n <= 3 {
+			if !countCacheSet[kind][n-1] {
+				countCache[kind][n-1] = activityCountByID(m, kind, n)
+				countCacheSet[kind][n-1] = true
+			}
+			return countCache[kind][n-1]
+		}
+		return activityCountByID(m, kind, n)
+	}
+
+	var titleBuf strings.Builder
+	var counts [kindCount]int
+	var order [kindCount]uint8
+	nOrder := 0
+	pending := false
+	groupStart := -1
+	groupLen := 0
+
+	flush := func(isLast bool) {
+		if groupLen == 0 {
+			return
+		}
+		acts := actsBuf[actOff-groupLen : actOff : actOff]
+		var title string
+		if isLast && running && segs[len(segs)-1].Kind != transcript.Text {
+			last := segs[len(segs)-1]
+			if last.Kind == transcript.Thinking {
+				title = m.ThinkingStatus()
+			} else {
+				lastAct := acts[len(acts)-1]
+				title = strings.TrimSpace(lastAct.Action + " " + lastAct.Detail)
+			}
+		} else if nOrder == 0 {
+			title = m.Thought()
+		} else {
+			var activities string
+			if nOrder == 1 {
+				idx := order[0]
+				activities = getCount(idx, counts[idx])
+			} else {
+				titleBuf.Reset()
+				for i := range nOrder {
+					if i > 0 {
+						titleBuf.WriteString(" · ")
+					}
+					idx := order[i]
+					titleBuf.WriteString(getCount(idx, counts[idx]))
+				}
+				activities = titleBuf.String()
+			}
+			if running && pending {
+				title = m.Running(activities)
+			} else {
+				title = m.Ran(activities)
+			}
+		}
+		out = append(out, chat.Step{ID: "g-" + segs[groupStart].ID, Title: title, Activities: acts})
+		counts = [kindCount]int{}
+		nOrder = 0
+		pending = false
+		groupStart = -1
+		groupLen = 0
+	}
+
+	for i, s := range segs {
+		if s == final {
+			continue
+		}
+		if s.Kind == transcript.Text {
+			flush(false)
 			out = append(out, chat.Step{ID: s.ID, Message: markdown(s.Text)})
 			continue
 		}
-		group = append(group, s)
-	}
-	flush()
-	if n := len(out); n > 0 && running && len(out[n-1].Activities) > 0 {
-		// A live group shows the latest activity as its title.
-		if last := t.Segments[len(t.Segments)-1]; last.Kind != transcript.Text {
-			out[n-1].Title = liveTitle(m, last)
+		if groupStart < 0 {
+			groupStart = i
 		}
+		kind := activityKindID(s)
+		if kind != kindThink {
+			if counts[kind] == 0 {
+				order[nOrder] = kind
+				nOrder++
+			}
+			counts[kind]++
+			pending = pending || s.Status == transcript.Running
+		}
+		actsBuf[actOff] = buildActivity(s, kind, getAction(kind))
+		actOff++
+		groupLen++
 	}
+	flush(true)
 	return out
 }
 
-func activity(m locales.Messages, s *transcript.Segment) chat.Activity {
-	kind := activityKind(s)
-	act := chat.Activity{ID: s.ID, Action: actionName(m, kind), Status: chatStatus(s.Status)}
+func buildActivity(s *transcript.Segment, kind uint8, action string) chat.Activity {
+	act := chat.Activity{ID: s.ID, Action: action, Status: chatStatus(s.Status)}
 	body := s.Text
 	switch kind {
-	case "think":
+	case kindThink:
 		act.Icon, act.Detail = lucide.Brain, agent.FirstLine(s.Text)
 		act.Content = func(*core.Scope) core.Node { return segmentBody(body, false) }
 		return act
-	case "run":
+	case kindRun:
 		act.Icon, act.Detail = lucide.Terminal, s.Preview
-	case "read":
+	case kindRead:
 		act.Icon, act.Detail = lucide.FileText, pathBase(s.Preview)
-	case "edit":
+	case kindEdit:
 		act.Icon, act.Detail = lucide.FilePen, pathBase(s.Preview)
-	case "search":
+	case kindSearch:
 		act.Icon, act.Detail = lucide.Search, s.Preview
-	case "list":
+	case kindList:
 		act.Icon, act.Detail = lucide.FolderOpen, s.Preview
 	default:
 		act.Icon, act.Detail = lucide.Wrench, strings.TrimSpace(s.Tool+" "+s.Preview)
@@ -219,6 +282,11 @@ func activity(m locales.Messages, s *transcript.Segment) chat.Activity {
 		act.Content = func(*core.Scope) core.Node { return segmentBody(body, true) }
 	}
 	return act
+}
+
+func activity(m locales.Messages, s *transcript.Segment) chat.Activity {
+	kind := activityKindID(s)
+	return buildActivity(s, kind, actionNameByID(m, kind))
 }
 
 func liveTitle(m locales.Messages, s *transcript.Segment) string {

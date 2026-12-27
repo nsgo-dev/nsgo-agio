@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -17,29 +18,36 @@ const (
 	maxPooledBuf = 256 << 10
 )
 
+type pooledEncoder struct {
+	buf *bytes.Buffer
+	enc *json.Encoder
+}
+
 var encodePool = sync.Pool{
-	New: func() any { return bytes.NewBuffer(make([]byte, 0, 1024)) },
+	New: func() any {
+		buf := bytes.NewBuffer(make([]byte, 0, 1024))
+		return &pooledEncoder{buf: buf, enc: json.NewEncoder(buf)}
+	},
 }
 
-func getEncodeBuf() *bytes.Buffer {
-	buf := encodePool.Get().(*bytes.Buffer)
-	buf.Reset()
-	return buf
+func getEncoder() *pooledEncoder {
+	pe := encodePool.Get().(*pooledEncoder)
+	pe.buf.Reset()
+	return pe
 }
 
-func putEncodeBuf(buf *bytes.Buffer) {
-	if buf.Cap() <= maxPooledBuf {
-		encodePool.Put(buf)
+func putEncoder(pe *pooledEncoder) {
+	if pe.buf.Cap() <= maxPooledBuf {
+		encodePool.Put(pe)
 	}
 }
 
-// encodeJSON marshals v into buf without a trailing newline.
-func encodeJSON(buf *bytes.Buffer, v any) ([]byte, error) {
-	enc := json.NewEncoder(buf)
-	if err := enc.Encode(v); err != nil {
+// encodeJSON marshals v into pe without a trailing newline.
+func encodeJSON(pe *pooledEncoder, v any) ([]byte, error) {
+	if err := pe.enc.Encode(v); err != nil {
 		return nil, err
 	}
-	b := buf.Bytes()
+	b := pe.buf.Bytes()
 	if len(b) > 0 && b[len(b)-1] == '\n' {
 		b = b[:len(b)-1]
 	}
@@ -102,6 +110,7 @@ type Peer struct {
 	next    uint64
 	pending map[uint64]chan Message
 	err     error
+	closed  atomic.Bool
 	done    chan struct{}
 }
 
@@ -137,6 +146,7 @@ func (p *Peer) fail(err error) {
 		return
 	}
 	p.err = err
+	p.closed.Store(true)
 	pending := p.pending
 	p.pending = nil
 	p.mu.Unlock()
@@ -182,21 +192,21 @@ func (p *Peer) dispatch(m Message) {
 		var once sync.Once
 		p.handler.Request(m.Method, m.Params, func(result any, err error) {
 			once.Do(func() {
-				buf := getEncodeBuf()
-				defer putEncodeBuf(buf)
+				pe := getEncoder()
+				defer putEncoder(pe)
 				var data []byte
 				if err != nil {
 					msg := err.Error()
 					if msg == "" {
 						msg = "error"
 					}
-					data, _ = encodeJSON(buf, wireReply{ID: m.ID, Error: msg})
+					data, _ = encodeJSON(pe, wireReply{ID: m.ID, Error: msg})
 				} else {
 					var encErr error
-					data, encErr = encodeJSON(buf, wireReply{ID: m.ID, Result: result})
+					data, encErr = encodeJSON(pe, wireReply{ID: m.ID, Result: result})
 					if encErr != nil {
-						buf.Reset()
-						data, _ = encodeJSON(buf, wireReply{ID: m.ID, Error: encErr.Error()})
+						pe.buf.Reset()
+						data, _ = encodeJSON(pe, wireReply{ID: m.ID, Error: encErr.Error()})
 					}
 				}
 				p.writeFrame(frameMessage, nil, data)
@@ -255,17 +265,17 @@ func (p *Peer) send(method string, params any) (uint64, <-chan Message, error) {
 	id := p.next
 	p.pending[id] = ch
 	p.mu.Unlock()
-	buf := getEncodeBuf()
-	data, err := encodeJSON(buf, wireCall{ID: id, Method: method, Params: params})
+	pe := getEncoder()
+	data, err := encodeJSON(pe, wireCall{ID: id, Method: method, Params: params})
 	if err != nil {
-		putEncodeBuf(buf)
+		putEncoder(pe)
 		p.mu.Lock()
 		delete(p.pending, id)
 		p.mu.Unlock()
 		return 0, nil, err
 	}
 	err = p.writeFrame(frameMessage, nil, data)
-	putEncodeBuf(buf)
+	putEncoder(pe)
 	if err != nil {
 		p.mu.Lock()
 		delete(p.pending, id)
@@ -296,9 +306,9 @@ func (e *RemoteError) Error() string { return e.Message }
 
 // Notify sends an event.
 func (p *Peer) Notify(method string, params any) error {
-	buf := getEncodeBuf()
-	defer putEncodeBuf(buf)
-	data, err := encodeJSON(buf, wireCall{Method: method, Params: params})
+	pe := getEncoder()
+	defer putEncoder(pe)
+	data, err := encodeJSON(pe, wireCall{Method: method, Params: params})
 	if err != nil {
 		return err
 	}
@@ -315,8 +325,8 @@ func (p *Peer) WriteStream(id uint64, data []byte) error {
 func (p *Peer) writeFrame(kind byte, head, body []byte) error {
 	p.wmu.Lock()
 	defer p.wmu.Unlock()
-	if err := p.Err(); err != nil {
-		return err
+	if p.closed.Load() {
+		return p.Err()
 	}
 	var prefix [5]byte
 	binary.BigEndian.PutUint32(prefix[:4], uint32(len(head)+len(body)))

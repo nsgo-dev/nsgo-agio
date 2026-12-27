@@ -49,13 +49,32 @@ func (c *Content) UnmarshalJSON(data []byte) error {
 
 // Text joins the text blocks.
 func (c Content) Text() string {
-	var parts []string
-	for _, b := range c {
-		if b.Type == "text" && b.Text != "" {
-			parts = append(parts, b.Text)
+	var first string
+	var b strings.Builder
+	count := 0
+	for i := range c {
+		if c[i].Type == "text" && c[i].Text != "" {
+			switch count {
+			case 0:
+				first = c[i].Text
+			case 1:
+				b.WriteString(first)
+				b.WriteByte('\n')
+				b.WriteString(c[i].Text)
+			default:
+				b.WriteByte('\n')
+				b.WriteString(c[i].Text)
+			}
+			count++
 		}
 	}
-	return strings.Join(parts, "\n")
+	if count == 1 {
+		return first
+	}
+	if count > 1 {
+		return b.String()
+	}
+	return ""
 }
 
 // Usage is provider-reported token usage.

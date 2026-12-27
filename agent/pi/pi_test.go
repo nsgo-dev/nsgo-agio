@@ -372,3 +372,39 @@ func TestTranslateStreamsToolCallDeltasAndPopulatesUsageTokensAndGenerating(t *t
 		t.Fatalf("history turn = %+v, want Input=500 Cached=400 Output=25 Generating=0", turns)
 	}
 }
+
+func TestParseSessionEventsNoStaleReuseAndMultiBlockText(t *testing.T) {
+	lines := []string{
+		`{"type":"session","version":3,"id":"s","cwd":"/tmp"}`,
+		`{"type":"message","id":"u1","parentId":null,"message":{"role":"user","content":[{"type":"text","text":"part1"},{"type":"text","text":"part2"}],"timestamp":1000}}`,
+		`{"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","content":[{"type":"toolCall","id":"tc1","name":"edit","arguments":{"file_path":"/a/b.go","content":"big"}}],"usage":{"input":10,"output":5,"cacheRead":20,"cacheWrite":5},"timestamp":2000}}`,
+		`{"type":"message","id":"tr1","parentId":"a1","message":{"role":"toolResult","toolCallId":"tc1","toolName":"edit","isError":true,"content":[{"type":"text","text":"fail1"},{"type":"text","text":"fail2"}]}}`,
+		`{"type":"message","id":"a2","parentId":"tr1","message":{"role":"assistant","content":[{"type":"text","text":"ok"}],"stopReason":"error","errorMessage":"boom","timestamp":3000}}`,
+		`{"type":"message","id":"tr2","parentId":"a2","message":{"role":"toolResult","toolCallId":"tc2","toolName":"bash","content":"clean"}}`,
+	}
+	events, err := parseSessionEvents(strings.NewReader(strings.Join(lines, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 7 {
+		t.Fatalf("len(events) = %d, want 7: %+v", len(events), events)
+	}
+	if events[0].Text != "part1\npart2" {
+		t.Fatalf("events[0] = %+v", events[0])
+	}
+	if events[1].Type != agent.ToolStart || events[1].Preview != "/a/b.go" {
+		t.Fatalf("events[1] = %+v", events[1])
+	}
+	if events[2].Type != agent.Usage || events[2].Tokens != 40 || events[2].Input != 35 || events[2].Cached != 20 || events[2].Output != 5 {
+		t.Fatalf("events[2] = %+v", events[2])
+	}
+	if events[3].Type != agent.ToolEnd || !events[3].Failed || events[3].Text != "fail1\nfail2" {
+		t.Fatalf("events[3] = %+v", events[3])
+	}
+	if events[4].Type != agent.TextDone || events[4].Text != "ok" || events[5].Type != agent.Error || events[5].Text != "boom" {
+		t.Fatalf("events[4..5] = %+v %+v", events[4], events[5])
+	}
+	if events[6].Type != agent.ToolEnd || events[6].Failed || events[6].Text != "clean" {
+		t.Fatalf("events[6] = %+v", events[6])
+	}
+}
