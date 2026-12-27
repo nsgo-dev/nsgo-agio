@@ -257,11 +257,11 @@ func (c *responsesClient) handleBadRequest(key modelKey, req chatRequest, ae *ap
 		c.noReasoningSum[key] = true
 		return true
 	}
-	if !c.noReasoning[key] && strings.TrimSpace(req.Effort) != "" && !ae.isReasoningError() && strings.Contains(low, "reasoning") {
+	if off := thinkingKey(key, req.Effort); !c.noReasoning[off] && strings.TrimSpace(req.Effort) != "" && !ae.isReasoningError() && strings.Contains(low, "reasoning") {
 		if c.noReasoning == nil {
 			c.noReasoning = map[modelKey]bool{}
 		}
-		c.noReasoning[key] = true
+		c.noReasoning[off] = true
 		return true
 	}
 	return false
@@ -269,7 +269,7 @@ func (c *responsesClient) handleBadRequest(key modelKey, req chatRequest, ae *ap
 
 func (c *responsesClient) buildPayload(key modelKey, req chatRequest, forWS bool) map[string]any {
 	c.mu.Lock()
-	noReasoning := c.noReasoning[key]
+	noReasoning := c.noReasoning[thinkingKey(key, req.Effort)]
 	noSummary := c.noReasoningSum[key]
 	noTier := c.noServiceTier[key]
 	noInclude := c.noIncludeEncrypt[key]
@@ -307,9 +307,13 @@ func (c *responsesClient) buildPayload(key modelKey, req chatRequest, forWS bool
 		}
 		payload["tools"] = tools
 	}
-	if effort := strings.ToLower(strings.TrimSpace(req.Effort)); effort != "" && effort != "off" && effort != "none" && !noReasoning {
+	if effort := strings.ToLower(strings.TrimSpace(req.Effort)); effort != "" && !noReasoning {
+		off := thinkingOff(effort)
+		if off {
+			effort = "none"
+		}
 		r := map[string]any{"effort": effort}
-		if !noSummary {
+		if !off && !noSummary {
 			r["summary"] = "auto"
 		}
 		payload["reasoning"] = r
