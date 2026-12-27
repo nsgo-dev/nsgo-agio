@@ -93,30 +93,74 @@ type taskGroup struct {
 // taskGroups are the running tasks, then the others by period, most
 // recently active first; drafts are left out and empty groups too.
 func taskGroups(msgs locales.Messages, s agio.State, now time.Time) []taskGroup {
-	list := make([]*agio.Conversation, 0, len(s.Conversations))
-	for _, c := range s.Conversations {
-		if !draft(c) {
-			list = append(list, c)
-		}
-	}
-	if len(list) == 0 {
+	if len(s.Conversations) == 0 {
 		return nil
 	}
-	slices.SortStableFunc(list, func(x, y *agio.Conversation) int { return lastActive(y).Compare(lastActive(x)) })
-	groups := make([]taskGroup, 1+len(periods))
-	groups[0] = taskGroup{key: "running", title: msgs.RunningTasks()}
-	for i, p := range periods {
-		groups[1+i] = taskGroup{key: p.key, title: p.name(msgs)}
-	}
+	const numBuckets = 6 // running + 5 periods
 	cutoffs := periodCutoffs(now)
-	for _, c := range list {
-		i := 0
-		if !running(c) {
-			i = 1 + periodOfWithCutoffs(cutoffs, lastActive(c))
+	var counts [numBuckets]int
+	var lastTime [numBuckets]time.Time
+	var unsorted [numBuckets]bool
+	total := 0
+	for _, c := range s.Conversations {
+		if draft(c) {
+			continue
 		}
-		groups[i].tasks = append(groups[i].tasks, c)
+		at := lastActive(c)
+		b := 0
+		if !running(c) {
+			b = 1 + periodOfWithCutoffs(cutoffs, at)
+		}
+		if counts[b] > 0 && at.After(lastTime[b]) {
+			unsorted[b] = true
+		}
+		lastTime[b] = at
+		counts[b]++
+		total++
 	}
-	return slices.DeleteFunc(groups, func(g taskGroup) bool { return len(g.tasks) == 0 })
+	if total == 0 {
+		return nil
+	}
+	nonEmpty := 0
+	var starts [numBuckets]int
+	off := 0
+	for b := range numBuckets {
+		starts[b] = off
+		if counts[b] > 0 {
+			nonEmpty++
+			off += counts[b]
+		}
+	}
+	slab := make([]*agio.Conversation, total)
+	cursor := starts
+	for _, c := range s.Conversations {
+		if draft(c) {
+			continue
+		}
+		b := 0
+		if !running(c) {
+			b = 1 + periodOfWithCutoffs(cutoffs, lastActive(c))
+		}
+		slab[cursor[b]] = c
+		cursor[b]++
+	}
+	out := make([]taskGroup, 0, nonEmpty)
+	for b := range numBuckets {
+		if counts[b] == 0 {
+			continue
+		}
+		tasks := slab[starts[b] : starts[b]+counts[b] : starts[b]+counts[b]]
+		if unsorted[b] {
+			slices.SortStableFunc(tasks, func(x, y *agio.Conversation) int { return lastActive(y).Compare(lastActive(x)) })
+		}
+		if b == 0 {
+			out = append(out, taskGroup{key: "running", title: msgs.RunningTasks(), tasks: tasks})
+		} else {
+			p := periods[b-1]
+			out = append(out, taskGroup{key: p.key, title: p.name(msgs), tasks: tasks})
+		}
+	}
+	return out
 }
 
 // sidebar lists the tasks in collapsible groups with their counts, none
