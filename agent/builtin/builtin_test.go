@@ -622,8 +622,8 @@ func TestStreamOptionsAndReasoningEffortFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.Text != "ok" || attempts.Load() != 3 || !cli.streamOptionsDisabled(mc) || !cli.reasoningEffortDisabled(mc) {
-		t.Fatalf("resp=%+v attempts=%d flags=%v/%v", resp, attempts.Load(), cli.streamOptionsDisabled(mc), cli.reasoningEffortDisabled(mc))
+	if resp.Text != "ok" || attempts.Load() != 3 || !cli.streamOptionsDisabled(mc) || !cli.reasoningEffortDisabled(mc, "high") {
+		t.Fatalf("resp=%+v attempts=%d flags=%v/%v", resp, attempts.Load(), cli.streamOptionsDisabled(mc), cli.reasoningEffortDisabled(mc, "high"))
 	}
 }
 
