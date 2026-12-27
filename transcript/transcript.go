@@ -5,7 +5,7 @@
 package transcript
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -55,8 +55,9 @@ type Turn struct {
 	Started  time.Time  `json:"started,omitzero"`
 	Ended    time.Time  `json:"ended,omitzero"`
 	Err      string     `json:"err,omitempty"`
-	// Input and Output are the tokens its model calls read and wrote, as far as the agent reports them. Generating is how long the model took to write the Paced part of Output, from each call's first output to its end; calls whose writing could not be timed, such as one that arrived all at once, are left out of both.
+	// Input and Output are the tokens its model calls read and wrote, as far as the agent reports them, and Cached is the part of Input that came from a prompt cache. Generating is how long the model took to write the Paced part of Output, from each call's first output to its end; calls whose writing could not be timed, such as one that arrived all at once, are left out of both.
 	Input      int64         `json:"input,omitempty"`
+	Cached     int64         `json:"cached,omitempty"`
 	Output     int64         `json:"output,omitempty"`
 	Paced      int64         `json:"paced,omitempty"`
 	Generating time.Duration `json:"generating,omitempty"`
@@ -74,8 +75,8 @@ func New(id, prompt string, files []string, now time.Time) *Turn {
 
 // Segment returns the segment id, adding it with kind when it is new.
 func (t *Turn) Segment(id, kind string) *Segment {
-	for _, s := range t.Segments {
-		if s.ID == id {
+	for i := len(t.Segments) - 1; i >= 0; i-- {
+		if s := t.Segments[i]; s.ID == id {
 			return s
 		}
 	}
@@ -141,6 +142,8 @@ func (t *Turn) Apply(e agent.Event) {
 		s := t.Segment(e.Segment, Thinking)
 		s.Text = e.Text
 		s.Status = Completed
+	case agent.StreamDelta:
+		t.stream(e)
 	case agent.ToolStart:
 		s := t.Segment(e.Segment, Tool)
 		if e.Tool != "" {
@@ -169,6 +172,7 @@ func (t *Turn) Apply(e agent.Event) {
 		t.Status = Cancelled
 	case agent.Usage:
 		t.Input += e.Input
+		t.Cached += e.Cached
 		t.Output += e.Output
 		if e.Output != 0 {
 			t.pace(e)
@@ -210,13 +214,20 @@ func (t *Turn) stream(e agent.Event) {
 	if t.Stream.Since.IsZero() {
 		t.Stream.Since = e.Time
 	}
-	for _, r := range e.Text {
-		if r < utf8.RuneSelf {
-			t.Stream.Bytes++
-		} else {
-			t.Stream.Runes++
+	text := e.Text
+	var ascii, nonASCII int64
+	for i := 0; i < len(text); {
+		if text[i] < utf8.RuneSelf {
+			ascii++
+			i++
+			continue
 		}
+		_, size := utf8.DecodeRuneInString(text[i:])
+		nonASCII++
+		i += size
 	}
+	t.Stream.Bytes += ascii
+	t.Stream.Runes += nonASCII
 }
 
 func (t *Turn) endStream() { t.Stream = Stream{} }
@@ -230,12 +241,12 @@ func FromHistory(events []agent.Event) []*Turn {
 			if current != nil {
 				current.Finish(Completed, current.Ended)
 			}
-			current = &Turn{ID: fmt.Sprintf("history-%d", i), Prompt: e.Text, Status: Running, Started: e.Time}
+			current = &Turn{ID: "history-" + strconv.Itoa(i), Prompt: e.Text, Status: Running, Started: e.Time}
 			turns = append(turns, current)
 			continue
 		}
 		if current == nil {
-			current = &Turn{ID: fmt.Sprintf("history-%d", i), Status: Running}
+			current = &Turn{ID: "history-" + strconv.Itoa(i), Status: Running}
 			turns = append(turns, current)
 		}
 		current.Apply(e)

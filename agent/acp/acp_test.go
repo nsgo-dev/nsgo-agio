@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/transcript"
 )
 
 // TestMain runs the test binary as a fake ACP agent when asked to.
@@ -515,18 +516,20 @@ func TestSessionStreamsApprovesAndCancels(t *testing.T) {
 	events := r.wait(t, 1)
 	var got []string
 	for _, e := range events {
-		got = append(got, fmt.Sprintf("%s %s %s %s %s %d/%d", e.Type, e.Segment, e.Tool, e.Preview, e.Text, e.Tokens, e.Window))
+		got = append(got, fmt.Sprintf("%s %s %s %s %s %d/%d/%d", e.Type, e.Segment, e.Tool, e.Preview, e.Text, e.Tokens, e.Window, e.Output))
 	}
 	want := []string{
-		"started     0/0",
-		"thinking_delta thinking-1   Plan 0/0",
-		"tool_start t1 read /w/a.go  0/0",
-		"tool_end t1   once 0/0",
-		"text_delta text-2   Do 0/0",
-		"text_delta text-2   ne 0/0",
-		"usage     120/200000",
-		"title    Fix it 0/0",
-		"settled     0/0",
+		"started     0/0/0",
+		"thinking_delta thinking-1   Plan 0/0/0",
+		"usage     0/0/1",
+		"tool_start t1 read /w/a.go  0/0/0",
+		"tool_end t1   once 0/0/0",
+		"text_delta text-2   Do 0/0/0",
+		"text_delta text-2   ne 0/0/0",
+		"usage     120/200000/0",
+		"title    Fix it 0/0/0",
+		"usage     0/0/1",
+		"settled     0/0/0",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("events:\n%s", strings.Join(got, "\n"))
@@ -777,6 +780,7 @@ func TestToolOutputSkipsStreamedArgumentsAndReadsRawOutput(t *testing.T) {
 	got = append(got, st.events(update{SessionUpdate: "tool_call_update", ToolCallID: "t", Status: "completed", RawOutput: json.RawMessage(`{"type":"text","text":"a.txt"}`)}, false)...)
 	want := []agent.Event{
 		{Type: agent.ToolStart, Segment: "t", Tool: "Bash"},
+		{Type: agent.Usage, Output: 10},
 		{Type: agent.ToolStart, Segment: "t", Tool: "bash", Preview: "ls"},
 		{Type: agent.ToolEnd, Segment: "t", Text: "a.txt"},
 	}
@@ -1015,5 +1019,78 @@ func TestPoolHistorySerializesConcurrentLoads(t *testing.T) {
 	}
 	if countPrefix(methods(), "proc ") != 1 {
 		t.Fatalf("expected 1 pooled process for concurrent loads: %v", methods())
+	}
+}
+
+func TestLiveStreamSettlesStepUsageAcrossToolCallsPermissionsAndFinalReply(t *testing.T) {
+	clock := time.Unix(100, 0)
+	st := stream{now: func() time.Time { return clock }}
+	turn := transcript.New("t1", "refactor", nil, clock)
+	applyAll := func(evs []agent.Event) {
+		for _, e := range evs {
+			if e.Time.IsZero() {
+				e.Time = clock
+			}
+			turn.Apply(e)
+		}
+	}
+
+	// Step 1: 5s TTFT wait, then 2s streaming 400 ASCII bytes (100 tokens).
+	clock = time.Unix(105, 0)
+	applyAll(st.events(update{SessionUpdate: "agent_thought_chunk", Content: json.RawMessage(`{"type":"text","text":"` + strings.Repeat("a", 200) + `"}`)}, false))
+	clock = time.Unix(107, 0)
+	applyAll(st.events(update{SessionUpdate: "agent_message_chunk", Content: json.RawMessage(`{"type":"text","text":"` + strings.Repeat("b", 200) + `"}`)}, false))
+
+	// Permission fires at t=107s right when model generation finishes; user/RPC takes 3s until tool_call arrives at t=110s.
+	st.notePermission(clock)
+	clock = time.Unix(110, 0)
+	raw1 := json.RawMessage(`{"command":"` + strings.Repeat("x", 68) + `"}`) // 82 ASCII bytes -> 20 tokens
+	title := "Bash"
+	step1Events := st.events(update{SessionUpdate: "tool_call", ToolCallID: "tc1", Kind: "execute", Title: &title, RawInput: raw1}, false)
+	if len(step1Events) == 0 || step1Events[0].Type != agent.Usage || step1Events[0].Output != 120 || step1Events[0].Generating != 2*time.Second {
+		t.Fatalf("step 1 events = %+v, want Usage{Output:120, Generating:2s}", step1Events)
+	}
+	applyAll(step1Events)
+	if turn.Stream != (transcript.Stream{}) {
+		t.Fatalf("turn.Stream not cleared at tool_call: %+v", turn.Stream)
+	}
+
+	// Parallel tool call in the same response + progressive and repeated RawInput updates never double-count or add Generating.
+	raw2Short := json.RawMessage(`{"file_path":"` + strings.Repeat("p", 24) + `"}`) // 40 ASCII bytes -> 10 tokens
+	raw2Full := json.RawMessage(`{"file_path":"` + strings.Repeat("p", 64) + `"}`)  // 80 ASCII bytes -> 20 tokens (+10 delta)
+	ev2a := st.events(update{SessionUpdate: "tool_call", ToolCallID: "tc2", Kind: "read", RawInput: raw2Short}, false)
+	ev2b := st.events(update{SessionUpdate: "tool_call_update", ToolCallID: "tc2", RawInput: raw2Full}, false)
+	ev2c := st.events(update{SessionUpdate: "tool_call_update", ToolCallID: "tc2", RawInput: raw2Full, Status: "completed"}, false)
+	if len(ev2a) == 0 || ev2a[0].Type != agent.Usage || ev2a[0].Output != 10 || ev2a[0].Generating != 0 {
+		t.Fatalf("parallel tool initial usage = %+v", ev2a)
+	}
+	if len(ev2b) == 0 || ev2b[0].Type != agent.Usage || ev2b[0].Output != 10 || ev2b[0].Generating != 0 {
+		t.Fatalf("parallel tool progressive usage = %+v", ev2b)
+	}
+	for _, e := range ev2c {
+		if e.Type == agent.Usage {
+			t.Fatalf("repeated RawInput double-counted usage: %+v", ev2c)
+		}
+	}
+	applyAll(ev2a)
+	applyAll(ev2b)
+	applyAll(ev2c)
+
+	// Tool tc1 finishes 30s later, then 6s TTFT wait, then final reply streams 240 ASCII bytes (60 tokens) in 1s.
+	clock = time.Unix(140, 0)
+	applyAll(st.events(update{SessionUpdate: "tool_call_update", ToolCallID: "tc1", Status: "completed"}, false))
+	clock = time.Unix(146, 0)
+	applyAll(st.events(update{SessionUpdate: "agent_message_chunk", Content: json.RawMessage(`{"type":"text","text":"` + strings.Repeat("z", 240) + `"}`)}, false))
+	clock = time.Unix(147, 0)
+	finalUsage := st.finishStep(clock)
+	if finalUsage == nil || finalUsage.Output != 60 || finalUsage.Generating != time.Second {
+		t.Fatalf("finalUsage = %+v, want Output=60 Generating=1s", finalUsage)
+	}
+	applyAll([]agent.Event{*finalUsage})
+	turn.Finish(transcript.Completed, clock)
+
+	// Total Output = 120 + 10 + 10 + 60 = 200; Paced = 120 + 60 = 180 over 3s (60 tok/s, excluding 30s tool run and 11s TTFT).
+	if turn.Output != 200 || turn.Paced != 180 || turn.Generating != 3*time.Second {
+		t.Fatalf("turn stats: Output=%d Paced=%d Generating=%v", turn.Output, turn.Paced, turn.Generating)
 	}
 }

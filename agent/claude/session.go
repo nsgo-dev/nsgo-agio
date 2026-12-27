@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -95,7 +96,8 @@ type session struct {
 // streamState follows the main conversation's messages; it is only used on
 // the reader goroutine of the current process.
 type streamState struct {
-	message string
+	message     string
+	callStarted time.Time
 	// blocks counts content blocks per message, because each assistant
 	// record carries one block without its index.
 	blocks map[string]int
@@ -103,7 +105,24 @@ type streamState struct {
 	// retrying is set while a failed API request is being retried.
 	retrying bool
 	// input and output add up what the run's calls reported so far, which its result settles.
-	input, output int64
+	input, cached, output int64
+	// compactions counts context compaction steps; compactID is the open one.
+	compactions int
+	compactID   string
+	// Cached segment ID for the current streaming block.
+	segMsg string
+	segIdx int
+	segID  string
+}
+
+func (st *streamState) segment(index int) string {
+	if st.segID != "" && st.segMsg == st.message && st.segIdx == index {
+		return st.segID
+	}
+	st.segMsg = st.message
+	st.segIdx = index
+	st.segID = st.message + "-" + strconv.Itoa(index)
+	return st.segID
 }
 
 func (s *session) args() []string {
@@ -356,10 +375,13 @@ type record struct {
 	} `json:"origin"`
 	// CommandUUID and State are a command_lifecycle's: a message's turn
 	// is queued, started or completed.
-	CommandUUID string `json:"command_uuid"`
-	State       string `json:"state"`
-	RequestID   string `json:"request_id"`
-	Request     struct {
+	CommandUUID          string           `json:"command_uuid"`
+	State                string           `json:"state"`
+	Status               string           `json:"status"`
+	CompactMetadata      *compactMetadata `json:"compactMetadata"`
+	CompactMetadataSnake *compactMetadata `json:"compact_metadata"`
+	RequestID            string           `json:"request_id"`
+	Request              struct {
 		Subtype  string          `json:"subtype"`
 		ToolName string          `json:"tool_name"`
 		Input    json.RawMessage `json:"input"`
@@ -389,14 +411,19 @@ func (m *apiMessage) blocks() []block {
 	if m == nil {
 		return nil
 	}
-	var blocks []block
-	if json.Unmarshal(m.Content, &blocks) != nil {
+	switch firstJSONByte(m.Content) {
+	case '[':
+		var blocks []block
+		if json.Unmarshal(m.Content, &blocks) == nil {
+			return blocks
+		}
+	case '"':
 		var text string
 		if json.Unmarshal(m.Content, &text) == nil && text != "" {
-			blocks = []block{{Type: "text", Text: text}}
+			return []block{{Type: "text", Text: text}}
 		}
 	}
-	return blocks
+	return nil
 }
 
 func (s *session) handle(proc *agent.Process, line []byte) {
@@ -423,21 +450,24 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			Usage        json.RawMessage `json:"usage"`
 			ContentBlock block           `json:"content_block"`
 			Delta        struct {
-				Type     string `json:"type"`
-				Text     string `json:"text"`
-				Thinking string `json:"thinking"`
+				Type        string `json:"type"`
+				Text        string `json:"text"`
+				Thinking    string `json:"thinking"`
+				PartialJSON string `json:"partial_json"`
 			} `json:"delta"`
 		}
 		if json.Unmarshal(r.Event, &e) != nil {
 			return
 		}
-		segment := fmt.Sprintf("%s-%d", st.message, e.Index)
 		switch e.Type {
 		case "message_start":
 			st.message = e.Message.ID
-			if in, _ := runTokens(e.Message.Usage); in > 0 {
+			st.segID = ""
+			st.callStarted = time.Now()
+			if in, cached, _ := runTokens(e.Message.Usage); in > 0 {
 				st.input += in
-				emit(agent.Event{Type: agent.Usage, Input: in})
+				st.cached += cached
+				emit(agent.Event{Type: agent.Usage, Input: in, Cached: cached})
 			}
 			s.mu.Lock()
 			s.waiting = false
@@ -447,10 +477,15 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 				emit(agent.Event{Type: agent.Error})
 			}
 		case "message_delta":
-			// A call's output is reported as it ends, so the turn shows it live instead of after the run; the turn times it from the output it saw stream.
-			if _, out := runTokens(e.Usage); out > 0 {
+			// A call's output is reported as it ends, so the turn shows it live instead of after the run; Generating spans from message_start so hidden thinking and tool JSON are timed too.
+			if _, _, out := runTokens(e.Usage); out > 0 {
+				var generating time.Duration
+				if !st.callStarted.IsZero() {
+					generating = time.Since(st.callStarted)
+					st.callStarted = time.Time{}
+				}
 				st.output += out
-				emit(agent.Event{Type: agent.Usage, Output: out})
+				emit(agent.Event{Type: agent.Usage, Output: out, Generating: generating})
 			}
 		case "content_block_start":
 			if e.ContentBlock.Type == "tool_use" {
@@ -459,9 +494,11 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		case "content_block_delta":
 			switch {
 			case e.Delta.Type == "text_delta" && e.Delta.Text != "":
-				emit(agent.Event{Type: agent.TextDelta, Segment: segment, Text: e.Delta.Text})
+				emit(agent.Event{Type: agent.TextDelta, Segment: st.segment(e.Index), Text: e.Delta.Text})
 			case e.Delta.Type == "thinking_delta" && e.Delta.Thinking != "":
-				emit(agent.Event{Type: agent.ThinkingDelta, Segment: segment, Text: e.Delta.Thinking})
+				emit(agent.Event{Type: agent.ThinkingDelta, Segment: st.segment(e.Index), Text: e.Delta.Thinking})
+			case e.Delta.Type == "input_json_delta" && e.Delta.PartialJSON != "":
+				emit(agent.Event{Type: agent.StreamDelta, Text: e.Delta.PartialJSON})
 			}
 		}
 	case "assistant":
@@ -473,7 +510,7 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 		for _, b := range m.blocks() {
 			index := st.blocks[m.ID]
 			st.blocks[m.ID] = index + 1
-			if ev, ok := blockEvent(b, fmt.Sprintf("%s-%d", m.ID, index), time.Time{}); ok {
+			if ev, ok := blockEvent(b, m.ID+"-"+strconv.Itoa(index), time.Time{}); ok {
 				emit(ev)
 			}
 		}
@@ -490,14 +527,16 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			}
 		}
 	case "system":
-		// Claude Code retries failed requests for minutes, such as without
-		// a network; the failure is shown while the run keeps going.
-		var retry apiRetry
-		if r.Subtype == "api_retry" && json.Unmarshal(line, &retry) == nil {
-			st.retrying = true
-			emit(agent.Event{Type: agent.Error, Text: retry.text()})
-		}
-		if r.Subtype == "background_tasks_changed" {
+		switch r.Subtype {
+		case "api_retry":
+			// Claude Code retries failed requests for minutes, such as without
+			// a network; the failure is shown while the run keeps going.
+			var retry apiRetry
+			if json.Unmarshal(line, &retry) == nil {
+				st.retrying = true
+				emit(agent.Event{Type: agent.Error, Text: retry.text()})
+			}
+		case "background_tasks_changed":
 			var tasks []string
 			for _, task := range r.Tasks {
 				tasks = append(tasks, task.TaskID)
@@ -505,6 +544,25 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			s.mu.Lock()
 			s.background = tasks
 			s.mu.Unlock()
+		case "status":
+			if firstNonEmpty(r.Status, r.State) == "compacting" && st.compactID == "" {
+				st.compactions++
+				st.compactID = fmt.Sprintf("compact-%d", st.compactions)
+				emit(agent.Event{Type: agent.ToolStart, Segment: st.compactID, Tool: "compact", Preview: "context"})
+			}
+		case "compact_boundary":
+			pre, post := compactTokens(r.CompactMetadata, r.CompactMetadataSnake)
+			id := st.compactID
+			if id == "" {
+				st.compactions++
+				id = fmt.Sprintf("compact-%d", st.compactions)
+				emit(agent.Event{Type: agent.ToolStart, Segment: id, Tool: "compact", Preview: "context"})
+			}
+			st.compactID = ""
+			emit(agent.Event{Type: agent.ToolEnd, Segment: id, Tool: "compact", Text: compactOutput(pre, post)})
+			if post > 0 {
+				emit(agent.Event{Type: agent.Usage, Tokens: post})
+			}
 		}
 	case "control_request":
 		s.answer(proc, r)
@@ -544,22 +602,47 @@ func (s *session) handle(proc *agent.Process, line []byte) {
 			window = max(window, u.ContextWindow)
 		}
 		// The result's totals are authoritative; the turn already has what each call reported.
-		in, out := runTokens(r.Usage)
+		in, cached, out := runTokens(r.Usage)
 		if in > 0 || out > 0 {
-			in, out = in-st.input, out-st.output
+			in, cached, out = in-st.input, cached-st.cached, out-st.output
 		}
-		st.input, st.output = 0, 0
+		st.input, st.cached, st.output, st.callStarted = 0, 0, 0, time.Time{}
 		if window > 0 || in != 0 || out != 0 {
-			emit(agent.Event{Type: agent.Usage, Window: window, Input: in, Output: out})
+			emit(agent.Event{Type: agent.Usage, Window: window, Input: in, Cached: cached, Output: out})
 		}
 		if waiting {
 			return
 		}
+		st.compactID = ""
 		emit(agent.Event{Type: agent.Settled, Aborted: aborted})
 		s.mu.Lock()
 		s.end()
 		s.mu.Unlock()
 	}
+}
+
+type compactMetadata struct {
+	PreTokens       int64 `json:"preTokens"`
+	PostTokens      int64 `json:"postTokens"`
+	PreTokensSnake  int64 `json:"pre_tokens"`
+	PostTokensSnake int64 `json:"post_tokens"`
+}
+
+func compactTokens(a, b *compactMetadata) (pre, post int64) {
+	for _, m := range []*compactMetadata{a, b} {
+		if m != nil {
+			pre = max(pre, m.PreTokens, m.PreTokensSnake)
+			post = max(post, m.PostTokens, m.PostTokensSnake)
+		}
+	}
+	return pre, post
+}
+
+func compactOutput(pre, post int64) string {
+	if pre > 0 && post > 0 {
+		return fmt.Sprintf("%d → %d tokens", pre, post)
+	}
+	return ""
 }
 
 // apiRetry is a system record announcing a retried API request.
@@ -642,14 +725,18 @@ func (d *Driver) History(cursor, dir string) ([]agent.Event, error) {
 
 func historyEvents(f *os.File) ([]agent.Event, error) {
 	type entry struct {
-		Type        string      `json:"type"`
-		UUID        string      `json:"uuid"`
-		ParentUUID  *string     `json:"parentUuid"`
-		IsSidechain bool        `json:"isSidechain"`
-		IsMeta      bool        `json:"isMeta"`
-		Timestamp   time.Time   `json:"timestamp"`
-		Message     *apiMessage `json:"message"`
-		Origin      struct {
+		Type                 string           `json:"type"`
+		Subtype              string           `json:"subtype"`
+		UUID                 string           `json:"uuid"`
+		ParentUUID           *string          `json:"parentUuid"`
+		LogicalParentUUID    *string          `json:"logicalParentUuid"`
+		IsSidechain          bool             `json:"isSidechain"`
+		IsMeta               bool             `json:"isMeta"`
+		Timestamp            time.Time        `json:"timestamp"`
+		Message              *apiMessage      `json:"message"`
+		CompactMetadata      *compactMetadata `json:"compactMetadata"`
+		CompactMetadataSnake *compactMetadata `json:"compact_metadata"`
+		Origin               struct {
 			Kind string `json:"kind"`
 		} `json:"origin"`
 	}
@@ -669,6 +756,8 @@ func historyEvents(f *os.File) ([]agent.Event, error) {
 		node := historyNode{}
 		if e.ParentUUID != nil {
 			node.parent = *e.ParentUUID
+		} else if e.LogicalParentUUID != nil {
+			node.parent = *e.LogicalParentUUID
 		}
 		switch {
 		// A background task's notification resumes the run that started it.
@@ -697,12 +786,22 @@ func historyEvents(f *os.File) ([]agent.Event, error) {
 			}
 		case e.Type == "assistant" && e.Message != nil:
 			for j, b := range e.Message.blocks() {
-				if ev, ok := blockEvent(b, fmt.Sprintf("%s-%d", e.UUID, j), e.Timestamp); ok {
+				if ev, ok := blockEvent(b, e.UUID+"-"+strconv.Itoa(j), e.Timestamp); ok {
 					node.events = append(node.events, ev)
 				}
 			}
 			if n := usageTokens(e.Message.Usage); n > 0 {
 				node.events = append(node.events, agent.Event{Type: agent.Usage, Tokens: n, Time: e.Timestamp})
+			}
+		case e.Type == "system" && e.Subtype == "compact_boundary":
+			pre, post := compactTokens(e.CompactMetadata, e.CompactMetadataSnake)
+			seg := "compact-" + e.UUID
+			node.events = append(node.events,
+				agent.Event{Type: agent.ToolStart, Segment: seg, Tool: "compact", Preview: "context", Time: e.Timestamp},
+				agent.Event{Type: agent.ToolEnd, Segment: seg, Tool: "compact", Text: compactOutput(pre, post), Time: e.Timestamp},
+			)
+			if post > 0 {
+				node.events = append(node.events, agent.Event{Type: agent.Usage, Tokens: post, Time: e.Timestamp})
 			}
 		}
 		byID[e.UUID] = node
@@ -712,18 +811,26 @@ func historyEvents(f *os.File) ([]agent.Event, error) {
 		return nil, err
 	}
 	var chain [][]agent.Event
-	for id, seen := leaf, map[string]bool{}; id != "" && !seen[id]; {
-		seen[id] = true
+	totalEvents := 0
+	for id, seen := leaf, make(map[string]struct{}, len(byID)); id != ""; {
+		if _, dup := seen[id]; dup {
+			break
+		}
+		seen[id] = struct{}{}
 		node, ok := byID[id]
 		if !ok {
 			break
 		}
 		if len(node.events) > 0 {
 			chain = append(chain, node.events)
+			totalEvents += len(node.events)
 		}
 		id = node.parent
 	}
-	var events []agent.Event
+	if totalEvents == 0 {
+		return nil, nil
+	}
+	events := make([]agent.Event, 0, totalEvents)
 	for i := len(chain) - 1; i >= 0; i-- {
 		events = append(events, chain[i]...)
 	}

@@ -152,15 +152,39 @@ type Quota struct {
 func (t Tool) Ready() bool { return !t.Disabled && t.Err == "" && len(t.Catalog.Models) > 0 }
 
 // Ready reports whether any tool can run a model.
-func (s State) Ready() bool { return len(s.Models()) > 0 }
+func (s State) Ready() bool {
+	for _, t := range s.Tools {
+		if !t.Ready() {
+			continue
+		}
+		for _, m := range t.Catalog.Models {
+			if !slices.Contains(t.DisabledModels, m.ID) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // Models lists the usable tools' models in their order, but those turned
 // off.
 func (s State) Models() []agent.Model {
-	var models []agent.Model
+	total := 0
 	for _, t := range s.Tools {
+		if t.Ready() {
+			total += len(t.Catalog.Models)
+		}
+	}
+	if total == 0 {
+		return nil
+	}
+	models := make([]agent.Model, 0, total)
+	for _, t := range s.Tools {
+		if !t.Ready() {
+			continue
+		}
 		for _, m := range t.Catalog.Models {
-			if t.Offers(m.ID) {
+			if !slices.Contains(t.DisabledModels, m.ID) {
 				models = append(models, m)
 			}
 		}

@@ -110,9 +110,9 @@ func TestTurnsAddUpTheirTokens(t *testing.T) {
 	turn := New("t", "go", nil, time.Unix(0, 0))
 	turn.Apply(agent.Event{Type: agent.Usage, Input: 100, Output: 10, Generating: time.Second})
 	turn.Apply(agent.Event{Type: agent.Usage, Tokens: 500})
-	turn.Apply(agent.Event{Type: agent.Usage, Input: 200, Output: 30, Generating: 2 * time.Second})
-	if turn.Input != 300 || turn.Output != 40 || turn.Generating != 3*time.Second {
-		t.Fatalf("turn adds up to %d in, %d out, %v", turn.Input, turn.Output, turn.Generating)
+	turn.Apply(agent.Event{Type: agent.Usage, Input: 200, Cached: 150, Output: 30, Generating: 2 * time.Second})
+	if turn.Input != 300 || turn.Cached != 150 || turn.Output != 40 || turn.Generating != 3*time.Second {
+		t.Fatalf("turn adds up to %d in, %d cached, %d out, %v", turn.Input, turn.Cached, turn.Output, turn.Generating)
 	}
 	old := Clone([]*Turn{turn})
 	turn.Apply(agent.Event{Type: agent.Usage, Output: 5})
@@ -120,8 +120,8 @@ func TestTurnsAddUpTheirTokens(t *testing.T) {
 	if !ok {
 		t.Fatal("new tokens made no patch")
 	}
-	if got := Apply(old, p)[0]; got.Input != 300 || got.Output != 45 || got.Generating != 3*time.Second {
-		t.Fatalf("the patch carries %d in, %d out, %v", got.Input, got.Output, got.Generating)
+	if got := Apply(old, p)[0]; got.Input != 300 || got.Cached != 150 || got.Output != 45 || got.Generating != 3*time.Second {
+		t.Fatalf("the patch carries %d in, %d cached, %d out, %v", got.Input, got.Cached, got.Output, got.Generating)
 	}
 }
 
@@ -154,6 +154,18 @@ func TestAStreamingReplyEstimatesItsTokensUntilTheyAreReported(t *testing.T) {
 	if turn.Stream != (Stream{}) {
 		t.Fatal("a settled turn keeps its estimate")
 	}
+
+	// StreamDelta advances Stream without adding or changing segments.
+	toolTurn := New("t2", "call", nil, time.Unix(0, 0))
+	oldTool := Clone([]*Turn{toolTurn})
+	toolTurn.Apply(agent.Event{Type: agent.StreamDelta, Text: `{"command":"echo hello"}`, Time: time.Unix(12, 0)})
+	if len(toolTurn.Segments) != 0 || toolTurn.Stream.Tokens() != 6 || !toolTurn.Stream.Since.Equal(time.Unix(12, 0)) {
+		t.Fatalf("StreamDelta segments=%d stream=%+v", len(toolTurn.Segments), toolTurn.Stream)
+	}
+	tp, ok := Diff(oldTool, []*Turn{toolTurn})
+	if !ok || len(tp.Turns) != 1 || tp.Turns[0].Header != nil || len(tp.Turns[0].Segments) != 0 || tp.Turns[0].Stream == nil {
+		t.Fatalf("StreamDelta patch = %+v", tp)
+	}
 }
 
 func TestOnlyTimedWritingSetsTheSpeed(t *testing.T) {
@@ -171,5 +183,56 @@ func TestOnlyTimedWritingSetsTheSpeed(t *testing.T) {
 	turn.Apply(agent.Event{Type: agent.Usage, Output: 50, Generating: time.Second, Time: time.Unix(90, 0)})
 	if turn.Output != 10550 || turn.Paced != 150 || turn.Generating != 3*time.Second {
 		t.Fatalf("output %d, paced %d over %v", turn.Output, turn.Paced, turn.Generating)
+	}
+}
+
+func TestCloneIsolatesSegmentSlices(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	t1 := New("1", "first", []string{"a.txt"}, now)
+	t1.Apply(agent.Event{Type: agent.TextDone, Segment: "s1", Text: "one"})
+	t2 := New("2", "second", nil, now.Add(time.Second))
+	t2.Apply(agent.Event{Type: agent.TextDone, Segment: "s2", Text: "two"})
+	t3 := New("3", "empty", nil, now.Add(2*time.Second))
+
+	orig := []*Turn{t1, t2, t3}
+	cloned := Clone(orig)
+	if !reflect.DeepEqual(cloned, orig) {
+		t.Fatalf("Clone mismatch: got %+v, want %+v", cloned, orig)
+	}
+	// Appending to cloned[0].Segments must not overwrite cloned[1].Segments.
+	cloned[0].Segments = append(cloned[0].Segments, &Segment{ID: "extra", Kind: Text, Text: "extra"})
+	if len(cloned[1].Segments) != 1 || cloned[1].Segments[0].ID != "s2" || cloned[1].Segments[0].Text != "two" {
+		t.Fatalf("cloned[1].Segments corrupted: %+v", cloned[1].Segments)
+	}
+	if len(orig[0].Segments) != 1 {
+		t.Fatalf("orig[0].Segments mutated: %+v", orig[0].Segments)
+	}
+	if empty := Clone(nil); empty == nil || len(empty) != 0 {
+		t.Fatalf("Clone(nil) = %#v, want empty non-nil slice", empty)
+	}
+}
+
+func TestStreamCountingMatchesRuneScan(t *testing.T) {
+	samples := []string{
+		"",
+		"pure ascii 1234567890!@#",
+		"你好世界",
+		"mixed ascii 和中文 🚀🎉 end",
+		string([]byte{0xff, 'a', 0xfe, 0x80, 'b'}),
+	}
+	for _, s := range samples {
+		turn := New("t", "p", nil, time.Unix(0, 0))
+		turn.Apply(agent.Event{Type: agent.StreamDelta, Text: s, Time: time.Unix(1, 0)})
+		var wantBytes, wantRunes int64
+		for _, r := range s {
+			if r < 0x80 {
+				wantBytes++
+			} else {
+				wantRunes++
+			}
+		}
+		if turn.Stream.Bytes != wantBytes || turn.Stream.Runes != wantRunes {
+			t.Errorf("sample %q: got (%d, %d), want (%d, %d)", s, turn.Stream.Bytes, turn.Stream.Runes, wantBytes, wantRunes)
+		}
 	}
 }

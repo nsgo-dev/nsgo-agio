@@ -108,7 +108,11 @@ func (c *conversation) syncTurnMeta() {
 	}
 	if n := len(c.turns); n > 0 {
 		last := c.turns[n-1]
-		c.lastTurn = &agio.TurnSummary{ID: last.ID, Status: last.Status, Err: last.Err}
+		if c.lastTurn == nil {
+			c.lastTurn = &agio.TurnSummary{ID: last.ID, Status: last.Status, Err: last.Err}
+		} else {
+			c.lastTurn.ID, c.lastTurn.Status, c.lastTurn.Err = last.ID, last.Status, last.Err
+		}
 	} else if c.loaded {
 		c.lastTurn = nil
 	}
@@ -121,7 +125,11 @@ func (c *conversation) appendTurn(t *transcript.Turn) {
 	} else {
 		c.turnCount++
 	}
-	c.lastTurn = &agio.TurnSummary{ID: t.ID, Status: t.Status, Err: t.Err}
+	if c.lastTurn == nil {
+		c.lastTurn = &agio.TurnSummary{ID: t.ID, Status: t.Status, Err: t.Err}
+	} else {
+		c.lastTurn.ID, c.lastTurn.Status, c.lastTurn.Err = t.ID, t.Status, t.Err
+	}
 	c.turnsRev++
 }
 
@@ -132,9 +140,9 @@ func (c *conversation) touchTurns() {
 
 // snapshot copies c for State or StateSummary.
 func (h *Host) snapshot(c *conversation, withTurns bool) *agio.Conversation {
-	model, effort, tier := h.effective(c)
+	model, effort, tier, m, ok := h.effectiveModel(c)
 	window := c.contextWindow
-	if m, ok := h.model(model); ok && window == 0 {
+	if ok && window == 0 {
 		window = m.ContextWindow
 	}
 	var queued []agio.QueuedMessage
@@ -236,19 +244,24 @@ func (h *Host) UnloadHistory(id string) {
 // its own choices where its model offers them, else the tools' defaults.
 // A bound conversation keeps its model even while its tool is unavailable.
 func (h *Host) effective(c *conversation) (model, effort, tier string) {
+	model, effort, tier, _, _ = h.effectiveModel(c)
+	return model, effort, tier
+}
+
+func (h *Host) effectiveModel(c *conversation) (model, effort, tier string, m agent.Model, ok bool) {
 	model, effort, tier = c.model, c.effort, c.tier
-	m, ok := h.model(model)
+	m, ok = h.model(model)
 	if ok && !c.bound && h.models[model] {
 		ok = false // turned off before it was bound
 	}
 	if !ok {
 		if c.bound {
-			return model, effort, tier
+			return model, effort, tier, agent.Model{}, false
 		}
 		var fallback string
 		model, fallback = h.defaultModel()
 		if m, ok = h.model(model); !ok {
-			return "", "", ""
+			return "", "", "", agent.Model{}, false
 		}
 		if !m.HasEffort(effort) {
 			effort = fallback
@@ -266,7 +279,7 @@ func (h *Host) effective(c *conversation) (model, effort, tier string) {
 	if !m.HasTier(tier) {
 		tier = ""
 	}
-	return model, effort, tier
+	return model, effort, tier, m, true
 }
 
 // settings are the tool-level settings of the conversation's choices.
@@ -1063,7 +1076,7 @@ func (h *Host) applyEvent(c *conversation, s agent.Session, e agent.Event) {
 	default:
 		if t != nil {
 			c.promptEcho = false
-			if e.Time.IsZero() && (e.Type == agent.TextDelta || e.Type == agent.ThinkingDelta) {
+			if e.Time.IsZero() && (e.Type == agent.TextDelta || e.Type == agent.ThinkingDelta || e.Type == agent.StreamDelta) {
 				// The turn times how fast its reply streams.
 				e.Time = now
 			}

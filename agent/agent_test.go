@@ -51,4 +51,32 @@ func TestEmitterQueuesUntilOpen(t *testing.T) {
 	if len(got) != 2 || got[0] != Started || got[1] != Settled {
 		t.Fatalf("order: %v", got)
 	}
+	if StreamDelta.String() != "stream_delta" {
+		t.Fatalf("StreamDelta.String() = %q", StreamDelta.String())
+	}
+}
+
+func TestParseKeyCoversAllTools(t *testing.T) {
+	for _, tool := range Tools {
+		key := Key(tool, "model-1")
+		gotTool, gotID := ParseKey(key)
+		if gotTool != tool || gotID != "model-1" {
+			t.Errorf("ParseKey(%q) = (%q, %q), want (%q, %q)", key, gotTool, gotID, tool, "model-1")
+		}
+	}
+}
+
+func TestPreviewPriorityAndNonStringFields(t *testing.T) {
+	if got := Preview([]byte(`{"command":["ls","-la"],"description":"list files\nmore"}`)); got != "list files …" {
+		t.Fatalf("Preview non-string fallback = %q, want %q", got, "list files …")
+	}
+	if got := Preview([]byte(`{"content":"very large payload","file_path":"pkg/main.go","description":"desc"}`)); got != "pkg/main.go" {
+		t.Fatalf("Preview priority = %q, want %q", got, "pkg/main.go")
+	}
+	if got := Preview([]byte(`null`)); got != "" {
+		t.Fatalf("Preview(null) = %q, want empty", got)
+	}
+	if got := Preview([]byte(`["not","an","object"]`)); got != "" {
+		t.Fatalf("Preview(array) = %q, want empty", got)
+	}
 }

@@ -4,9 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/nsgo-dev/nsgo-agio/agent"
@@ -43,8 +43,9 @@ func parseSession(r io.Reader) (SessionHistory, error) {
 	byID := map[string]*entry{}
 	leaf := ""
 	br := bufio.NewReaderSize(r, 64*1024)
+	var overflow bytes.Buffer
 	for {
-		line, err := br.ReadBytes('\n')
+		line, err := readLine(br, &overflow)
 		if line = bytes.TrimSpace(line); len(line) > 0 {
 			var e entry
 			if json.Unmarshal(line, &e) == nil && e.ID != "" && e.Type != "session" {
@@ -63,8 +64,11 @@ func parseSession(r io.Reader) (SessionHistory, error) {
 		}
 	}
 	var chain []*entry
-	for id, seen := leaf, map[string]bool{}; id != "" && !seen[id]; {
-		seen[id] = true
+	for id, seen := leaf, make(map[string]struct{}, len(byID)); id != ""; {
+		if _, dup := seen[id]; dup {
+			break
+		}
+		seen[id] = struct{}{}
 		e := byID[id]
 		if e == nil {
 			break
@@ -109,8 +113,9 @@ func parseSessionEvents(r io.Reader) ([]agent.Event, error) {
 	byID := map[string]historyNode{}
 	leaf := ""
 	br := bufio.NewReaderSize(r, 64*1024)
+	var overflow bytes.Buffer
 	for {
-		line, err := br.ReadBytes('\n')
+		line, err := readLine(br, &overflow)
 		if line = bytes.TrimSpace(line); len(line) > 0 {
 			var e entry
 			if json.Unmarshal(line, &e) == nil && e.ID != "" && e.Type != "session" {
@@ -119,7 +124,8 @@ func parseSessionEvents(r io.Reader) ([]agent.Event, error) {
 					node.parent = *e.ParentID
 				}
 				if e.Type == "message" && e.Message != nil {
-					node.events = messageHistoryEvents(e.Message, func(index int) string { return fmt.Sprintf("%s-%d", e.ID, index) })
+					prefix := e.ID + "-"
+					node.events = messageHistoryEvents(e.Message, func(index int) string { return prefix + strconv.Itoa(index) })
 				}
 				byID[e.ID] = node
 				leaf = e.ID
@@ -133,18 +139,26 @@ func parseSessionEvents(r io.Reader) ([]agent.Event, error) {
 		}
 	}
 	var chain [][]agent.Event
-	for id, seen := leaf, map[string]bool{}; id != "" && !seen[id]; {
-		seen[id] = true
+	totalEvents := 0
+	for id, seen := leaf, make(map[string]struct{}, len(byID)); id != ""; {
+		if _, dup := seen[id]; dup {
+			break
+		}
+		seen[id] = struct{}{}
 		node, ok := byID[id]
 		if !ok {
 			break
 		}
 		if len(node.events) > 0 {
 			chain = append(chain, node.events)
+			totalEvents += len(node.events)
 		}
 		id = node.parent
 	}
-	var events []agent.Event
+	if totalEvents == 0 {
+		return nil, nil
+	}
+	events := make([]agent.Event, 0, totalEvents)
 	for i := len(chain) - 1; i >= 0; i-- {
 		events = append(events, chain[i]...)
 	}
@@ -156,7 +170,7 @@ func messageHistoryEvents(m *Message, segment func(int) string) []agent.Event {
 	case "user":
 		return []agent.Event{{Type: agent.UserMessage, Text: m.Content.Text(), Time: time.UnixMilli(m.Timestamp)}}
 	case "assistant":
-		return assistantEvents(m, segment)
+		return assistantEvents(m, segment, 0)
 	case "toolResult":
 		return []agent.Event{{Type: agent.ToolEnd, Segment: m.ToolCallID, Tool: m.ToolName, Text: transcript.BoundOutput(m.Content.Text()), Failed: m.IsError}}
 	}

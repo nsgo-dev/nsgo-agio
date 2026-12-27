@@ -706,30 +706,48 @@ func TestATurnSaysItsTokensAndSpeed(t *testing.T) {
 	app.Type("id:composer", "hello")
 	app.Press("role:button Send")
 	// The fake agent read 1200 tokens and wrote 60 in 2s.
-	app.WaitUntil(5*time.Second, func() bool { return hasText(app, "1.3k tokens · 30 tok/s") })
+	app.WaitUntil(5*time.Second, func() bool { return hasText(app, "1.2k in · 60 out · 30 tok/s") })
 
 	// A running turn counts what its call has read and is writing, and how fast, as it goes.
 	app.Type("id:composer", "stream")
 	app.Press("role:button Send")
 	app.WaitUntil(5*time.Second, func() bool {
 		return slices.ContainsFunc(app.Texts(), func(s string) bool {
-			return strings.HasPrefix(s, "600 tokens · ") && strings.HasSuffix(s, " tok/s")
+			return strings.HasPrefix(s, "500 in · 100 out · ") && strings.HasSuffix(s, " tok/s")
 		})
 	})
 
 	msgs := locales.In("en")
 	turn := &transcript.Turn{Status: transcript.Completed, Started: time.Unix(0, 0), Ended: time.Unix(20, 0), Input: 900, Output: 50}
 	// Time spent waiting for calls is no writing speed.
-	if got := turnStats(msgs, turn, time.Unix(30, 0)); !slices.Equal(got, []string{"950 tokens"}) {
+	if got := turnStats(msgs, turn, time.Unix(30, 0)); !slices.Equal(got, []string{"900 in", "50 out"}) {
 		t.Fatalf("stats without timed writing: %q", got)
 	}
 	running := &transcript.Turn{Status: transcript.Running, Started: time.Unix(0, 0), Input: 1000, Output: 30, Paced: 30, Generating: time.Second, Stream: transcript.Stream{Bytes: 160, Since: time.Unix(8, 0)}}
-	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.1k tokens", "20 tok/s"}) {
+	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.0k in", "70 out", "20 tok/s"}) {
 		t.Fatalf("stats while a call streams: %q", got)
 	}
+	// Between calls, during tool execution or compaction, a running turn hides stale tok/s.
 	running.Stream = transcript.Stream{}
-	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.0k tokens", "30 tok/s"}) {
+	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.0k in", "30 out"}) {
 		t.Fatalf("stats between calls: %q", got)
+	}
+	running.Status = transcript.Completed
+	if got := turnStats(msgs, running, time.Unix(10, 0)); !slices.Equal(got, []string{"1.0k in", "30 out", "30 tok/s"}) {
+		t.Fatalf("stats once settled: %q", got)
+	}
+	// Agents like ACP that report output alone omit input tokens; Simplified Chinese formats both cleanly.
+	outOnly := &transcript.Turn{Status: transcript.Completed, Output: 60, Paced: 60, Generating: 2 * time.Second}
+	if got := turnStats(msgs, outOnly, time.Unix(10, 0)); !slices.Equal(got, []string{"60 out", "30 tok/s"}) {
+		t.Fatalf("output-only stats (en): %q", got)
+	}
+	zh := locales.In("zh-Hans")
+	if got := turnStats(zh, outOnly, time.Unix(10, 0)); !slices.Equal(got, []string{"输出 60", "30 tok/s"}) {
+		t.Fatalf("output-only stats (zh-Hans): %q", got)
+	}
+	fullZh := &transcript.Turn{Status: transcript.Completed, Input: 1200, Output: 60, Paced: 60, Generating: 2 * time.Second}
+	if got := turnStats(zh, fullZh, time.Unix(10, 0)); !slices.Equal(got, []string{"输入 1.2k", "输出 60", "30 tok/s"}) {
+		t.Fatalf("full stats (zh-Hans): %q", got)
 	}
 	if turnStats(msgs, &transcript.Turn{}, time.Unix(0, 0)) != nil {
 		t.Fatal("a turn without tokens has stats")
@@ -856,5 +874,117 @@ func TestRemovingAnAttachmentLeavesTheSameFileAttachedAgain(t *testing.T) {
 	app.Settle()
 	if n := len(app.Query(remove)); n != 5 {
 		t.Fatalf("removing one of six attachments of the same file left %d", n)
+	}
+}
+
+func TestPathBase(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"", ""},
+		{"/", ""},
+		{"///", ""},
+		{`\\\`, ""},
+		{"plain.go", "plain.go"},
+		{"/a/b/c.go", "c.go"},
+		{"/a/b/c/", "c"},
+		{`C:\Users\dev\main.go`, "main.go"},
+		{`C:\Users\dev\`, "dev"},
+		{`a\b/c\`, "c"},
+	} {
+		if got := pathBase(tc.in); got != tc.want {
+			t.Errorf("pathBase(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+type countingStateReader struct {
+	*host.Host
+	mu          sync.Mutex
+	stateCalls  int
+	turnsByConv map[string]int
+}
+
+func (c *countingStateReader) State() agio.State {
+	c.mu.Lock()
+	c.stateCalls++
+	c.mu.Unlock()
+	return c.Host.State()
+}
+
+func (c *countingStateReader) ConversationTurns(id string, sinceRev uint64) (string, uint64, []*transcript.Turn, bool, bool) {
+	c.mu.Lock()
+	if c.turnsByConv == nil {
+		c.turnsByConv = map[string]int{}
+	}
+	c.turnsByConv[id]++
+	c.mu.Unlock()
+	return c.Host.ConversationTurns(id, sinceRev)
+}
+
+func TestModelRefreshUsesStateReaderAndCachesUnchangedTurns(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	obs := &countingStateReader{Host: h}
+
+	id1, err := h.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2, err := h.Create(agio.Create{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := Bind(cx, obs)
+		return core.View{Children: []core.Node{
+			core.Text{ContentFunc: live(m, func() string {
+				c1, c2 := m.Conversation(id1), m.Conversation(id2)
+				s1, s2 := "", ""
+				if len(c1.Turns) > 0 && c1.Turns[len(c1.Turns)-1].Final() != nil {
+					s1 = c1.Turns[len(c1.Turns)-1].Final().Text
+				}
+				if len(c2.Turns) > 0 && c2.Turns[len(c2.Turns)-1].Final() != nil {
+					s2 = c2.Turns[len(c2.Turns)-1].Final().Text
+				}
+				return s1 + "|" + s2
+			})},
+		}}
+	}, nsgotest.Size(400, 300))
+	app.WaitUntil(5*time.Second, func() bool { return h.StateSummary().Ready() })
+
+	if err := h.Send(id1, agio.Message{Text: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Send(id2, agio.Message{Text: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	app.WaitUntil(5*time.Second, func() bool {
+		return hasText(app, "echo: first|echo: second")
+	})
+
+	obs.mu.Lock()
+	stateCalls := obs.stateCalls
+	id2Before := obs.turnsByConv[id2]
+	obs.mu.Unlock()
+	if stateCalls != 0 {
+		t.Fatalf("Model called full State() %d times instead of StateReader", stateCalls)
+	}
+
+	// Sending another turn to id1 must not re-fetch turns for id2.
+	if err := h.Send(id1, agio.Message{Text: "third"}); err != nil {
+		t.Fatal(err)
+	}
+	app.WaitUntil(5*time.Second, func() bool {
+		return hasText(app, "echo: third|echo: second")
+	})
+
+	obs.mu.Lock()
+	id2After := obs.turnsByConv[id2]
+	obs.mu.Unlock()
+	if id2After != id2Before {
+		t.Fatalf("unchanged conversation %s had ConversationTurns called %d extra times", id2, id2After-id2Before)
 	}
 }

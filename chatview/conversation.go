@@ -151,7 +151,7 @@ func (v Conversation) turns(cx *core.Scope, state *chat.ConversationState) core.
 			all = v.Entries()
 		}
 		turns := m.Conversation(v.ID).Turns
-		var out []item
+		out := make([]item, 0, len(turns)+len(all))
 		add := func(e Entry) {
 			entries[e.Key] = e
 			out = append(out, item{key: "entry:" + e.Key})
@@ -200,9 +200,15 @@ func (v Conversation) turns(cx *core.Scope, state *chat.ConversationState) core.
 func (v Conversation) turn(cx *core.Scope, state *chat.ConversationState, id string) core.Node {
 	m := v.Model
 	msgs := locales.For(cx)
+	idx := 0
 	find := func() *transcript.Turn {
-		for _, t := range m.Conversation(v.ID).Turns {
+		turns := m.Conversation(v.ID).Turns
+		if idx < len(turns) && turns[idx].ID == id {
+			return turns[idx]
+		}
+		for i, t := range turns {
 			if t.ID == id {
+				idx = i
 				return t
 			}
 		}
@@ -458,15 +464,31 @@ func (v Conversation) choices(cx *core.Scope) core.Node {
 		s := m.State()
 		c := conv()
 		info, known := s.Model(c.Model)
-		var tiers []string
+		var b strings.Builder
+		b.WriteString(c.Model)
+		b.WriteByte('\x00')
+		if locked(c) {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+		if known {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+		for _, e := range info.Efforts {
+			b.WriteByte('\x01')
+			b.WriteString(e)
+		}
+		b.WriteByte('\x00')
 		for _, t := range info.Tiers {
-			tiers = append(tiers, t.ID)
+			b.WriteByte('\x01')
+			b.WriteString(t.ID)
 		}
-		var models []string
-		for _, mo := range offered(s, c.Model) {
-			models = append(models, mo.Key())
-		}
-		return fmt.Sprint(c.Model, locked(c), known, info.Efforts, tiers, models)
+		b.WriteByte('\x00')
+		writeOfferedKeys(&b, s, c.Model)
+		return b.String()
 	}
 	return region(m, key, func(cx *core.Scope) core.Node {
 		s := m.State()
@@ -567,10 +589,43 @@ func (v Conversation) modelPopover(cx *core.Scope, choose func(key string)) core
 func (v Conversation) modelsKey() string {
 	c := v.Model.Conversation(v.ID)
 	var b strings.Builder
-	for _, mo := range offered(v.Model.State(), c.Model) {
-		b.WriteString(mo.Key() + " ")
+	if locked(c) {
+		b.WriteByte('1')
+	} else {
+		b.WriteByte('0')
 	}
-	return fmt.Sprint(locked(c), b.String())
+	writeOfferedKeys(&b, v.Model.State(), c.Model)
+	return b.String()
+}
+
+func writeOfferedKeys(b *strings.Builder, s agio.State, current string) {
+	currentTool, currentID := agent.ParseKey(current)
+	currentOffered := false
+	for _, t := range s.Tools {
+		if !t.Ready() {
+			continue
+		}
+		for _, mo := range t.Catalog.Models {
+			if slices.Contains(t.DisabledModels, mo.ID) {
+				continue
+			}
+			if mo.Tool == currentTool && mo.ID == currentID {
+				currentOffered = true
+			}
+			b.WriteByte(' ')
+			if mo.Tool != agent.Pi && mo.Tool != "" {
+				b.WriteString(string(mo.Tool))
+				b.WriteByte(':')
+			}
+			b.WriteString(mo.ID)
+		}
+	}
+	if !currentOffered && current != "" {
+		if _, ok := s.Model(current); ok {
+			b.WriteByte('\x02')
+			b.WriteString(current)
+		}
+	}
 }
 
 // locked reports whether the conversation keeps its agent for now.
@@ -676,10 +731,20 @@ func offered(s agio.State, current string) []agent.Model {
 
 // offersModel reports whether s currently offers the model key.
 func offersModel(s agio.State, key string) bool {
-	for _, m := range s.Models() {
-		if m.Key() == key {
-			return true
+	tool, id := agent.ParseKey(key)
+	for _, t := range s.Tools {
+		if t.Tool != tool {
+			continue
 		}
+		if !t.Offers(id) {
+			return false
+		}
+		for _, m := range t.Catalog.Models {
+			if m.ID == id {
+				return true
+			}
+		}
+		return false
 	}
 	return false
 }

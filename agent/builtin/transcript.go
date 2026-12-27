@@ -458,8 +458,9 @@ type journalEntry struct {
 	Aborted bool            `json:"aborted,omitempty"`
 	Tokens  int64           `json:"tokens,omitempty"`
 	Window  int64           `json:"window,omitempty"`
-	// Input, Output and Generating are a model call's tokens and the time it took to write, from its first output.
+	// Input, Output and Generating are a model call's tokens and the time it took to write, from its first output; Cached is the part of Input read from a prompt cache.
 	Input      int64         `json:"input,omitempty"`
+	Cached     int64         `json:"cached,omitempty"`
 	Output     int64         `json:"output,omitempty"`
 	Generating time.Duration `json:"generating,omitempty"`
 	Time       time.Time     `json:"time,omitzero"`
@@ -472,7 +473,7 @@ func (s *session) recordJournal(ev agent.Event) {
 	raw, err := json.Marshal(journalEntry{
 		Type: ev.Type, Segment: ev.Segment, Text: ev.Text, Tool: ev.Tool,
 		Preview: ev.Preview, Failed: ev.Failed, Aborted: ev.Aborted,
-		Tokens: ev.Tokens, Window: ev.Window, Input: ev.Input, Output: ev.Output, Generating: ev.Generating, Time: ev.Time,
+		Tokens: ev.Tokens, Window: ev.Window, Input: ev.Input, Cached: ev.Cached, Output: ev.Output, Generating: ev.Generating, Time: ev.Time,
 	})
 	if err != nil {
 		return
@@ -506,7 +507,7 @@ func readJournal(path string) ([]agent.Event, error) {
 				events = append(events, agent.Event{
 					Type: e.Type, Segment: e.Segment, Text: text, Tool: e.Tool,
 					Preview: e.Preview, Failed: e.Failed, Aborted: e.Aborted,
-					Tokens: e.Tokens, Window: e.Window, Input: e.Input, Output: e.Output, Generating: e.Generating, Time: e.Time,
+					Tokens: e.Tokens, Window: e.Window, Input: e.Input, Cached: e.Cached, Output: e.Output, Generating: e.Generating, Time: e.Time,
 				})
 			}
 		}

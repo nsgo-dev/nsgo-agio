@@ -100,16 +100,17 @@ type session struct {
 
 	mu       sync.Mutex
 	settings agent.Settings
-	// tokensIn and tokensOut are the thread's totals last reported, counted once countedTokens is set.
-	tokensIn, tokensOut int64
-	countedTokens       bool
-	running             bool
-	turn                string
-	settled             chan struct{}
+	// tokensIn, tokensCached and tokensOut are the thread's totals last reported, counted once countedTokens is set.
+	tokensIn, tokensCached, tokensOut int64
+	countedTokens                     bool
+	running                           bool
+	turn                              string
+	settled                           chan struct{}
 	// outputs accumulate streamed command output by item.
 	outputs map[string]string
 	// reasoning is the last reasoning part, to separate parts.
-	reasoning string
+	reasoning   string
+	callStarted time.Time
 	// retrying is set while a reported connection error is being retried;
 	// it is only used on the reader goroutine.
 	retrying bool
@@ -260,7 +261,7 @@ func (s *session) handle(m message) {
 		json.Unmarshal(m.Params, &p)
 		s.mu.Lock()
 		s.begin()
-		s.turn, s.reasoning = p.Turn.ID, ""
+		s.turn, s.reasoning, s.callStarted = p.Turn.ID, "", time.Time{}
 		s.mu.Unlock()
 		s.retrying = false
 		emit(agent.Event{Type: agent.Started})
@@ -271,28 +272,32 @@ func (s *session) handle(m message) {
 		if json.Unmarshal(m.Params, &p) != nil {
 			return
 		}
-		done := m.Method == "item/completed"
-		var head struct {
-			Type, ID string
-		}
-		json.Unmarshal(p.Item, &head)
-		if head.Type == "userMessage" && done {
+		var it item
+		if json.Unmarshal(p.Item, &it) != nil {
 			return
 		}
-		if head.Type != "userMessage" {
+		done := m.Method == "item/completed"
+		if it.Type == "userMessage" && done {
+			return
+		}
+		if it.Type != "userMessage" {
+			if !done {
+				s.noteCallStarted()
+			}
 			s.recovered()
 		}
 		if done {
 			s.mu.Lock()
-			delete(s.outputs, head.ID)
+			delete(s.outputs, it.ID)
 			s.mu.Unlock()
 		}
-		for _, ev := range itemEvents(p.Item, done, time.Time{}) {
+		for _, ev := range itemEventsFrom(&it, done, time.Time{}) {
 			emit(ev)
 		}
 	case "item/agentMessage/delta":
 		var p delta
 		if json.Unmarshal(m.Params, &p) == nil && p.Delta != "" {
+			s.noteCallStarted()
 			s.recovered()
 			emit(agent.Event{Type: agent.TextDelta, Segment: p.ItemID, Text: p.Delta})
 		}
@@ -301,6 +306,7 @@ func (s *session) handle(m message) {
 		if json.Unmarshal(m.Params, &p) != nil || p.Delta == "" {
 			return
 		}
+		s.noteCallStarted()
 		s.recovered()
 		// Parts arrive without separators of their own.
 		part := p.ItemID + "/" + string(p.SummaryIndex) + string(p.ContentIndex)
@@ -332,8 +338,9 @@ func (s *session) handle(m message) {
 					TotalTokens int64 `json:"totalTokens"`
 				} `json:"last"`
 				Total struct {
-					InputTokens  int64 `json:"inputTokens"`
-					OutputTokens int64 `json:"outputTokens"`
+					InputTokens       int64 `json:"inputTokens"`
+					CachedInputTokens int64 `json:"cachedInputTokens"`
+					OutputTokens      int64 `json:"outputTokens"`
 				} `json:"total"`
 				ModelContextWindow int64 `json:"modelContextWindow"`
 			} `json:"tokenUsage"`
@@ -342,13 +349,18 @@ func (s *session) handle(m message) {
 			// The thread's totals grow by what each call read and wrote; a resumed thread's first report only sets where they start.
 			total := p.TokenUsage.Total
 			s.mu.Lock()
-			in, out := total.InputTokens-s.tokensIn, total.OutputTokens-s.tokensOut
+			in, cached, out := total.InputTokens-s.tokensIn, total.CachedInputTokens-s.tokensCached, total.OutputTokens-s.tokensOut
 			if !s.countedTokens {
-				in, out = 0, 0
+				in, cached, out = 0, 0, 0
 			}
-			s.tokensIn, s.tokensOut, s.countedTokens = total.InputTokens, total.OutputTokens, true
+			s.tokensIn, s.tokensCached, s.tokensOut, s.countedTokens = total.InputTokens, total.CachedInputTokens, total.OutputTokens, true
+			var generating time.Duration
+			if out > 0 && !s.callStarted.IsZero() {
+				generating = time.Since(s.callStarted)
+				s.callStarted = time.Time{}
+			}
 			s.mu.Unlock()
-			emit(agent.Event{Type: agent.Usage, Tokens: p.TokenUsage.Last.TotalTokens, Window: p.TokenUsage.ModelContextWindow, Input: max(in, 0), Output: max(out, 0)})
+			emit(agent.Event{Type: agent.Usage, Tokens: p.TokenUsage.Last.TotalTokens, Window: p.TokenUsage.ModelContextWindow, Input: max(in, 0), Cached: max(cached, 0), Output: max(out, 0), Generating: generating})
 		}
 	case "thread/name/updated":
 		var p struct {
@@ -381,9 +393,18 @@ func (s *session) handle(m message) {
 		emit(agent.Event{Type: agent.Settled, Aborted: p.Turn.Status == "interrupted"})
 		s.mu.Lock()
 		s.end()
+		s.callStarted = time.Time{}
 		s.outputs = map[string]string{}
 		s.mu.Unlock()
 	}
+}
+
+func (s *session) noteCallStarted() {
+	s.mu.Lock()
+	if s.callStarted.IsZero() {
+		s.callStarted = time.Now()
+	}
+	s.mu.Unlock()
 }
 
 // recovered clears a retried error once the turn produces output again.
@@ -463,6 +484,10 @@ func itemEvents(raw json.RawMessage, done bool, at time.Time) []agent.Event {
 	if json.Unmarshal(raw, &it) != nil {
 		return nil
 	}
+	return itemEventsFrom(&it, done, at)
+}
+
+func itemEventsFrom(it *item, done bool, at time.Time) []agent.Event {
 	ev := func(t agent.EventType) agent.Event { return agent.Event{Type: t, Segment: it.ID, Time: at} }
 	tool := func(name, preview, output string, failed bool) []agent.Event {
 		start := ev(agent.ToolStart)
@@ -509,7 +534,7 @@ func itemEvents(raw json.RawMessage, done bool, at time.Time) []agent.Event {
 			return []agent.Event{e}
 		}
 	case "commandExecution":
-		name, preview := commandTool(it)
+		name, preview := commandTool(*it)
 		output := ""
 		if it.AggregatedOutput != nil {
 			output = *it.AggregatedOutput
@@ -623,18 +648,20 @@ func turnEvents(t turn) []agent.Event {
 	if t.CompletedAt > 0 {
 		ended = time.Unix(t.CompletedAt, 0)
 	}
-	var events []agent.Event
+	events := make([]agent.Event, 0, len(t.Items)+1)
 	prompted := false
 	for _, raw := range t.Items {
-		var head struct{ Type string }
-		json.Unmarshal(raw, &head)
+		var it item
+		if json.Unmarshal(raw, &it) != nil {
+			continue
+		}
 		at := ended
-		if head.Type == "userMessage" {
+		if it.Type == "userMessage" {
 			if !prompted {
 				prompted, at = true, started
 			}
 		}
-		events = append(events, itemEvents(raw, true, at)...)
+		events = append(events, itemEventsFrom(&it, true, at)...)
 	}
 	if !prompted {
 		events = append([]agent.Event{{Type: agent.UserMessage, Time: started}}, events...)

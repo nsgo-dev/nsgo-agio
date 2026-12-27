@@ -1483,3 +1483,17 @@ func TestHostPoolsHistoryOnDiscoveredDriversAndClosesReplacedOrStoppedDrivers(t 
 		t.Fatalf("Host.Close driver closeCount = %d, want 1", got)
 	}
 }
+
+func TestApplyEventStampsTimeOnStreamDeltaWithoutAddingSegments(t *testing.T) {
+	now := time.Unix(42, 0)
+	h := &Host{opts: Options{Now: func() time.Time { return now }}}
+	turn := transcript.New("t1", "run tool", nil, time.Unix(40, 0))
+	c := &conversation{id: "c1", current: turn, running: true}
+	h.applyEvent(c, nil, agent.Event{Type: agent.StreamDelta, Text: `{"path":"main.go"}`})
+	if len(turn.Segments) != 0 {
+		t.Fatalf("StreamDelta created segments: %+v", turn.Segments)
+	}
+	if !turn.Stream.Since.Equal(now) || turn.Stream.Tokens() != 4 {
+		t.Fatalf("StreamDelta stream = %+v, want Since=%v Tokens=4", turn.Stream, now)
+	}
+}

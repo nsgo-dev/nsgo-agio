@@ -121,13 +121,13 @@ func Key(tool Tool, id string) string {
 // are pi's.
 func ParseKey(key string) (Tool, string) {
 	if prefix, id, ok := strings.Cut(key, ":"); ok {
-		for _, t := range Tools {
-			if prefix == string(t) {
+		switch t := Tool(prefix); t {
+		case Builtin, Pi, Codex, Claude, OpenCode, Grok, Antigravity, Kiro, Muse, Fx, CodeBuddy:
+			return t, id
+		default:
+			if t.Retired() {
 				return t, id
 			}
-		}
-		if t := Tool(prefix); t.Retired() {
-			return t, id
 		}
 	}
 	return Pi, key
@@ -294,10 +294,13 @@ const (
 	Cancelled
 	// Settled ends the current run; Aborted when it was stopped.
 	Settled
+	// StreamDelta carries model output streamed outside a text or thinking
+	// segment, such as tool-call arguments.
+	StreamDelta
 )
 
 var eventNames = [...]string{"started", "user_message", "text_delta", "text_done", "thinking_delta", "thinking_done",
-	"tool_start", "tool_output", "tool_end", "usage", "title", "error", "cancelled", "settled"}
+	"tool_start", "tool_output", "tool_end", "usage", "title", "error", "cancelled", "settled", "stream_delta"}
 
 // String names the event type in snake case, as exports record it.
 func (t EventType) String() string {
@@ -319,8 +322,9 @@ type Event struct {
 	Aborted bool
 	Tokens  int64
 	Window  int64
-	// Input and Output are the tokens the model calls a Usage event reports read, cached input included, and wrote; they add up over a turn. Generating is how long the model took to write Output, from its first output token, and zero where the agent cannot tell; waiting for the call, such as in a queue or for the prompt to be read, is not part of it.
+	// Input and Output are the tokens the model calls a Usage event reports read, cached input included, and wrote; they add up over a turn. Cached is the part of Input that came from a prompt cache, as far as the agent tells. Generating is how long the model took to write Output, from its first output token, and zero where the agent cannot tell; waiting for the call, such as in a queue or for the prompt to be read, is not part of it.
 	Input, Output int64
+	Cached        int64
 	Generating    time.Duration
 	Time          time.Time
 }
@@ -397,14 +401,36 @@ func FirstLine(s string) string {
 	return s
 }
 
+type previewArgs struct {
+	Command     json.RawMessage `json:"command"`
+	Cmd         json.RawMessage `json:"cmd"`
+	Path        json.RawMessage `json:"path"`
+	FilePath    json.RawMessage `json:"file_path"`
+	Pattern     json.RawMessage `json:"pattern"`
+	Query       json.RawMessage `json:"query"`
+	URL         json.RawMessage `json:"url"`
+	Description json.RawMessage `json:"description"`
+}
+
 // Preview picks the argument that identifies a tool call.
 func Preview(raw json.RawMessage) string {
-	var args map[string]any
+	if len(raw) == 0 {
+		return ""
+	}
+	var args previewArgs
 	if json.Unmarshal(raw, &args) != nil {
 		return ""
 	}
-	for _, key := range []string{"command", "cmd", "path", "file_path", "pattern", "query", "url", "description"} {
-		if v, ok := args[key].(string); ok && v != "" {
+	fields := [8]json.RawMessage{
+		args.Command, args.Cmd, args.Path, args.FilePath,
+		args.Pattern, args.Query, args.URL, args.Description,
+	}
+	for _, f := range fields {
+		if len(f) < 2 || f[0] != '"' {
+			continue
+		}
+		var v string
+		if json.Unmarshal(f, &v) == nil && v != "" {
 			return FirstLine(v)
 		}
 	}
