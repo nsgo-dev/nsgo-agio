@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nsgo-dev/nsgo-agio/agent"
 )
@@ -28,6 +27,7 @@ type session struct {
 	skills      []string
 	mcp         *mcpHub
 	mcpLazy     bool
+	hostTools   []HostTool
 	hooks       *HooksConfig
 	callTrace   *callTracer
 	emit        *agent.Emitter
@@ -295,6 +295,9 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 	s.saveMeta()
 
 	tools := []toolDef{bashToolSpec(s.dir, s.bashLimit)}
+	for _, t := range s.hostTools {
+		tools = append(tools, toolDef{Name: t.Name, Description: t.Description, Parameters: t.Parameters})
+	}
 	if s.mcpLazy {
 		if s.mcp.hasServers() {
 			tools = append(tools, mcpMetaToolSpec())
@@ -511,7 +514,7 @@ func (s *session) systemPrompt(prov apiProvider) string {
 	if s.driver != nil {
 		identity, progress = s.driver.Identity, s.driver.ProgressUpdates
 	}
-	return buildSystemPrompt(identity, s.root, s.dir, s.extraSystem, s.skills, s.mcp, prov, s.mcpLazy, progress)
+	return buildSystemPrompt(identity, s.root, s.dir, s.extraSystem, s.skills, s.hostTools, s.mcp, prov, s.mcpLazy, progress)
 }
 
 func (s *session) clearKeepaliveSnapshot() {
@@ -795,6 +798,10 @@ func (s *session) executeTool(ctx context.Context, tc chatToolCall, callIdx int)
 		return output, false
 	}
 
+	if t, ok := s.hostTool(tc.Name); ok {
+		return s.runHostTool(ctx, t, segID, tc.Arguments, callIdx)
+	}
+
 	// Lazy MCP discovery/invocation meta-tool.
 	if tc.Name == "mcp" && s.mcpLazy && s.mcp.hasServers() {
 		if parseErr != nil || args == nil {
@@ -858,14 +865,7 @@ func (s *session) executeTool(ctx context.Context, tc chatToolCall, callIdx int)
 		outDir := filepath.Join(s.root, "log", "outputs")
 		baseName := fmt.Sprintf("t%03d_c%d", s.meta.Turn, callIdx)
 		text := formatMCPResult(res, outDir, baseName)
-		if s.maxOut > 0 && utf8.RuneCountInString(text) > s.maxOut {
-			outPath := filepath.Join(outDir, baseName+".txt")
-			fullPath := ""
-			if os.MkdirAll(outDir, 0o755) == nil && os.WriteFile(outPath, []byte(text), 0o644) == nil {
-				fullPath = outPath
-			}
-			text = truncateMiddle(text, s.maxOut, fullPath)
-		}
+		text = s.boundOutput(text, baseName)
 		endEv := agent.Event{Type: agent.ToolEnd, Segment: segID, Tool: displayTool, Text: text, Failed: res.IsError, Time: time.Now()}
 		s.recordJournal(endEv)
 		s.emit.Emit(endEv)
