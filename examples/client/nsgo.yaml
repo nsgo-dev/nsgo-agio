@@ -7,3 +7,7 @@ dev:
 
 build:
   output: dist
+
+# macOS packages are signed ad hoc unless -sign names an identity.
+sign:
+  identity: "-"

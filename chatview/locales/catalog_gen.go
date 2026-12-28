@@ -331,27 +331,183 @@ var keyOfText = [numTexts]string{
 	"chooseProject",
 }
 
-// textsEn are the messages without arguments in en.
-var textsEn = i18n.NewTexts("MessageSendStopJump to latestReply…Ask the agent to do something…Steer or queue a message…Looking for coding agents…No coding agent found. Install a supported one, such as Claude Code, Codex or Grok Build, then look again.Look againStarting the agent…Loading the conversation…ThinkingThinkingMinimalLowMediumHighExtra highMaxUltraStandardFastSearch modelsContext windowThinkRunReadEditSearchListToolThoughtWorkedUntitled taskRemoveShow or hide the sidebarResize the sidebarSettingsSearch settingsResultsNo matching settingsCloseAgentsChoose a folder…Usage limitWeekly limitBalanceSpentResets soonThe saved sign-in is stale; it refreshes the next time this agent runs, and its limits show again.Refreshes on next useUnavailableLimits are rate-limited right now; retrying shortly.Sign in again to read limits.Refreshing…FileSettings…Check for Updates…UpdatesChecked daily; a newer version is offered when one is out.Check for UpdatesCoding agentsChecking…Checking…Check againNot found on the login shell PATHNo models addedOff for new conversationsSelect allSelect noneNo matching results.Choose a modelLooking for models…No models are enabled. Enable them in Settings › Agents.New taskRunningTodayYesterdayPrevious 7 daysPrevious 30 daysOlderNo tasks yet.Choose the project in the question, then describe the task.Choose a project",
-	[]uint16{
-		7, 4, 4, 14, 8, 32, 27, 28, 106, 10, 21, 27, 8, 8, 7, 3,
-		6, 4, 10, 3, 5, 8, 4, 13, 14, 5, 3, 4, 4, 6, 4, 4,
-		7, 6, 13, 6, 24, 18, 8, 15, 7, 20, 5, 6, 18, 11, 12, 7,
-		5, 11, 98, 21, 11, 52, 29, 13, 4, 11, 20, 7, 58, 17, 13, 11,
-		11, 11, 33, 15, 25, 10, 11, 20, 14, 21, 58, 8, 7, 5, 9, 15,
-		16, 5, 13, 59, 16,
-	})
+// textsEn are the messages without arguments in en, one a line.
+var textsEn = i18n.NewTextLines(`
+Message
+Send
+Stop
+Jump to latest
+Reply…
+Ask the agent to do something…
+Steer or queue a message…
+Looking for coding agents…
+No coding agent found. Install a supported one, such as Claude Code, Codex or Grok Build, then look again.
+Look again
+Starting the agent…
+Loading the conversation…
+Thinking
+Thinking
+Minimal
+Low
+Medium
+High
+Extra high
+Max
+Ultra
+Standard
+Fast
+Search models
+Context window
+Think
+Run
+Read
+Edit
+Search
+List
+Tool
+Thought
+Worked
+Untitled task
+Remove
+Show or hide the sidebar
+Resize the sidebar
+Settings
+Search settings
+Results
+No matching settings
+Close
+Agents
+Choose a folder…
+Usage limit
+Weekly limit
+Balance
+Spent
+Resets soon
+The saved sign-in is stale; it refreshes the next time this agent runs, and its limits show again.
+Refreshes on next use
+Unavailable
+Limits are rate-limited right now; retrying shortly.
+Sign in again to read limits.
+Refreshing…
+File
+Settings…
+Check for Updates…
+Updates
+Checked daily; a newer version is offered when one is out.
+Check for Updates
+Coding agents
+Checking…
+Checking…
+Check again
+Not found on the login shell PATH
+No models added
+Off for new conversations
+Select all
+Select none
+No matching results.
+Choose a model
+Looking for models…
+No models are enabled. Enable them in Settings › Agents.
+New task
+Running
+Today
+Yesterday
+Previous 7 days
+Previous 30 days
+Older
+No tasks yet.
+Choose the project in the question, then describe the task.
+Choose a project
+`)
 
-// textsZhHans are the messages without arguments in zh-Hans.
-var textsZhHans = i18n.NewTexts("消息发送停止跳到最新回复…让智能体做点什么…引导或排队发送消息…正在查找编程智能体…没有找到编程智能体。请安装受支持的智能体，如 Claude Code、Codex 或 Grok Build，然后重新查找。重新查找正在启动智能体…正在加载对话…思考思考中…最低低中高超高最高极致标准快速搜索模型上下文窗口思考运行读取编辑搜索列出工具已思考已完成未命名任务移除显示或隐藏边栏调整边栏宽度设置搜索设置结果没有匹配的设置关闭智能体选择文件夹…用量限额每周限额余额已用即将重置本机保存的登录凭据已过时，该智能体下次运行时会自动刷新，之后再显示限额。下次使用时刷新无法读取读取限额过于频繁，稍后自动重试。请重新登录以读取限额。正在刷新…文件设置…检查更新…更新每天自动检查，有新版本时会提示。检查更新编程智能体正在检查…正在检查…重新检查未在登录 Shell 的 PATH 中找到尚未添加模型新对话不可用全选全不选没有匹配结果。选择模型正在查找模型…没有已启用的模型。请在“设置 › 智能体”中启用。新建任务进行中今天昨天过去 7 天过去 30 天更早暂无任务。点击问题中的项目可以更换，然后描述任务。选择项目",
-	[]uint16{
-		6, 6, 6, 12, 9, 27, 30, 30, 125, 12, 24, 21, 6, 12, 6, 3,
-		3, 3, 6, 6, 6, 6, 6, 12, 15, 6, 6, 6, 6, 6, 6, 6,
-		9, 9, 15, 6, 21, 18, 6, 12, 6, 21, 6, 9, 18, 12, 12, 6,
-		6, 12, 108, 21, 12, 48, 33, 15, 6, 9, 15, 6, 48, 12, 15, 15,
-		15, 12, 37, 18, 18, 6, 9, 21, 12, 21, 71, 12, 9, 6, 6, 12,
-		13, 6, 15, 60, 12,
-	})
+// textsZhHans are the messages without arguments in zh-Hans, one a line.
+var textsZhHans = i18n.NewTextLines(`
+消息
+发送
+停止
+跳到最新
+回复…
+让智能体做点什么…
+引导或排队发送消息…
+正在查找编程智能体…
+没有找到编程智能体。请安装受支持的智能体，如 Claude Code、Codex 或 Grok Build，然后重新查找。
+重新查找
+正在启动智能体…
+正在加载对话…
+思考
+思考中…
+最低
+低
+中
+高
+超高
+最高
+极致
+标准
+快速
+搜索模型
+上下文窗口
+思考
+运行
+读取
+编辑
+搜索
+列出
+工具
+已思考
+已完成
+未命名任务
+移除
+显示或隐藏边栏
+调整边栏宽度
+设置
+搜索设置
+结果
+没有匹配的设置
+关闭
+智能体
+选择文件夹…
+用量限额
+每周限额
+余额
+已用
+即将重置
+本机保存的登录凭据已过时，该智能体下次运行时会自动刷新，之后再显示限额。
+下次使用时刷新
+无法读取
+读取限额过于频繁，稍后自动重试。
+请重新登录以读取限额。
+正在刷新…
+文件
+设置…
+检查更新…
+更新
+每天自动检查，有新版本时会提示。
+检查更新
+编程智能体
+正在检查…
+正在检查…
+重新检查
+未在登录 Shell 的 PATH 中找到
+尚未添加模型
+新对话不可用
+全选
+全不选
+没有匹配结果。
+选择模型
+正在查找模型…
+没有已启用的模型。请在“设置 › 智能体”中启用。
+新建任务
+进行中
+今天
+昨天
+过去 7 天
+过去 30 天
+更早
+暂无任务。
+点击问题中的项目可以更换，然后描述任务。
+选择项目
+`)
 
 // texts returns the messages without arguments in lang, nil for a
 // language the catalog lacks.
