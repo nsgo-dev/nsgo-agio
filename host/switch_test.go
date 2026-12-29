@@ -93,6 +93,45 @@ func TestResumeReadsEveryAgentsHistory(t *testing.T) {
 	}
 }
 
+func TestTurnIDsStayUniqueAcrossSessions(t *testing.T) {
+	saved := []agent.Event{
+		{Type: agent.UserMessage, Text: "one"},
+		{Type: agent.TextDone, Segment: "a", Text: "first reply"},
+		{Type: agent.UserMessage, Text: "two"},
+		{Type: agent.TextDone, Segment: "b", Text: "second reply"},
+	}
+	h := newSwitchingHost(t, &fakeagent.Driver{Saved: saved}, &fakeagent.Driver{As: agent.Codex, Saved: saved})
+	id, err := h.Create(agio.Create{Dir: t.TempDir(), Model: "codex:opus", Cursor: "c2",
+		Earlier: []agio.Session{{Tool: agent.Claude, Cursor: "c1"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := func() []string {
+		s := waitFor(t, h, func(s agio.State) bool { return s.Conversation(id).HistoryLoaded })
+		var ids []string
+		for _, turn := range s.Conversation(id).Turns {
+			ids = append(ids, turn.ID)
+		}
+		return ids
+	}
+	ids := loaded()
+	unique := map[string]bool{}
+	for _, turnID := range ids {
+		unique[turnID] = true
+	}
+	if len(ids) != 4 || len(unique) != 4 {
+		t.Fatalf("turn IDs = %q, want 4 different ones", ids)
+	}
+	h.UnloadHistory(id)
+	if c := h.State().Conversation(id); c.HistoryLoaded || len(c.Turns) != 0 {
+		t.Fatalf("after unloading = %+v", c)
+	}
+	h.LoadHistory(id)
+	if again := loaded(); !slices.Equal(again, ids) {
+		t.Fatalf("turn IDs after reloading = %q, want %q", again, ids)
+	}
+}
+
 func TestAResumedSwitchHandsTheAgentTheEarlierTurns(t *testing.T) {
 	claude := &fakeagent.Driver{Saved: []agent.Event{
 		{Type: agent.UserMessage, Text: "before"},

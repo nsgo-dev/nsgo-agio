@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -344,6 +345,7 @@ func (h *Host) loadHistory(c *conversation) {
 	type source struct {
 		d       agent.Driver
 		cursor  string
+		index   int // its place among the sessions, even when one is passed over
 		current bool
 	}
 	var sources []source
@@ -359,7 +361,7 @@ func (h *Host) loadHistory(c *conversation) {
 			return // retried when the tool is discovered
 		}
 		if d != nil && s.Cursor != "" {
-			sources = append(sources, source{d, s.Cursor, current})
+			sources = append(sources, source{d, s.Cursor, i, current})
 		}
 	}
 	c.loading = true
@@ -391,7 +393,14 @@ func (h *Host) loadHistory(c *conversation) {
 				failure = err
 				continue
 			}
-			turns = append(turns, transcript.FromHistory(events)...)
+			read := transcript.FromHistory(events)
+			if s.index > 0 {
+				// Every session's history numbers its turns from the start.
+				for _, t := range read {
+					t.ID += "-" + strconv.Itoa(s.index)
+				}
+			}
+			turns = append(turns, read...)
 			tokens = 0
 			for i := len(events) - 1; i >= 0; i-- {
 				if e := events[i]; e.Type == agent.Usage && e.Tokens > 0 {
