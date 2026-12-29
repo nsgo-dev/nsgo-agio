@@ -445,12 +445,12 @@ func TestParseBuiltinJournalAndMetaReconciliation(t *testing.T) {
 
 	t.Run("free model vs unpriced model", func(t *testing.T) {
 		root := t.TempDir()
-		// Free model: Cost=0, Unpriced=false, meta.HasCost=true -> reported ($0).
-		writeFixture(t, filepath.Join(root, "free", "journal.jsonl"), `{"type":9,"input":500,"cached":100,"output":50,"cost":0,"unpriced":false,"time":"2026-05-01T10:00:01Z"}`+"\n")
-		writeFixture(t, filepath.Join(root, "free", ".state", "meta.json"), `{"cost_usd":0,"has_cost":true}`+"\n")
-		// Unpriced model: Cost=0, Unpriced=true, meta.HasCost=false -> unpriced.
-		writeFixture(t, filepath.Join(root, "unpriced", "journal.jsonl"), `{"type":9,"input":500,"cached":0,"output":50,"cost":0,"unpriced":true,"time":"2026-05-01T10:00:01Z"}`+"\n")
-		writeFixture(t, filepath.Join(root, "unpriced", ".state", "meta.json"), `{"cost_usd":0,"has_cost":false}`+"\n")
+		// Free model: Cost=0, Unpriced=false, meta.HasCost=true -> reported ($0) even for a catalog model.
+		writeFixture(t, filepath.Join(root, "free", "journal.jsonl"), `{"type":9,"input":500,"cached":100,"output":50,"cost":0,"unpriced":false,"model":"gpt-4.1","provider":"Local","time":"2026-05-01T10:00:01Z"}`+"\n")
+		writeFixture(t, filepath.Join(root, "free", ".state", "meta.json"), `{"dir":"/work/free","model":"gpt-4.1","provider":"Local","cost_usd":0,"has_cost":true}`+"\n")
+		// Unpriced unknown model: Cost=0, Unpriced=true, meta.HasCost=false -> unpriced.
+		writeFixture(t, filepath.Join(root, "unpriced", "journal.jsonl"), `{"type":9,"input":500,"cached":0,"output":50,"cost":0,"unpriced":true,"model":"custom-private-llm","provider":"Local","time":"2026-05-01T10:00:01Z"}`+"\n")
+		writeFixture(t, filepath.Join(root, "unpriced", ".state", "meta.json"), `{"dir":"/work/unpriced","model":"custom-private-llm","provider":"Local","cost_usd":0,"has_cost":false}`+"\n")
 
 		files, err := Discover(DiscoverOptions{BuiltinSessionsDir: root, Tools: []agent.Tool{agent.Builtin}})
 		if err != nil || len(files) != 2 {
@@ -466,11 +466,61 @@ func TestParseBuiltinJournalAndMetaReconciliation(t *testing.T) {
 				if sess.CostSource != CostSourceReported || sess.CostUSD != 0 {
 					t.Fatalf("free session = (%v, %s), want (0, reported)", sess.CostUSD, sess.CostSource)
 				}
+				if sess.Workspace != "/work/free" || sess.PrimaryModel != "gpt-4.1" || sess.Gateway != "Local" {
+					t.Fatalf("free metadata = (ws=%q model=%q gw=%q)", sess.Workspace, sess.PrimaryModel, sess.Gateway)
+				}
 			case "unpriced":
 				if sess.CostSource != CostSourceUnpriced || sess.CostUSD != 0 {
 					t.Fatalf("unpriced session = (%v, %s), want (0, unpriced)", sess.CostUSD, sess.CostSource)
 				}
+				if sess.Workspace != "/work/unpriced" || sess.PrimaryModel != "custom-private-llm" || sess.Gateway != "Local" {
+					t.Fatalf("unpriced metadata = (ws=%q model=%q gw=%q)", sess.Workspace, sess.PrimaryModel, sess.Gateway)
+				}
 			}
+		}
+	})
+
+	t.Run("model provider workspace extraction and meta fallback with cost estimation", func(t *testing.T) {
+		root := t.TempDir()
+		journal := filepath.Join(root, "s-meta", "journal.jsonl")
+		meta := filepath.Join(root, "s-meta", ".state", "meta.json")
+		// Call 1 carries explicit model/provider on journal line; Call 2 omits them (older format)
+		// and inherits from meta.json. Neither has reported cost and HasCost is false -> estimate via EstimateCostUSD.
+		writeFixture(t, journal, strings.Join([]string{
+			`{"type":1,"text":"Analyze metrics","time":"2026-05-01T11:00:00Z"}`,
+			`{"type":9,"input":100000,"cached":50000,"output":10000,"model":"deepseek-reasoner","provider":"EveryAPI","time":"2026-05-01T11:00:05Z"}`,
+			`{"type":9,"input":200000,"cached":100000,"output":20000,"time":"2026-05-01T11:00:10Z"}`,
+		}, "\n")+"\n")
+		writeFixture(t, meta, `{"dir":"/work/repo","model":"deepseek-chat","provider":"DeepSeek","has_cost":false,"start_time":1777633200}`+"\n")
+
+		files, err := Discover(DiscoverOptions{BuiltinSessionsDir: root, Tools: []agent.Tool{agent.Builtin}})
+		if err != nil || len(files) != 1 {
+			t.Fatalf("Discover = (%+v, %v)", files, err)
+		}
+		sess, err := ParseSession(files[0])
+		if err != nil {
+			t.Fatalf("ParseSession error: %v", err)
+		}
+		if sess.Workspace != "/work/repo" {
+			t.Fatalf("Workspace = %q, want /work/repo", sess.Workspace)
+		}
+		if len(sess.Calls) != 2 {
+			t.Fatalf("len(Calls) = %d, want 2", len(sess.Calls))
+		}
+		if sess.Calls[0].Model != "deepseek-reasoner" || sess.Calls[0].Gateway != "EveryAPI" || sess.Calls[0].CostSource != CostSourceEstimated {
+			t.Fatalf("call 0 = %+v", sess.Calls[0])
+		}
+		if sess.Calls[1].Model != "deepseek-chat" || sess.Calls[1].Gateway != "DeepSeek" || sess.Calls[1].CostSource != CostSourceEstimated {
+			t.Fatalf("call 1 = %+v", sess.Calls[1])
+		}
+		// Call 2 has higher token count so PrimaryModel selects deepseek-chat; Gateway comes from first non-empty call (EveryAPI).
+		if sess.PrimaryModel != "deepseek-chat" || sess.Gateway != "EveryAPI" {
+			t.Fatalf("PrimaryModel=%q Gateway=%q", sess.PrimaryModel, sess.Gateway)
+		}
+		wantC0, _ := EstimateCostUSD("deepseek-reasoner", 50000, 50000, 0, 10000)
+		wantC1, _ := EstimateCostUSD("deepseek-chat", 100000, 100000, 0, 20000)
+		if sess.CostSource != CostSourceEstimated || math.Abs(sess.CostUSD-(wantC0+wantC1)) > 1e-9 {
+			t.Fatalf("cost = (%v, %s), want (%v, estimated)", sess.CostUSD, sess.CostSource, wantC0+wantC1)
 		}
 	})
 }

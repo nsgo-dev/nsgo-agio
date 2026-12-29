@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo-agio/agent"
+	"github.com/nsgo-dev/nsgo-agio/usage"
 )
 
 // runForCost has the agent answer in two model calls, each with usage, and returns what the events tell of the cost, live and from the journal.
@@ -103,5 +104,55 @@ func TestCostOfASummaryIsTold(t *testing.T) {
 	s.emitUsage(10, 100)
 	if len(events) != 2 || events[0].Cost != 2 || events[1].Cost != 0 || events[0].Unpriced {
 		t.Fatalf("events %+v", events)
+	}
+}
+
+func TestBuiltinRecordsModelProviderAndDirForUsage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": "done"}, "finish_reason": "stop"}},
+			"usage":   map[string]any{"prompt_tokens": 1000, "completion_tokens": 100, "prompt_tokens_details": map[string]any{"cached_tokens": 400}},
+		})
+	}))
+	defer srv.Close()
+
+	sessionsDir := t.TempDir()
+	workDir := t.TempDir()
+	mc := ModelConfig{ID: "everyapi/deepseek-chat", Provider: "EveryAPI", Model: "deepseek-chat", API: APIChat, BaseURL: srv.URL + "/v1"}
+	drv := &Driver{SessionsDir: sessionsDir, Models: func() []ModelConfig { return []ModelConfig{mc} }}
+
+	settled := make(chan struct{}, 1)
+	s, _, err := drv.Start(agent.StartOptions{Dir: workDir, Settings: agent.Settings{Model: mc.ID}}, func(ev agent.Event) {
+		if ev.Type == agent.Settled {
+			settled <- struct{}{}
+		}
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(time.Second)
+
+	if err := s.Prompt(context.Background(), agent.Prompt{Text: "check usage metadata"}); err != nil {
+		t.Fatal(err)
+	}
+	<-settled
+
+	files, err := usage.Discover(usage.DiscoverOptions{BuiltinSessionsDir: sessionsDir, Tools: []agent.Tool{agent.Builtin}})
+	if err != nil || len(files) != 1 {
+		t.Fatalf("usage.Discover = (%+v, %v)", files, err)
+	}
+	parsed, err := usage.ParseSession(files[0])
+	if err != nil {
+		t.Fatalf("usage.ParseSession error: %v", err)
+	}
+	if parsed.Workspace != workDir || parsed.PrimaryModel != "deepseek-chat" || parsed.Gateway != "EveryAPI" {
+		t.Fatalf("parsed metadata = (ws=%q model=%q gw=%q), want (%q, deepseek-chat, EveryAPI)", parsed.Workspace, parsed.PrimaryModel, parsed.Gateway, workDir)
+	}
+	if len(parsed.Calls) != 1 || parsed.Calls[0].Model != "deepseek-chat" || parsed.Calls[0].Gateway != "EveryAPI" {
+		t.Fatalf("parsed calls = %+v", parsed.Calls)
+	}
+	if parsed.UncachedInput != 600 || parsed.CacheRead != 400 || parsed.Output != 100 || parsed.CostSource != usage.CostSourceReported || parsed.CostUSD <= 0 {
+		t.Fatalf("parsed usage = %+v", parsed)
 	}
 }
