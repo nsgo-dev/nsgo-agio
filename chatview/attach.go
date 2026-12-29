@@ -6,15 +6,20 @@ import (
 	"mime"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// attachment is a file a composer sends with its message: its name, its path on the backend's computer and, for an image, its picture.
+// attachment is a file a composer sends with its message: its name, its path on the backend's computer and, for an image, its picture. Its id is its own among all attachments, as the same file may come twice.
 type attachment struct {
+	id         uint64
 	name, path string
 	preview    core.ImageSource
 }
+
+// attachments counts the attachments made, for their ids.
+var attachments atomic.Uint64
 
 // pastedFile is a file the clipboard held as one Model.Keep takes; one without a name, such as a screenshot, is called after its type, as image.png.
 func pastedFile(p core.PastedFile) core.File {

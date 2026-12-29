@@ -6,6 +6,7 @@ import (
 	"mime"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	agio "github.com/nsgo-dev/nsgo-agio"
@@ -322,7 +323,7 @@ func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, dr
 	keeping := core.NewSignal(cx, 0)
 	attach := func(load func() (core.File, error), preview core.ImageSource) {
 		keeping.Set(keeping.GetUntracked() + 1)
-		a := &attachment{}
+		a := &attachment{id: attachments.Add(1)}
 		m.Do(func(agio.Backend) error {
 			f, err := load()
 			if err != nil {
@@ -424,9 +425,11 @@ func (v Conversation) composer(cx *core.Scope, state *chat.ConversationState, dr
 			list := files.Get()
 			chips := make([]core.Node, len(list))
 			for i, a := range list {
-				chips[i] = chat.Attachment{Label: a.name, Image: a.preview, RemoveLabel: msgs.RemoveAttachment(a.name), OnRemove: func() {
-					files.Set(slices.DeleteFunc(slices.Clone(files.GetUntracked()), func(o *attachment) bool { return o == a }))
-				}}
+				// The TestID keeps a removed chip's focus from passing to the next chip, which another Enter would remove.
+				chips[i] = core.View{TestID: "attachment-" + strconv.FormatUint(a.id, 10), Style: core.Style{MinWidth: core.Pt(0)}, Children: []core.Node{
+					chat.Attachment{Label: a.name, Image: a.preview, RemoveLabel: msgs.RemoveAttachment(a.name), OnRemove: func() {
+						files.Set(slices.DeleteFunc(slices.Clone(files.GetUntracked()), func(o *attachment) bool { return o == a }))
+					}}}}
 			}
 			// The chips go straight into the composer's wrapping row, which a row of their own would overflow.
 			return core.Group(chips)

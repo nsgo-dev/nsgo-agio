@@ -129,6 +129,68 @@ func TestRemoveProviderRemovesThePageShown(t *testing.T) {
 	}
 }
 
+// TestASecondEnterLeavesTheNextItem presses Enter twice on each button of
+// the settings removing an item, which removes only its own.
+func TestASecondEnterLeavesTheNextItem(t *testing.T) {
+	providers := func(s settings) int { return len(s.Providers) }
+	for _, tc := range []struct {
+		name   string
+		open   []string
+		button string
+		count  func(settings) int
+	}{
+		{"provider", []string{"text:First"}, "id:remove-provider", providers},
+		// The page goes back to the one the title was first built on.
+		{"last provider", []string{"text:Second", "text:Third"}, "id:remove-provider", providers},
+		{"provider's model", []string{"text:First"}, "id:remove-model-m1", func(s settings) int { return len(s.Providers[1].Models) }},
+		{"Pi provider", nil, "id:remove-pi-provider-p1", func(s settings) int { return len(s.Pi) }},
+		{"Pi model", nil, "id:remove-pi-model-q1", func(s settings) int { return len(s.Pi[0].Models) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Pi}, Disabled: []agent.Tool{agent.Pi},
+				Drivers: map[agent.Tool]agent.Driver{agent.Pi: &fakeagent.Driver{}}, Home: t.TempDir()})
+			t.Cleanup(func() { h.Close() })
+			st := &store[settings]{s: settings{
+				Language: "en",
+				Providers: []modelProvider{
+					{ID: "pi", Agent: agent.Pi},
+					{ID: "a", Name: "First", Models: []providerModel{{ID: "m1", Model: "one"}, {ID: "m2", Model: "two"}, {ID: "m3", Model: "three"}}},
+					{ID: "b", Name: "Second"},
+					{ID: "c", Name: "Third"},
+				},
+				Pi: []piProvider{
+					{ID: "p1", Name: "one", API: piAPIs[0], Models: []piModel{{ID: "q1", Model: "one"}, {ID: "q2", Model: "two"}, {ID: "q3", Model: "three"}}},
+					{ID: "p2", Name: "two", API: piAPIs[0]},
+					{ID: "p3", Name: "three", API: piAPIs[0]},
+				},
+			}}
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				m := chatview.Bind(cx, h)
+				a := newApp(cx, m, st, &awake{}, newNamer(h, st, func() string { return "en" }))
+				a.category.Set(providerCategory("pi"))
+				return chatview.App{Model: m, Dir: t.TempDir(),
+					Settings: a.settingsCategories, SettingsKey: a.settingsKey,
+					SettingsSectionActions: a.sectionActions, SettingsHeaderActions: a.headerActions, SettingsCategory: a.category}
+			}, nsgotest.Size(minWindowWidth, minWindowHeight), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+			app.Press("id:open-settings")
+			for _, page := range tc.open {
+				app.WaitFor(page, 5*time.Second)
+				app.Press(page)
+			}
+			app.WaitFor(tc.button, 5*time.Second)
+			want := tc.count(st.get()) - 1
+			app.Focus(tc.button)
+			for _, press := range []string{"first", "second"} {
+				app.Key("Enter")
+				app.Settle()
+				if n := tc.count(st.get()); n != want {
+					t.Fatalf("the %s Enter left %d, want %d", press, n, want)
+				}
+			}
+		})
+	}
+}
+
 // TestOnlyAgentsAddedRun turns off the agents not added as providers.
 func TestOnlyAgentsAddedRun(t *testing.T) {
 	var s settings
