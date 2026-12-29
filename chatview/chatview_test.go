@@ -878,6 +878,42 @@ func TestRemovingAnAttachmentLeavesTheSameFileAttachedAgain(t *testing.T) {
 	}
 }
 
+// Enter pressed again after it removed an attachment leaves the next one, even one of the same file.
+func TestASecondEnterLeavesTheNextAttachment(t *testing.T) {
+	h := host.New(host.Options{Env: []string{}, Tools: []agent.Tool{agent.Claude},
+		Drivers: map[agent.Tool]agent.Driver{agent.Claude: &fakeagent.Driver{}}, Home: t.TempDir()})
+	t.Cleanup(func() { h.Close() })
+	dir := t.TempDir()
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		m := Bind(cx, h)
+		m.Keep = func(f core.File) (string, error) { return f.Path, nil }
+		return App{Model: m, Dir: dir}
+	}, nsgotest.Size(900, 640), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	app.WaitUntil(5*time.Second, func() bool { return len(h.State().Conversations) == 1 && h.State().Ready() })
+	app.WaitFor("id:composer", 5*time.Second)
+
+	notes := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(notes, []byte("notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const remove = "role:button Remove notes.txt"
+	for range 4 {
+		app.DropFiles("id:composer-input", "file://"+notes)
+	}
+	app.WaitUntil(5*time.Second, func() bool { return len(app.Query(remove)) == 4 })
+	app.Focus(remove + " >> nth=1")
+	app.Key("Enter")
+	app.Settle()
+	if n := len(app.Query(remove)); n != 3 {
+		t.Fatalf("Enter on one of four attachments left %d, want 3", n)
+	}
+	app.Key("Enter")
+	app.Settle()
+	if n := len(app.Query(remove)); n != 3 {
+		t.Fatalf("a second Enter left %d attachments, want 3", n)
+	}
+}
+
 func TestPathBase(t *testing.T) {
 	for _, tc := range []struct {
 		in, want string

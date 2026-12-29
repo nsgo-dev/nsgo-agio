@@ -527,16 +527,25 @@ func (a *app) modelsOn(p modelProvider) []bool {
 
 // removeProviderButton ends a provider's page's title, removing the one
 // shown when pressed; an agent removed is no longer offered for new
-// conversations.
+// conversations. Each provider has a button of its own, keyed and in a view
+// with its ID, so a removed one's focus does not pass to the next, which
+// another Enter would remove.
 func (a *app) removeProviderButton() core.Node {
 	m := a.msgs()
-	return ui.Button{Text: m.RemoveProvider(), Icon: lucide.Trash, Variant: ui.ButtonSecondary, TestID: "remove-provider", OnPress: func() {
-		p, ok := a.providerPage()
-		if !ok {
-			return
+	shown := func() []string {
+		if p, ok := a.providerPage(); ok {
+			return []string{p.ID}
 		}
-		a.removeProvider(p)
-	}}
+		return nil
+	}
+	return core.Each(shown, func(id string) string { return id }, func(cx *core.Scope, id func() string, _ func() int) core.Node {
+		return core.View{TestID: "remove-provider-" + core.Untracked(cx, id), Children: []core.Node{
+			ui.Button{Text: m.RemoveProvider(), Icon: lucide.Trash, Variant: ui.ButtonSecondary, TestID: "remove-provider", OnPress: func() {
+				if p, ok := a.providerPage(); ok {
+					a.removeProvider(p)
+				}
+			}}}}
+	})
 }
 
 // providerGroups are a service's or the built-in agent's connection and
