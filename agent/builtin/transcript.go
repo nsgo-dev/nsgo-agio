@@ -21,6 +21,9 @@ const noToolResultNote = "[harness] this tool call has no result: the turn stopp
 
 type sessionMeta struct {
 	API                   API      `json:"api,omitempty"`
+	Dir                   string   `json:"dir,omitempty"`
+	Model                 string   `json:"model,omitempty"`
+	Provider              string   `json:"provider,omitempty"`
 	Turn                  int      `json:"turn"`
 	ToolCalls             int      `json:"tool_calls"`
 	TranscriptEdits       int      `json:"transcript_edits"`
@@ -465,6 +468,8 @@ type journalEntry struct {
 	Generating time.Duration `json:"generating,omitempty"`
 	Cost       float64       `json:"cost,omitempty"`
 	Unpriced   bool          `json:"unpriced,omitempty"`
+	Model      string        `json:"model,omitempty"`
+	Provider   string        `json:"provider,omitempty"`
 	Time       time.Time     `json:"time,omitzero"`
 }
 
@@ -472,11 +477,16 @@ func (s *session) recordJournal(ev agent.Event) {
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
 	}
-	raw, err := json.Marshal(journalEntry{
+	entry := journalEntry{
 		Type: ev.Type, Segment: ev.Segment, Text: ev.Text, Tool: ev.Tool,
 		Preview: ev.Preview, Failed: ev.Failed, Aborted: ev.Aborted,
 		Tokens: ev.Tokens, Window: ev.Window, Input: ev.Input, Cached: ev.Cached, Output: ev.Output, Generating: ev.Generating, Cost: ev.Cost, Unpriced: ev.Unpriced, Time: ev.Time,
-	})
+	}
+	if ev.Type == agent.Usage {
+		entry.Model = s.meta.Model
+		entry.Provider = s.meta.Provider
+	}
+	raw, err := json.Marshal(entry)
 	if err != nil {
 		return
 	}

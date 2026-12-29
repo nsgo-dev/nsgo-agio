@@ -17,6 +17,8 @@ type builtinJournalHeader struct {
 	Output   int64           `json:"output"`
 	Cost     float64         `json:"cost"`
 	Unpriced bool            `json:"unpriced"`
+	Model    string          `json:"model"`
+	Provider string          `json:"provider"`
 	Time     time.Time       `json:"time"`
 }
 
@@ -25,6 +27,9 @@ type builtinJournalText struct {
 }
 
 type builtinMeta struct {
+	Dir              string  `json:"dir"`
+	Model            string  `json:"model"`
+	Provider         string  `json:"provider"`
 	InputTokens      int64   `json:"input_tokens"`
 	CachedTokens     int64   `json:"cached_tokens"`
 	CacheWriteTokens int64   `json:"cache_write_tokens"`
@@ -102,6 +107,8 @@ func parseBuiltin(r io.Reader, metaPath string) (Session, error) {
 			output := max(h.Output, 0)
 			call := Call{
 				OccurredAt:    h.Time.UTC(),
+				Model:         strings.TrimSpace(h.Model),
+				Gateway:       strings.TrimSpace(h.Provider),
 				UncachedInput: uncached,
 				CacheRead:     cacheRead,
 				Output:        output,
@@ -135,10 +142,30 @@ func parseBuiltin(r io.Reader, metaPath string) (Session, error) {
 		}
 	}
 
-	if hasMeta && meta.HasCost {
-		for i := range sess.Calls {
-			if sess.Calls[i].CostSource == CostSourceUnpriced && !callUnpriced[i] {
-				sess.Calls[i].CostSource = CostSourceReported
+	metaDir := strings.TrimSpace(meta.Dir)
+	metaModel := strings.TrimSpace(meta.Model)
+	metaProvider := strings.TrimSpace(meta.Provider)
+	if hasMeta && metaDir != "" {
+		sess.Workspace = metaDir
+	}
+
+	for i := range sess.Calls {
+		c := &sess.Calls[i]
+		if c.Model == "" && metaModel != "" {
+			c.Model = metaModel
+		}
+		if c.Gateway == "" && metaProvider != "" {
+			c.Gateway = metaProvider
+		}
+		if c.CostSource == CostSourceUnpriced {
+			if hasMeta && meta.HasCost && !callUnpriced[i] {
+				// Explicitly zero-priced (free model with reported zero cost).
+				c.CostSource = CostSourceReported
+			} else if c.Model != "" {
+				if cost, ok := EstimateCostUSD(c.Model, c.UncachedInput, c.CacheRead, c.CacheWrite, c.Output); ok {
+					c.CostUSD = cost
+					c.CostSource = CostSourceEstimated
+				}
 			}
 		}
 	}
@@ -146,6 +173,12 @@ func parseBuiltin(r io.Reader, metaPath string) (Session, error) {
 	finalizeSession(&sess)
 
 	if hasMeta {
+		if sess.PrimaryModel == "" && metaModel != "" {
+			sess.PrimaryModel = metaModel
+		}
+		if sess.Gateway == "" && metaProvider != "" {
+			sess.Gateway = metaProvider
+		}
 		if meta.StartTime > 0 {
 			st := time.Unix(meta.StartTime, 0).UTC()
 			if sess.StartedAt.IsZero() || st.Before(sess.StartedAt) {

@@ -98,9 +98,12 @@ func (s *session) Configure(_ context.Context, st agent.Settings) error {
 	// newly selected model's protocol; during an active run, the run goroutine
 	// converts at the next turn boundary.
 	if hasMC && s.runDone == nil {
+		s.meta.Model = strings.TrimSpace(targetMC.Model)
+		s.meta.Provider = strings.TrimSpace(targetMC.Provider)
 		if err := s.switchProtocol(targetMC.resolvedAPI()); err != nil {
 			return err
 		}
+		s.saveMeta()
 	}
 	return nil
 }
@@ -330,6 +333,8 @@ func (s *session) run(ctx context.Context, p agent.Prompt, done chan struct{}) {
 			s.emitError(fmt.Sprintf("built-in model %q is no longer configured", st.Model))
 			return
 		}
+		s.meta.Model = strings.TrimSpace(mc.Model)
+		s.meta.Provider = strings.TrimSpace(mc.Provider)
 		if err := s.switchProtocol(mc.resolvedAPI()); err != nil {
 			s.emitError(fmt.Sprintf("failed to convert transcript to %s: %v", mc.resolvedAPI(), err))
 			return

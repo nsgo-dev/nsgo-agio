@@ -697,7 +697,8 @@ func TestAnthropicPingDoesNotResetStallTimer(t *testing.T) {
 func TestAnthropicNormalizerFiltersUnsignedThinkingAndResolvesLocalImage(t *testing.T) {
 	// Write a tiny valid 1x1 PNG to disk to test local image resolution.
 	pngBytes, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
-	imgPath := filepath.Join(t.TempDir(), "dot.png")
+	tempDir := t.TempDir()
+	imgPath := filepath.Join(tempDir, "dot.png")
 	if err := os.WriteFile(imgPath, pngBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -715,7 +716,7 @@ func TestAnthropicNormalizerFiltersUnsignedThinkingAndResolvesLocalImage(t *test
 			map[string]any{"type": "text", "text": "answer"},
 		}},
 	}
-	norm := normalizeAnthropicMessages(items)
+	norm, _ := normalizeAnthropicMessagesWithScope(items, tempDir, "")
 	if len(norm) != 2 {
 		t.Fatalf("expected adjacent user messages merged -> 2 msgs, got %d: %+v", len(norm), norm)
 	}

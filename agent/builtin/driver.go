@@ -352,13 +352,22 @@ func (d *Driver) Start(o agent.StartOptions, onEvent func(agent.Event), onExit f
 		callTrace:   newCallTracer(d.CallTraceDir, cursor, dir),
 		emit:        agent.NewEmitter(onEvent),
 		onExit:      onExit,
-		meta:        sessionMeta{API: targetAPI, StartTime: time.Now().Unix()},
-		httpCli:     d.httpClient(),
-		bashLimit:   d.bashTimeout(),
-		maxOut:      d.toolOutputMaxChar(),
-		providers:   providers,
+		meta: sessionMeta{
+			API:       targetAPI,
+			Dir:       o.Dir,
+			Model:     strings.TrimSpace(mc.Model),
+			Provider:  strings.TrimSpace(mc.Provider),
+			StartTime: time.Now().Unix(),
+		},
+		httpCli:   d.httpClient(),
+		bashLimit: d.bashTimeout(),
+		maxOut:    d.toolOutputMaxChar(),
+		providers: providers,
 	}
 	s.loadState(targetAPI)
+	s.meta.Dir = o.Dir
+	s.meta.Model = strings.TrimSpace(mc.Model)
+	s.meta.Provider = strings.TrimSpace(mc.Provider)
 	s.meta.MCPWarnings = mcpHub.warningLines()
 	if s.hooks != nil && len(s.hooks.OnSessionStart) > 0 {
 		warnings := runAdvisoryHooks(context.Background(), s.hooks, s.hooks.OnSessionStart, o.Dir, env, hookPayload{
