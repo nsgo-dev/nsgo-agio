@@ -9,3 +9,4 @@
 ### Fixed
 
 - Avoid duplicating live turns when reloading unloaded or lazy conversation histories. (#53 by @oneo-me)
+- Keep turn IDs unique in a conversation whose agent was switched, once its history is loaded. (#79 by @oneo-me)
