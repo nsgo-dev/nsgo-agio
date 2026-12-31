@@ -43,6 +43,7 @@ Agio is the agent core of NSGo apps: drivers that run coding agent CLIs and turn
 - Codex also gets `Env`, except `PATH`, through the thread's `shell_environment_policy.set`, as a user's policy may filter names such as `*TOKEN*`.
 - `host.Options.NoMemory` turns off the memory a CLI keeps across sessions, for an application keeping its own. It reaches Claude Code, CodeBuddy Code and Codex; the other CLIs are left as they are.
 - `host.Options.NoBuiltinSkills` turns off the built-in and cloud-synced skills a CLI loads by default while keeping user and host skills. It reaches Claude Code and Codex; the other CLIs are left as they are.
+- `host.Options.NoAttribution` turns off the attribution Claude Code adds to commits and pull requests; the other CLIs are left as they are.
 - An application that keeps the agents and models turned off, or the model last used, passes them to `host.Options`. Limits are read again after a restart.
 
 ## Core flows

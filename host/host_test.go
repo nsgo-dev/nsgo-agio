@@ -1372,6 +1372,36 @@ func TestNoBuiltinSkillsWiresDiscoveredDriversAndLeavesSuppliedAlone(t *testing.
 	}
 }
 
+func TestNoAttributionWiresDiscoveredClaudeAndLeavesSuppliedAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a Unix shell")
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + bin}
+	for _, want := range []bool{false, true} {
+		h := &Host{opts: Options{Home: t.TempDir(), NoAttribution: want}}
+		info := h.discoverTool(agent.Claude, env)
+		d, ok := info.driver.(*claude.Driver)
+		if !ok || d.NoAttribution != want {
+			t.Fatalf("claude NoAttribution (want %v): driver=%#v err=%v", want, info.driver, info.err)
+		}
+	}
+
+	supplied := &claude.Driver{Path: filepath.Join(bin, "claude")}
+	h := &Host{opts: Options{
+		Home:          t.TempDir(),
+		NoAttribution: true,
+		Drivers:       map[agent.Tool]agent.Driver{agent.Claude: supplied},
+	}}
+	h.discoverTool(agent.Claude, env)
+	if supplied.NoAttribution {
+		t.Fatal("supplied driver was mutated")
+	}
+}
+
 type closableDriver struct {
 	*fakeagent.Driver
 	mu     sync.Mutex

@@ -161,7 +161,9 @@ func (s *session) args() []string {
 // session settings are needed. When NoBuiltinSkills is enabled on the driver,
 // it disables Claude Code's built-in bundled skills, cloud-synced claude.ai
 // skills and the built-in plugin-authoring skill while preserving user skills,
-// user plugins and --plugin-dir host skills, folding in fast mode when selected.
+// user plugins and --plugin-dir host skills. NoAttribution empties each
+// attribution instead of setting attribution to false, which older versions
+// reject. Fast mode is folded in when selected.
 func (s *session) settingsJSON() string {
 	cfg := map[string]any{}
 	if s.driver != nil && s.driver.NoBuiltinSkills {
@@ -170,6 +172,9 @@ func (s *session) settingsJSON() string {
 		cfg["enabledPlugins"] = map[string]bool{
 			"cc-plugin-plugin-authoring@builtin": false,
 		}
+	}
+	if s.driver != nil && s.driver.NoAttribution {
+		cfg["attribution"] = map[string]any{"commit": "", "pr": "", "sessionUrl": false}
 	}
 	if s.settings.Tier == fastTier.ID {
 		cfg["fastMode"] = true

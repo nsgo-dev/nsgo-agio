@@ -398,6 +398,44 @@ func TestNoBuiltinSkillsTurnsOffBuiltinAndSyncedSkills(t *testing.T) {
 	}
 }
 
+func TestNoAttributionHidesAttribution(t *testing.T) {
+	const (
+		attribution = `"attribution":{"commit":"","pr":"","sessionUrl":false}`
+		skills      = `"disableBundledSkills":true,"enabledPlugins":{"cc-plugin-plugin-authoring@builtin":false}`
+	)
+	for _, tt := range []struct {
+		name   string
+		driver Driver
+		tier   string
+		want   string
+	}{
+		{"default", Driver{}, "", ""},
+		{"default fast", Driver{}, fastTier.ID, `{"fastMode":true}`},
+		{"alone", Driver{NoAttribution: true}, "", `{` + attribution + `}`},
+		{"fast", Driver{NoAttribution: true}, fastTier.ID, `{` + attribution + `,"fastMode":true}`},
+		{"no built-in skills", Driver{NoAttribution: true, NoBuiltinSkills: true}, "", `{` + attribution + `,` + skills + `,"syncClaudeAiSkills":false}`},
+		{"all", Driver{NoAttribution: true, NoBuiltinSkills: true}, fastTier.ID, `{` + attribution + `,` + skills + `,"fastMode":true,"syncClaudeAiSkills":false}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &session{driver: &tt.driver, id: "sid", settings: agent.Settings{Tier: tt.tier}}
+			var got []string
+			args := s.args()
+			for i, arg := range args {
+				if arg == "--settings" {
+					got = append(got, args[i+1])
+				}
+			}
+			var want []string
+			if tt.want != "" {
+				want = []string{tt.want}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("--settings = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestNoMemoryTurnsOffAutoMemory(t *testing.T) {
 	d, dir := fakeDriver(t)
 	d.NoMemory = true

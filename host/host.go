@@ -79,6 +79,10 @@ type Options struct {
 	// host skills: Claude Code and Codex. Drivers given in Drivers are
 	// left as they are.
 	NoBuiltinSkills bool
+	// NoAttribution turns off the attribution Claude Code adds to the
+	// commits and pull requests it writes. The other CLIs, and drivers
+	// given in Drivers, are left as they are.
+	NoAttribution bool
 	// StateDir is where the agents' process groups are recorded while
 	// they run. New first terminates those an earlier process left
 	// running there, such as after a crash, so a resumed session never has

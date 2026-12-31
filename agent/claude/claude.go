@@ -55,6 +55,9 @@ type Driver struct {
 	// cloud-synced claude.ai skills and built-in plugin skills while
 	// preserving user skills, user plugins and host skills.
 	NoBuiltinSkills bool
+	// NoAttribution turns off the attribution Claude Code adds to the
+	// commits and pull requests it writes.
+	NoAttribution bool
 }
 
 func (d *Driver) Tool() agent.Tool { return agent.Claude }

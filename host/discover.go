@@ -228,6 +228,7 @@ func (h *Host) discoverTool(tool agent.Tool, env []string) *toolInfo {
 			}
 			d.NoMemory = h.opts.NoMemory
 			d.NoBuiltinSkills = h.opts.NoBuiltinSkills
+			d.NoAttribution = h.opts.NoAttribution
 			info.driver, info.path = d, d.Path
 			info.version, _ = d.Version(ctx)
 		case agent.CodeBuddy:
